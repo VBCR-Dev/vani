@@ -70,6 +70,15 @@ cleanup() {
 trap cleanup EXIT
 chmod 700 "$COPY"
 cp -a "$DEMO/." "$COPY/"
+# The settings name the config and state they were seeded with, and win over the environment: without this the
+# app would write to the original.
+SETTINGS="$COPY/store/draft-settings.json"
+if [ -f "$SETTINGS" ]; then
+  sed -e "s#\\(\"vaniConfig\": *\\)\"[^\"]*\"#\\1\"$COPY/config.json\"#" \
+    -e "s#\\(\"vaniStateDir\": *\\)\"[^\"]*\"#\\1\"$COPY/state\"#" "$SETTINGS" >"$SETTINGS.new"
+  chmod 600 "$SETTINGS.new"
+  mv "$SETTINGS.new" "$SETTINGS"
+fi
 mkdir -p -m 700 "$COPY/home" "$COPY/run"
 
 # Xvfb picks a free display and writes its number once it takes connections.
