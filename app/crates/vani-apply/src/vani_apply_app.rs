@@ -400,8 +400,13 @@ fn install_menus(cx: &mut App) {
         cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
         cx.on_action(|_: &Minimize, cx| on_active_window(cx, |window, _| window.minimize_window()));
         cx.on_action(|_: &Zoom, cx| on_active_window(cx, |window, _| window.zoom_window()));
-        // A window that asks before closing (Resume Studio) takes the action itself, before this.
-        cx.on_action(|_: &CloseWindow, cx| on_active_window(cx, |window, _| window.remove_window()));
+        cx.on_action(|_: &CloseWindow, cx| {
+            on_active_window(cx, |window, cx| {
+                if StudioWindows::may_close(window, cx) {
+                    window.remove_window();
+                }
+            })
+        });
         cx.bind_keys([
             KeyBinding::new("cmd-h", Hide, None),
             KeyBinding::new("alt-cmd-h", HideOthers, None),

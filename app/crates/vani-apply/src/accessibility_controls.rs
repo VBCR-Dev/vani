@@ -514,6 +514,7 @@ pub struct ReorderControlPair {
     can_move_up: bool,
     can_move_down: bool,
     enabled: bool,
+    helps: Option<(SharedString, SharedString)>,
     on_move_up: Click,
     on_move_down: Click,
 }
@@ -534,6 +535,7 @@ impl ReorderControlPair {
             can_move_up,
             can_move_down,
             enabled: true,
+            helps: None,
             on_move_up: Rc::new(on_move_up),
             on_move_down: Rc::new(on_move_down),
         }
@@ -541,6 +543,12 @@ impl ReorderControlPair {
 
     pub fn enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
+        self
+    }
+
+    /// What the tooltips say instead of the stock words, for up and for down.
+    pub fn helps(mut self, up: impl Into<SharedString>, down: impl Into<SharedString>) -> Self {
+        self.helps = Some((up.into(), down.into()));
         self
     }
 
@@ -556,6 +564,9 @@ impl ReorderControlPair {
 impl RenderOnce for ReorderControlPair {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let item = self.item_name;
+        let (up_help, down_help) = self.helps.unwrap_or_else(|| {
+            (Self::move_up_help(&item, self.can_move_up).into(), Self::move_down_help(&item, self.can_move_down).into())
+        });
         let (up, down) = (self.on_move_up, self.on_move_down);
         h_flex()
             .gap_1()
@@ -566,7 +577,7 @@ impl RenderOnce for ReorderControlPair {
                     format!("Move {item} up"),
                     IconName::ChevronUp,
                 )
-                .help(Self::move_up_help(&item, self.can_move_up))
+                .help(up_help)
                 .disabled(!self.enabled || !self.can_move_up)
                 .on_click(move |ev, window, cx| up(ev, window, cx)),
             )
@@ -576,7 +587,7 @@ impl RenderOnce for ReorderControlPair {
                     format!("Move {item} down"),
                     IconName::ChevronDown,
                 )
-                .help(Self::move_down_help(&item, self.can_move_down))
+                .help(down_help)
                 .disabled(!self.enabled || !self.can_move_down)
                 .on_click(move |ev, window, cx| down(ev, window, cx)),
             )
