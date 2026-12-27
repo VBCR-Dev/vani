@@ -14,6 +14,9 @@ use crate::app_model::AppModelOptions;
 use crate::jobs_fixture::{eventually, wait_for_processes};
 use crate::vani_chrome;
 
+/// Set in the process of a test that needs the tree assistive technology reads (`alone_with_a11y_tree`).
+const A11Y_ACTIVE: &str = "VANI_APPLY_TEST_A11Y";
+
 pub(crate) struct TestApp {
     folder: tempfile::TempDir,
     pub models: AppModels,
@@ -65,6 +68,9 @@ impl TestApp {
             gpui_kit::open_window(options, cx, build)
         });
         let opened = opening.await.unwrap();
+        if std::env::var_os(A11Y_ACTIVE).is_some() {
+            gpui_kit::VisualTestContext::from_window(opened.0, cx).simulate_accessibility_activation();
+        }
         cx.run_until_parked();
         opened
     }
@@ -103,16 +109,15 @@ pub(crate) async fn until_shown(window: AnyWindowHandle, id: &'static str, cx: &
 }
 
 /// Runs the test that calls it again, in a process of its own where GPUI builds the tree assistive technology reads:
-/// it does so only with a client connected or with this variable, read once for the process. True in that process; the
+/// it does so only with a client connected, which `TestApp::window` then says there is. True in that process; the
 /// caller returns at once on false.
 pub(crate) fn alone_with_a11y_tree(test: &str) -> bool {
-    const ACTIVE: &str = "GPUI_A11Y_ACTIVE";
-    if std::env::var_os(ACTIVE).is_some() {
+    if std::env::var_os(A11Y_ACTIVE).is_some() {
         return true;
     }
     let out = std::process::Command::new(std::env::current_exe().unwrap())
         .args([test, "--exact", "--nocapture"])
-        .env(ACTIVE, "1")
+        .env(A11Y_ACTIVE, "1")
         .output()
         .unwrap();
     let said = String::from_utf8_lossy(&out.stdout);
