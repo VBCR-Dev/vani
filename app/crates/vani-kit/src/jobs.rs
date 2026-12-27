@@ -2,24 +2,30 @@
 //! the marks store; this side only lists, shows and asks for marks. Posting text is untrusted board content:
 //! it is shown as plain text, never as Markdown, and only http(s) links are opened.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::path::{Path, PathBuf};
+use std::cmp::Ordering;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use anyhow::bail;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 use time::{OffsetDateTime, UtcOffset};
+use unicode_segmentation::UnicodeSegmentation;
+use url::Url;
 
+use crate::bank_validator::BankError;
 use crate::contacts::JarvisLocationState;
 use crate::job_applied::{RepeatApply, RepostNote};
+use crate::job_list_presentation::{fold, fold_case};
 use crate::job_row::JobRow;
 use crate::jobs_serve::{JobsServeClient, JobsServeClientAnswer};
 use crate::labels;
 use crate::resume_card::ResumeSummary;
 use crate::retriage::ManualTriage;
-use crate::vani_process::CancelFlag;
+use crate::vani_process::{self, CancelFlag};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum JobView {
@@ -98,8 +104,15 @@ impl JobView {
     /// vani's `jobview.InView` (internal/jobview/job.go): whether a posting with this ledger status
     /// and mark belongs in the view, before any search or filter.
     pub fn contains(self, status: &str, mark: Option<JobMark>) -> bool {
-        let _ = (status, mark);
-        todo!()
+        let kept = Self::KEPT_STATUSES.contains(&status);
+        match self {
+            JobView::New => mark.is_none() && kept,
+            JobView::Pending => mark.is_none() && status == "live",
+            JobView::All => mark.is_some() || kept,
+            JobView::Saved => mark == Some(JobMark::Saved),
+            JobView::Applied => mark == Some(JobMark::Applied),
+            JobView::Hidden => mark == Some(JobMark::Hidden),
+        }
     }
 }
 
@@ -348,6 +361,89 @@ pub struct Job {
     pub row: Option<JobRow>,
 }
 
+/// The options of one triage slot, in the loaded vocabulary's order.
+fn triage_options(slot: &str) -> Vec<String> {
+    let table = labels::current();
+    table
+        .triage
+        .get(slot)
+        .map_or_else(Vec::new, |entries| table.values(entries))
+}
+
+/// `s` without spaces and tabs around it; line breaks stay (Swift's `.whitespaces`).
+fn trim_spaces(s: &str) -> &str {
+    const NEWLINES: [char; 7] = [
+        '\n', '\u{b}', '\u{c}', '\r', '\u{85}', '\u{2028}', '\u{2029}',
+    ];
+    s.trim_matches(|c: char| c.is_whitespace() && !NEWLINES.contains(&c))
+}
+
+/// `s` cut to `max` characters, with an ellipsis when it was longer.
+fn cut(s: &str, max: usize) -> String {
+    match s.grapheme_indices(true).nth(max) {
+        Some((end, _)) => format!("{}…", &s[..end]),
+        None => s.to_owned(),
+    }
+}
+
+/// Each word with a capital first letter and the rest in lower case (Swift's `capitalized`).
+fn capitalized(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut in_word = false;
+    for c in s.chars() {
+        if in_word {
+            out.extend(c.to_lowercase());
+        } else {
+            out.extend(c.to_uppercase());
+        }
+        in_word = c.is_alphanumeric() || (in_word && c == '\'');
+    }
+    out
+}
+
+/// C's `%g`: six significant digits, trailing zeros dropped.
+fn general(v: f64) -> String {
+    if !v.is_finite() {
+        return v.to_string().to_lowercase();
+    }
+    let scientific = format!("{v:.5e}");
+    let (digits, exponent) = scientific.split_once('e').unwrap_or((&scientific, "0"));
+    let exponent: i32 = exponent.parse().unwrap_or(0);
+    let trimmed = |s: &str| {
+        if s.contains('.') {
+            s.trim_end_matches('0').trim_end_matches('.').to_owned()
+        } else {
+            s.to_owned()
+        }
+    };
+    if (-4..6).contains(&exponent) {
+        trimmed(&format!("{v:.*}", (5 - exponent) as usize))
+    } else {
+        let sign = if exponent < 0 { '-' } else { '+' };
+        format!("{}e{sign}{:02}", trimmed(digits), exponent.abs())
+    }
+}
+
+/// The last component of a file's path.
+fn file_name(path: &str) -> String {
+    Path::new(path)
+        .file_name()
+        .map_or_else(|| path.to_owned(), |n| n.to_string_lossy().into_owned())
+}
+
+/// The places one comma-separated flag can carry: a name with a comma would read as two.
+fn sendable(names: &BTreeSet<String>) -> Vec<String> {
+    names
+        .iter()
+        .filter(|n| !n.contains(',') && !trim_spaces(n).is_empty())
+        .cloned()
+        .collect()
+}
+
+pub(crate) fn strings(args: &[&str]) -> Vec<String> {
+    args.iter().map(|a| (*a).to_owned()).collect()
+}
+
 /// The value a lenient field holds, cloned.
 fn wire_value<T: Clone>(wire: &Option<Lenient<T>>) -> Option<T> {
     wire.as_ref().and_then(|w| w.value.clone())
@@ -557,30 +653,73 @@ impl Job {
     }
 
     pub(crate) fn usable_logo_path(p: &str) -> Option<String> {
-        let _ = p;
-        todo!()
+        if p.len() > 1024 && p.graphemes(true).count() > 1024 || p.contains('\0') {
+            return None;
+        }
+        let path = Path::new(p);
+        let standard: PathBuf = path.components().collect();
+        let usable = path.is_absolute()
+            && !path.components().any(|c| c == Component::ParentDir)
+            && standard.as_os_str() == p
+            && path
+                .extension()
+                .is_some_and(|e| e == "png" || e == "ico" || e == "jpg");
+        usable.then(|| p.to_owned())
     }
 
     /// The stated pay in `currency`, else the first one stated.
     pub fn pay_label(&self, currency: &str) -> Option<String> {
-        let _ = currency;
-        todo!()
+        let pay = self.pay.as_deref()?;
+        pay.iter()
+            .find(|p| p.currency == currency)
+            .or(pay.first())
+            .map(JobPay::label)
     }
 
     /// The fixture's seniority options, most junior first.
     pub fn seniority_options() -> Vec<String> {
-        todo!()
+        triage_options("seniority")
     }
 
     /// "Remote (US)" when the board lists the role as remote, else `None`.
     pub fn remote_label(&self) -> Option<String> {
-        todo!()
+        if self.remote_listed != Some(true) && self.remote != Some(true) {
+            return None;
+        }
+        Some(match self.remote_scope.as_deref() {
+            Some(scope) if !scope.is_empty() => format!("Remote ({scope})"),
+            _ => "Remote".to_owned(),
+        })
     }
 
     /// The location as Vani read it ("El Paso, TX; Las Cruces, NM · Remote
     /// (US)"), or the board's own text when Vani recognised nothing in it.
     pub fn where_label(&self) -> Option<String> {
-        todo!()
+        let mut text = self
+            .places
+            .iter()
+            .flatten()
+            .map(JobPlace::label)
+            .filter(|l| !l.is_empty())
+            .collect::<Vec<_>>()
+            .join("; ");
+        let remote = self.remote_label();
+        if text.is_empty() {
+            // Nothing recognised (or an older vani that sends no places): the
+            // board's own text, unless it only says remote, which the label says better.
+            let board = trim_spaces(self.location.as_deref().unwrap_or_default());
+            if remote.is_none() || !board.to_lowercase().contains("remote") {
+                text = board.to_owned();
+            }
+        }
+        if let Some(remote) = remote {
+            text = if text.is_empty() {
+                remote
+            } else {
+                format!("{text} · {remote}")
+            };
+        }
+        (!text.is_empty()).then_some(text)
     }
 
     /// The posting's own page, when it is an http(s) URL.
@@ -610,31 +749,79 @@ impl Job {
     /// An absolute http(s) URL with a host, as it was given, or `None`. Vani already filters links;
     /// this is the second check, at the point a link becomes clickable.
     pub fn http_url(raw: Option<&str>) -> Option<String> {
-        let _ = raw;
-        todo!()
+        let raw = raw?;
+        let start = ["https://", "http://"]
+            .iter()
+            .find(|s| {
+                raw.get(..s.len())
+                    .is_some_and(|head| head.eq_ignore_ascii_case(s))
+            })?
+            .len();
+        // `url` reads a URL as a browser does: it skips extra slashes before the host, takes `\` for `/` and
+        // drops tabs and newlines. Foundation does none of that, and a link must name the host it shows.
+        let authority = &raw[start..];
+        let end = start + authority.find(['/', '?', '#']).unwrap_or(authority.len());
+        if raw.chars().any(char::is_control) || end == start || raw[start..end].contains('\\') {
+            return None;
+        }
+        let parsed = Url::parse(&format!(
+            "{}{}",
+            &raw[..end],
+            raw[end..].replace('\\', "%5C")
+        ))
+        .ok()?;
+        parsed.host_str().filter(|h| !h.is_empty())?;
+        // A character no URL may hold is written percent-encoded, as Foundation writes it.
+        let legal = |b: u8| b.is_ascii_alphanumeric() || b"-._~:/?#[]@!$&'()*+,;=%".contains(&b);
+        Some(if raw.bytes().all(legal) {
+            raw.to_owned()
+        } else {
+            parsed.into()
+        })
     }
 
     /// Triage's role-fit label in words, when triage gave one. The string is
     /// Go's (`row.fit_label`); only a row-less job (a vani older than the row
     /// contract) reads the loaded vocabulary (`labels`) itself.
     pub fn fit_label(&self) -> Option<String> {
-        todo!()
+        if let Some(row) = &self.row {
+            return row.fit_label.clone();
+        }
+        let fit = self.triage.as_ref()?.get("role_fit")?;
+        let table = labels::current();
+        table
+            .fit
+            .iter()
+            .find(|e| e.value == *fit)
+            .map(|e| e.label.clone())
     }
 
     /// Triage's other readings in words (seniority, work mode, sponsorship),
     /// leaving out "not stated".
     pub fn triage_labels(&self) -> Vec<String> {
-        todo!()
+        let Some(triage) = &self.triage else {
+            return Vec::new();
+        };
+        let table = labels::current();
+        ["seniority", "work_mode", "sponsorship"]
+            .iter()
+            .filter_map(|slot| triage.get(*slot))
+            .filter(|v| *v != "not_stated")
+            .filter_map(|v| table.label(v).map(str::to_owned))
+            .collect()
     }
 
     /// Career track / category folder options, in vani's order.
     pub fn category_options() -> Vec<String> {
-        todo!()
+        let table = labels::current();
+        table.values(&table.category)
     }
 
     /// Category folder / track name in words ("ai-engineer" → "AI Engineer").
     pub fn category_label(&self) -> Option<String> {
-        todo!()
+        let category = self.category.as_deref().filter(|c| !c.is_empty())?;
+        let known = labels::current().label(category).map(str::to_owned);
+        Some(known.unwrap_or_else(|| capitalized(&category.replace('-', " "))))
     }
 
     /// A jdtriage option value in words ("strong_fit" → "Strong fit"); "none"
@@ -645,21 +832,28 @@ impl Job {
 
     /// The fixture's role_fit options, best first, and the other slots' options.
     pub fn role_fit_order() -> Vec<String> {
-        todo!()
+        let table = labels::current();
+        table.values(&table.fit)
     }
 
     pub fn work_mode_options() -> Vec<String> {
-        todo!()
+        triage_options("work_mode")
     }
 
     pub fn sponsorship_options() -> Vec<String> {
-        todo!()
+        triage_options("sponsorship")
     }
 
     /// The reasons Vani split the note into; a note with no split (an older
     /// vani) is shown whole.
     pub fn reasons(&self) -> Vec<JobReason> {
-        todo!()
+        if let Some(list) = self.reason_list.as_ref().filter(|l| !l.is_empty()) {
+            return list.clone();
+        }
+        match trim_spaces(self.explanation.as_deref().unwrap_or_default()) {
+            "" => Vec::new(),
+            note => vec![JobReason::new(JobReasonKind::Other, note, None)],
+        }
     }
 
     /// The job board this posting came from ("Dice"); `None` for an employer's own board or a row
@@ -676,7 +870,21 @@ impl Job {
     /// "3d", "5w", "4mo": how old the posting is; "~" marks an age measured
     /// from when Vani first saw it, not a board date.
     pub fn age_label(&self) -> Option<String> {
-        todo!()
+        if let Some(row) = &self.row {
+            return row.age_label.clone();
+        }
+        let days = self.age_days.filter(|d| *d >= 0)?;
+        let prefix = if self.fresh_source() == Some(JobFreshSource::Seen) {
+            "~"
+        } else {
+            ""
+        };
+        Some(match days {
+            0 => format!("{prefix}today"),
+            ..14 => format!("{prefix}{days}d"),
+            14..60 => format!("{prefix}{}w", days / 7),
+            _ => format!("{prefix}{}mo", days / 30),
+        })
     }
 
     /// Keywords your target summary names, then gaps, then the rest (Vani's order).
@@ -693,37 +901,112 @@ impl Job {
     /// A note for an untriaged posting the next run's prefilter would drop
     /// before triage (so it is likely noise), or `None`. The rule is never named.
     pub fn prefilter_note(&self) -> Option<&'static str> {
-        todo!()
+        if !self.is_untriaged() {
+            return None;
+        }
+        match self.prefilter_drop()?.as_str() {
+            "" => None,
+            "excluded" => Some("The next run would drop this: it matches your exclusions."),
+            "title" => {
+                Some("The next run would drop this: its title matches a rule that drops roles.")
+            }
+            _ => Some("The next run would drop this before triage."),
+        }
     }
 
     /// The ranking breakdown for the detail view, or `None` when Vani sent none
     /// (an older vani, or a posting it did not score).
     pub fn ranking_breakdown(&self) -> Option<RankingBreakdown> {
-        todo!()
+        let factors = self
+            .score_factors
+            .as_ref()
+            .map_or_else(Vec::new, |f| f.items.clone());
+        let evidence = self
+            .semantic
+            .as_ref()
+            .map_or_else(Vec::new, SemanticMatch::top_evidence);
+        let semantic_score = self.semantic.as_ref().and_then(|s| s.score);
+        if factors.is_empty() && evidence.is_empty() && semantic_score.is_none() {
+            return None;
+        }
+        Some(RankingBreakdown {
+            factors,
+            semantic_score,
+            evidence,
+            age_known: self.age_days.is_some(),
+        })
     }
 
     /// The target's "company — title" when it is among `loaded`, else the key text.
     pub(crate) fn duplicate_target(key: &str, loaded: &HashMap<String, Arc<Job>>) -> String {
-        let _ = (key, loaded);
-        todo!()
+        if let Some(target) = loaded.get(key) {
+            let parts = [target.company.trim(), target.title.trim()];
+            let parts: Vec<&str> = parts.into_iter().filter(|p| !p.is_empty()).collect();
+            if !parts.is_empty() {
+                return parts.join(" — ");
+            }
+        }
+        cut(key, 80)
     }
 
     /// Candidate first, then sibling. `loaded` maps posting key to job, to name the target.
     pub fn duplicate_badges(&self, loaded: &HashMap<String, Arc<Job>>) -> Vec<DuplicateBadge> {
-        let _ = loaded;
-        todo!()
+        let mut out = Vec::new();
+        if let Some(key) = self.dup_candidate_of().filter(|k| !k.is_empty()) {
+            let score = self.dup_score().map_or_else(String::new, |s| {
+                format!(" ({}%)", (s * 100.0).round() as i64)
+            });
+            let target = Self::duplicate_target(&key, loaded);
+            out.push(DuplicateBadge {
+                kind: DuplicateBadgeKind::Candidate,
+                text: format!("Possible duplicate of {target}{score}"),
+                help: format!(
+                    "Its description overlaps {target}. Vani keeps both; check before applying twice."
+                ),
+            });
+        }
+        if let Some(key) = self.dup_sibling_of().filter(|k| !k.is_empty()) {
+            out.push(DuplicateBadge {
+                kind: DuplicateBadgeKind::Sibling,
+                text: "Same role, other location".to_owned(),
+                help: format!(
+                    "The same role is also listed at {}.",
+                    Self::duplicate_target(&key, loaded)
+                ),
+            });
+        }
+        out
     }
 
     /// The repeat-apply and repost sentences vani worded, repeat-apply first, for the detail view. Text is
     /// untrusted posting content (a title is quoted in it): bounded, and a blank sentence is no note.
     pub fn same_company_notes(&self) -> Vec<SameCompanyNote> {
-        todo!()
+        let note = |kind, raw: Option<String>| {
+            SameCompanyNote::clean(raw.as_deref()).map(|text| SameCompanyNote { kind, text })
+        };
+        [
+            note(
+                SameCompanyNoteKind::RepeatApply,
+                self.repeat_apply().map(|n| n.text),
+            ),
+            note(SameCompanyNoteKind::Repost, self.repost().map(|n| n.text)),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
+    }
+
+    /// Vani flags this row as a possible duplicate of another.
+    pub(crate) fn is_possible_duplicate(&self) -> bool {
+        self.dup_candidate_of().is_some_and(|k| !k.is_empty())
     }
 
     /// `jobs` without the rows Vani flags as possible duplicates of another.
     pub fn hiding_possible_duplicates(jobs: &[Job]) -> Vec<Job> {
-        let _ = jobs;
-        todo!()
+        jobs.iter()
+            .filter(|j| !j.is_possible_duplicate())
+            .cloned()
+            .collect()
     }
 
     /// This row with what a `jobs mark` or `jobs note` reply owns copied in from `reply`: the mark, the
@@ -731,8 +1014,16 @@ impl Job {
     /// enriched for `jobs show` (vani's default half-life, 30 keywords), not for the list (the app's
     /// half-life, 8 keywords), so its ranking and keyword fields are not the list's.
     pub fn with_write(&self, reply: &Job) -> Job {
-        let _ = reply;
-        todo!()
+        Job {
+            mark_wire: wire(reply.mark()),
+            marked_at: reply.marked_at,
+            stage_wire: reply.stage_wire.clone(),
+            furthest_stage_wire: reply.furthest_stage_wire.clone(),
+            stage_at: reply.stage_at,
+            note: reply.note.clone(),
+            note_at: reply.note_at,
+            ..self.clone()
+        }
     }
 
     /// vani's `jobview.MatchesQuery` (internal/jobview/job.go): the search, lower-cased and trimmed,
@@ -740,8 +1031,23 @@ impl Job {
     /// exactly as vani would: Go lower-cases rune by rune and this app by full Unicode mapping, which
     /// agree on ASCII only.
     pub(crate) fn matches(&self, raw: &str) -> Option<bool> {
-        let _ = raw;
-        todo!()
+        let query = raw.trim();
+        if query.is_empty() {
+            return Some(true);
+        }
+        let text = |t: &Option<String>| t.clone().unwrap_or_default();
+        let hay = [
+            self.title.clone(),
+            self.company.clone(),
+            text(&self.location),
+            text(&self.department),
+            text(&self.note),
+        ]
+        .join("\n");
+        (query.is_ascii() && hay.is_ascii()).then(|| {
+            hay.to_ascii_lowercase()
+                .contains(&query.to_ascii_lowercase())
+        })
     }
 }
 
@@ -778,13 +1084,38 @@ pub struct JobPay {
 impl JobPay {
     /// "USD 120k–160k/yr", "USD 70–90/hr": the same short form `vani jobs list` prints.
     pub fn label(&self) -> String {
-        todo!()
+        let per = match self.period.as_str() {
+            "hour" => "/hr",
+            "day" => "/day",
+            "week" => "/wk",
+            "month" => "/mo",
+            "year" => "/yr",
+            _ => "",
+        };
+        let amount = if self.min == self.max {
+            Self::short(self.min)
+        } else {
+            format!("{}–{}", Self::short(self.min), Self::short(self.max))
+        };
+        format!("{} {amount}{per}", self.currency)
     }
 
     /// 150000 → "150k", 2500000 → "2.5M", 52.5 → "52.5".
     pub fn short(v: f64) -> String {
-        let _ = v;
-        todo!()
+        fn trim(x: f64) -> String {
+            if x == x.round() {
+                (x as i64).to_string()
+            } else {
+                general(x)
+            }
+        }
+        if v >= 1_000_000.0 {
+            trim((v / 100_000.0).round() / 10.0) + "M"
+        } else if v >= 1_000.0 {
+            trim((v / 100.0).round() / 10.0) + "k"
+        } else {
+            trim((v * 100.0).round() / 100.0)
+        }
     }
 }
 
@@ -811,7 +1142,16 @@ impl JobPlace {
 
     /// "El Paso, TX", "London, United Kingdom", "TX".
     pub fn label(&self) -> String {
-        todo!()
+        [
+            self.area.as_ref(),
+            self.state.as_ref().or(self.region.as_ref()),
+        ]
+        .into_iter()
+        .flatten()
+        .filter(|p| !p.is_empty())
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(", ")
     }
 }
 
@@ -1010,7 +1350,7 @@ pub(crate) fn formatted(n: i64) -> String {
         out.push('-');
     }
     for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i) % 3 == 0 {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
             out.push(',');
         }
         out.push(c);
@@ -1051,8 +1391,8 @@ impl SameCompanyNote {
     pub(crate) const MAX_RUNES: usize = 400;
 
     pub(crate) fn clean(raw: Option<&str>) -> Option<String> {
-        let _ = raw;
-        todo!()
+        let text = raw?.trim();
+        (!text.is_empty()).then(|| cut(text, Self::MAX_RUNES))
     }
 }
 
@@ -1105,7 +1445,11 @@ impl ScoreFactor {
     /// Who read the value, in words, for a factor that does not rest on the primary
     /// model; `None` otherwise (and for a backend this app has no words for).
     pub fn source_note(&self) -> Option<String> {
-        todo!()
+        match self.backend.as_deref() {
+            Some("manual") => Some(format!("read by {}", crate::retriage::MANUAL_NAME)),
+            Some("escalate") => Some("read by the escalation model".to_owned()),
+            _ => None,
+        }
     }
 
     pub fn is_multiplier(&self) -> bool {
@@ -1123,18 +1467,52 @@ impl ScoreFactor {
 
     /// Words for the factor, or the name itself when it is a new one.
     pub fn title(&self) -> String {
-        todo!()
+        match self.name.as_str() {
+            "fit" => "Role fit".to_owned(),
+            "coverage" => "Résumé coverage".to_owned(),
+            "semantic" => "Knowledge-base match".to_owned(),
+            "keyword" => "Target keywords".to_owned(),
+            "title" => "Title".to_owned(),
+            "employer" => "Employer".to_owned(),
+            "kb_match" => "Language-model read".to_owned(),
+            "gate" => "Gate".to_owned(),
+            "fresh" => "Freshness".to_owned(),
+            "company" => "Company history".to_owned(),
+            name => capitalized(&name.replace('_', " ")),
+        }
     }
 
     /// What the factor measures, in one line.
     pub fn explanation(&self) -> &'static str {
-        todo!()
+        match self.name.as_str() {
+            "fit" => "the decision model's role-fit reading, weighted by how sure it is",
+            "coverage" => "how much of the posting's must-haves your résumé covers (DevPrism)",
+            "semantic" => "how close the posting reads to your résumé roles (EmbeddingGemma)",
+            "keyword" => "overlap with your target summary's terms",
+            "title" => "signals in the job title",
+            "employer" => "your employer preference",
+            "kb_match" => {
+                "a language model's read of whether the posting's work is the work in your knowledge base (asked only for the top postings: vani kbmatch run)"
+            }
+            "gate" => "1 unless a confident mismatch, an excluded title or a drop rule lowers it",
+            "fresh" => {
+                "newer postings score higher: the bonus halves every half-life of age (Settings), with a floor"
+            }
+            "company" => "a small nudge learned from the roles you saved and hid at this company",
+            _ => "a ranking component this app has no description for",
+        }
     }
 
     /// "not known", or the value out of 100 for an additive component, or
     /// "×0.85" for a multiplier.
     pub fn value_label(&self) -> String {
-        todo!()
+        if !self.known {
+            "not known".to_owned()
+        } else if self.is_multiplier() {
+            format!("×{:.2}", self.fraction())
+        } else {
+            format!("{:.0}", (self.fraction() * 100.0).round())
+        }
     }
 
     /// What an absent signal means for this factor, shown beside "not known".
@@ -1142,12 +1520,21 @@ impl ScoreFactor {
     /// against the current knowledge base, which is a gap in what Vani has
     /// computed, not a reading of the job.
     pub fn unknown_note(&self) -> &'static str {
-        todo!()
+        if self.name == "semantic" {
+            "not scored yet: this posting has not been compared with your knowledge base (`vani semantic warm`), so it is ranked on the other factors, held toward a cautious default until it is scored; it does not mean the job is a poor match"
+        } else {
+            "no signal: a neutral prior stands in"
+        }
     }
 
     /// "25% of the blend", for an additive component that carries weight.
     pub fn weight_label(&self) -> Option<String> {
-        todo!()
+        (self.weight.is_finite() && self.weight > 0.0).then(|| {
+            format!(
+                "{:.0}% of the blend",
+                (self.weight.min(1.0) * 100.0).round()
+            )
+        })
     }
 }
 
@@ -1245,7 +1632,10 @@ impl SemanticMatch {
 
     /// The strongest matches first (ties keep Vani's order), at most `SHOWN_EVIDENCE`.
     pub fn top_evidence(&self) -> Vec<SemanticMatchEvidence> {
-        todo!()
+        let mut ranked = self.evidence.clone();
+        ranked.sort_by(|a, b| b.cosine.partial_cmp(&a.cosine).unwrap_or(Ordering::Equal));
+        ranked.truncate(Self::SHOWN_EVIDENCE);
+        ranked
     }
 }
 
@@ -1287,7 +1677,15 @@ impl RankingBreakdown {
     /// The blend's inputs in Score's order, then the multipliers, then any
     /// factor this app does not know, in the order Vani sent them.
     pub fn ordered(&self) -> Vec<ScoreFactor> {
-        todo!()
+        let mut out = self.factors.clone();
+        out.sort_by_key(|f| {
+            let known = ScoreFactor::KNOWN_NAMES;
+            known
+                .iter()
+                .position(|n| *n == f.name)
+                .unwrap_or(known.len())
+        });
+        out
     }
 }
 
@@ -1380,8 +1778,89 @@ impl JobsPage {
     /// the company factor a mark moves on the company's other postings, which can reorder them and
     /// move them across a relevance floor.
     pub fn patched(&self, reply: &Job, min_relevance: Option<i64>) -> Option<JobsPage> {
-        let _ = (reply, min_relevance);
-        todo!()
+        let view = JobView::from_raw_value(&self.view)?;
+        let i = self.jobs.iter().position(|j| j.key == reply.key)?;
+        let old = &self.jobs[i];
+        let new = old.with_write(reply);
+        let query = self.query.as_deref().unwrap_or_default();
+        let (old_matches, new_matches) = (old.matches(query)?, new.matches(query)?);
+        // The status is vani's as listed (exclusions already applied); a write never changes it.
+        let in_view = |v: JobView, j: &Job| v.contains(&old.status, j.mark());
+
+        let mut out = self.clone();
+        for v in JobView::ALL_CASES {
+            let moved = i64::from(in_view(v, &new)) - i64::from(in_view(v, old));
+            if moved == 0 {
+                continue;
+            }
+            // vani writes a count only for a view that has a posting.
+            match self.count(v).saturating_add(moved) {
+                n @ 1.. => out.counts.insert(v.raw_value().to_owned(), n),
+                _ => out.counts.remove(v.raw_value()),
+            };
+        }
+
+        // The reply's relevance is the list's (it does not depend on the half-life; vani's
+        // TestJobsMarkReportsTheListsPriority), company factor included, so the floor is checked on it.
+        let floor = min_relevance.unwrap_or(0) as f64;
+        let under_floor = floor > 0.0 && reply.relevance.unwrap_or(0.0) < floor;
+        if in_view(view, &new) && new_matches && !under_floor {
+            out.jobs[i] = new.clone();
+        } else {
+            if view == JobView::New
+                && Self::DIVERSIFIED_SORTS.contains(&self.sort.as_deref().unwrap_or_default())
+            {
+                if old.similar.unwrap_or(0) > 0 {
+                    return None;
+                }
+                if i < Self::DIVERSITY_WINDOW {
+                    let mut per_company: HashMap<String, usize> = HashMap::new();
+                    for j in self.jobs.iter().take(Self::DIVERSITY_WINDOW) {
+                        let company = j.company.trim();
+                        if !company.is_ascii() {
+                            return None;
+                        }
+                        *per_company.entry(company.to_ascii_lowercase()).or_default() += 1;
+                    }
+                    if per_company
+                        .values()
+                        .any(|n| *n >= Self::DIVERSITY_PER_COMPANY)
+                    {
+                        return None;
+                    }
+                }
+            }
+            out.jobs.remove(i);
+            out.total = out.total.saturating_sub(1);
+            out.shown = out.shown.saturating_sub(1);
+        }
+
+        if let Some(p) = &mut out.pending {
+            let was = in_view(JobView::Pending, old);
+            let now = in_view(JobView::Pending, &new);
+            if was != now {
+                let moved = if now { 1 } else { -1 };
+                p.total = p.total.saturating_add(moved);
+                if let Some(c) = p.companies.iter().position(|c| c.company == old.company) {
+                    p.companies[c].n = p.companies[c].n.saturating_add(moved);
+                    if p.companies[c].n <= 0 {
+                        p.companies.remove(c);
+                    }
+                } else if now && p.companies.len() < Self::MAX_PENDING_COMPANIES {
+                    p.companies.push(PendingTriageCompany {
+                        company: old.company.clone(),
+                        n: 1,
+                    });
+                }
+                // vani's order: most first, then company names by their bytes.
+                p.companies
+                    .sort_by(|a, b| b.n.cmp(&a.n).then_with(|| a.company.cmp(&b.company)));
+            }
+            p.matching = p
+                .matching
+                .saturating_add(i64::from(now && new_matches) - i64::from(was && old_matches));
+        }
+        Some(out)
     }
 }
 
@@ -1411,8 +1890,15 @@ impl PlaceChoices {
 
 /// Most first, then by name; "none" left out.
 fn by_count(counts: Option<&BTreeMap<String, i64>>) -> Vec<(String, i64)> {
-    let _ = counts;
-    todo!()
+    let mut out: Vec<(String, i64)> = counts
+        .into_iter()
+        .flatten()
+        .filter(|(name, _)| *name != "none")
+        .map(|(name, n)| (name.clone(), *n))
+        .collect();
+    // Stable, and the map is already in name order.
+    out.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
+    out
 }
 
 /// One checkbox in the Jobs location picker. `count` is how many roles in the
@@ -1445,8 +1931,36 @@ pub fn rows(
     none_title: Option<&str>,
     none_count: Option<i64>,
 ) -> Vec<PlacePickerRow> {
-    let _ = (ranked, selected, query, none_title, none_count);
-    todo!()
+    let mut seen = BTreeSet::new();
+    let mut all: Vec<PlacePickerRow> = Vec::new();
+    let census = ranked.iter().map(|(token, n)| (token, Some(*n)));
+    for (token, count) in census.chain(selected.iter().map(|token| (token, None))) {
+        if !token.is_empty() && token != "none" && seen.insert(token) {
+            all.push(PlacePickerRow {
+                token: token.clone(),
+                title: token.clone(),
+                count,
+            });
+        }
+    }
+    if let Some(title) = none_title {
+        all.push(PlacePickerRow {
+            token: "none".to_owned(),
+            title: title.to_owned(),
+            count: none_count,
+        });
+    }
+    let query = fold(query.trim());
+    if query.is_empty() {
+        return all;
+    }
+    let (matching, rest): (Vec<_>, Vec<_>) = all
+        .into_iter()
+        .partition(|row| fold(&row.title).contains(&query) || fold(&row.token).contains(&query));
+    rest.into_iter()
+        .filter(|row| selected.contains(&row.token))
+        .chain(matching)
+        .collect()
 }
 
 /// Which roles an export writes: the first N of the list, or the selected ones.
@@ -1543,8 +2057,54 @@ impl JobsExport {
 
     /// The one line the app shows once the file is written.
     pub fn summary(&self, scope: &JobsExportScope) -> String {
-        let _ = scope;
-        todo!()
+        let file = file_name(&self.path);
+        let rows = formatted(self.rows);
+        let noun = if self.rows == 1 { "role" } else { "roles" };
+        let mut line = match scope {
+            JobsExportScope::Top(_) if self.rows < self.total && self.skipped == 0 => format!(
+                "Saved the first {rows} of {} roles to {file}.",
+                formatted(self.total)
+            ),
+            JobsExportScope::Top(_) => format!("Saved {rows} {noun} to {file}."),
+            JobsExportScope::Keys(_) => {
+                let mut line = format!("Saved {rows} selected {noun} to {file}.");
+                let missing = self.missing.len();
+                if missing > 0 {
+                    let (is, was) = if missing == 1 {
+                        ("is", "was")
+                    } else {
+                        ("are", "were")
+                    };
+                    line += &format!(
+                        " {} {is} no longer in this list and {was} left out.",
+                        formatted(missing as i64)
+                    );
+                }
+                line
+            }
+        };
+        if self.skipped > 0 {
+            let noun = if self.skipped == 1 { "role" } else { "roles" };
+            line += &format!(
+                " Left out {} {noun} exported before.",
+                formatted(self.skipped)
+            );
+        }
+        // Same fact as the CLI warning: past exportlog.MaxJobs the oldest keys read as never exported.
+        // A zero, absent, or negative count is not that (omitempty, or a bad number).
+        if self.forgotten > 0 {
+            let (noun, verb) = if self.forgotten == 1 {
+                ("role", "reads")
+            } else {
+                ("roles", "read")
+            };
+            line += &format!(
+                " The export record keeps at most {} roles; the {} {noun} exported longest ago now {verb} as never exported.",
+                formatted(50_000),
+                formatted(self.forgotten)
+            );
+        }
+        line
     }
 
     /// What to ask before exporting roles an earlier export wrote, read from a dry run's reply;
@@ -1554,8 +2114,54 @@ impl JobsExport {
         scope: &JobsExportScope,
         offset: UtcOffset,
     ) -> Option<JobsExportRepeatPrompt> {
-        let _ = (scope, offset);
-        todo!()
+        if self.already_exported <= 0 {
+            return None;
+        }
+        let (rows, already) = (formatted(self.rows), formatted(self.already_exported));
+        let title = if self.already_exported == self.rows {
+            if self.rows == 1 {
+                "This role was exported before".to_owned()
+            } else {
+                format!("All {rows} of these roles were exported before")
+            }
+        } else {
+            let was = if self.already_exported == 1 {
+                "was"
+            } else {
+                "were"
+            };
+            format!("{already} of these {rows} roles {was} exported before")
+        };
+        let mut message = String::new();
+        if let Some(at) = self.last_exported_at {
+            let at = at.to_offset(offset);
+            let month = at.month().to_string();
+            let (hour, half) = match at.hour() {
+                h @ 0..12 => (h, "AM"),
+                h => (h - 12, "PM"),
+            };
+            message = format!(
+                "Last exported {} {}, {} at {}:{:02} {half}",
+                &month[..3],
+                at.day(),
+                at.year(),
+                if hour == 0 { 12 } else { hour },
+                at.minute()
+            );
+            if let Some(file) = &self.last_file {
+                message += &format!(" to {}", file_name(file));
+            }
+            message += ". ";
+        }
+        message += match scope {
+            JobsExportScope::Top(_) => {
+                "Skip them to export only roles not yet exported; the next roles in the list take their place."
+            }
+            JobsExportScope::Keys(_) => {
+                "Skip them to export only the selected roles not yet exported."
+            }
+        };
+        Some(JobsExportRepeatPrompt { title, message })
     }
 
     /// The name the save panel suggests: view, size and day, e.g. "Vani jobs (new, top 100) 2026-10-27.xlsx".
@@ -1565,8 +2171,18 @@ impl JobsExport {
         day: OffsetDateTime,
         offset: UtcOffset,
     ) -> String {
-        let _ = (view, scope, day, offset);
-        todo!()
+        let size = match scope {
+            JobsExportScope::Top(n) => format!("top {n}"),
+            JobsExportScope::Keys(keys) => format!("{} selected", keys.len()),
+        };
+        let day = day.to_offset(offset);
+        format!(
+            "Vani jobs ({}, {size}) {:04}-{:02}-{:02}.xlsx",
+            view.raw_value(),
+            day.year(),
+            u8::from(day.month()),
+            day.day()
+        )
     }
 
     /// The first of `suggested` or `suggested` with ` 2`, ` 3`, … before the extension that is not
@@ -1579,8 +2195,25 @@ impl JobsExport {
         suggested: &str,
         existing: impl IntoIterator<Item = S>,
     ) -> String {
-        let _ = (suggested, existing);
-        todo!()
+        let taken: HashSet<String> = existing
+            .into_iter()
+            .map(|n| fold_case(n.as_ref()))
+            .collect();
+        let free = |name: &str| !taken.contains(&fold_case(name));
+        if free(suggested) {
+            return suggested.to_owned();
+        }
+        // The extension is the substring from the last dot, unless the dot is the first character.
+        let dot = suggested
+            .rfind('.')
+            .filter(|i| *i > 0)
+            .unwrap_or(suggested.len());
+        let (stem, extension) = suggested.split_at(dot);
+        let numbered = |n: u32| format!("{stem} {n}{extension}");
+        (2..10_000)
+            .map(numbered)
+            .find(|name| free(name))
+            .unwrap_or_else(|| numbered(10_000))
     }
 }
 
@@ -1628,28 +2261,85 @@ impl PendingTriage {
 
     /// The footer note, or `None` when nothing waits.
     pub fn footer_note(&self) -> Option<String> {
-        todo!()
+        (self.total > 0).then(|| {
+            format!(
+                "· {} awaiting triage (see the {} view)",
+                self.total,
+                JobView::Pending.title()
+            )
+        })
     }
 
     /// The footer note's help: who waits, where to see them, and that
     /// `advance_per_run` is the whole advance pass, not this list's length.
     pub fn footer_help(&self) -> String {
-        todo!()
+        let title = JobView::Pending.title();
+        let top = self
+            .companies
+            .iter()
+            .take(5)
+            .map(|c| format!("{} {}", c.company, c.n))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let top = if top.is_empty() {
+            top
+        } else {
+            format!(" ({top})")
+        };
+        let (lead, seen) = if self.total == 1 {
+            (
+                "1 posting was read from its board but not triaged yet, so the ranked views do not list it".to_owned(),
+                format!("The {title} view lists it, unranked."),
+            )
+        } else {
+            (
+                format!(
+                    "{} postings were read from their boards but not triaged yet, so the ranked views do not list them",
+                    self.total
+                ),
+                format!("The {title} view lists them, unranked."),
+            )
+        };
+        format!(
+            "{lead}{top}. {seen} Each run advances at most the config's advance_per_run postings. That cap also scores and explains postings already past triage."
+        )
     }
 
     /// What an empty ranked view adds when postings wait: where to see them. `None`
     /// when nothing waits, and in the awaiting view itself.
     pub fn empty_list_note(&self, view: JobView) -> Option<String> {
-        let _ = view;
-        todo!()
+        if view == JobView::Pending || self.total <= 0 {
+            return None;
+        }
+        let (are, them) = if self.total == 1 {
+            ("posting is", "it")
+        } else {
+            ("postings are", "them")
+        };
+        Some(format!(
+            "{} {are} awaiting triage; see {them}, unranked, in the {} view.",
+            self.total,
+            JobView::Pending.title()
+        ))
     }
 
     /// What an empty search result adds when the search names postings that
     /// are still waiting, or `None` when it names none. Seen from the awaiting
     /// view itself, a waiting match would already be listed, so it says nothing.
     pub fn empty_search_note(&self, query: &str, view: JobView) -> Option<String> {
-        let _ = (query, view);
-        todo!()
+        if view == JobView::Pending || self.matching <= 0 || query.trim().is_empty() {
+            return None;
+        }
+        let (noun, are, them) = if self.matching == 1 {
+            ("posting", "is", "it")
+        } else {
+            ("postings", "are", "them")
+        };
+        Some(format!(
+            "{} {noun} matching “{query}” {are} awaiting triage; see {them}, unranked, in the {} view.",
+            self.matching,
+            JobView::Pending.title()
+        ))
     }
 }
 
@@ -1811,31 +2501,68 @@ impl JobFilter {
     /// No filter on. The currency alone filters nothing, nor does `or_remote`
     /// with nothing to widen.
     pub fn is_empty(&self) -> bool {
-        todo!()
+        let inert = JobFilter {
+            currency: self.currency.clone(),
+            or_remote: self.or_remote && !self.widens_to_remote(),
+            ..JobFilter::default()
+        };
+        *self == inert
     }
 
     /// How many filter groups are on, for a badge.
     pub fn active_count(&self) -> usize {
-        todo!()
+        [
+            !self.categories.is_empty(),
+            !self.fits.is_empty(),
+            !self.work_modes.is_empty(),
+            !self.sponsorships.is_empty(),
+            self.max_age_days.is_some(),
+            self.open_only,
+            !self.states.is_empty(),
+            !self.areas.is_empty(),
+            !self.countries.is_empty(),
+            self.remote_only,
+            self.widens_to_remote(),
+            self.min_salary.is_some(),
+            self.salary_listed,
+            !self.seniorities.is_empty(),
+            self.min_relevance.is_some(),
+        ]
+        .into_iter()
+        .filter(|on| *on)
+        .count()
     }
 
     /// `or_remote` with a state, area or country to widen and no `remote_only`:
     /// the only case Vani accepts --or-remote, and the only one where it does anything.
     pub fn widens_to_remote(&self) -> bool {
-        todo!()
+        self.or_remote
+            && !self.remote_only
+            && (!self.states.is_empty()
+                || !self.sendable_countries().is_empty()
+                || !sendable(&self.areas).is_empty())
     }
 
     /// Country names Vani can take on one `--country` flag. A comma would split
     /// into two countries, so it is left out instead.
     pub(crate) fn sendable_countries(&self) -> Vec<String> {
-        todo!()
+        sendable(&self.countries)
     }
 
     /// Countries export will write, in the order `--country` sends them.
     /// "none" is spoken as "no country listed". A name with a comma is left
     /// out, because the flag would split it into two countries.
     pub fn export_country_names(&self) -> Vec<String> {
-        todo!()
+        self.sendable_countries()
+            .into_iter()
+            .map(|c| {
+                if c == "none" {
+                    "no country listed".to_owned()
+                } else {
+                    c
+                }
+            })
+            .collect()
     }
 
     /// "Only remote" and "or remote" exclude each other: turning one on turns
@@ -1863,7 +2590,54 @@ impl JobFilter {
     }
 
     pub(crate) fn arguments(&self) -> Vec<String> {
-        todo!()
+        fn set(
+            args: &mut Vec<String>,
+            flag: &str,
+            values: impl IntoIterator<Item = impl AsRef<str>>,
+        ) {
+            let joined = values
+                .into_iter()
+                .map(|v| v.as_ref().to_owned())
+                .collect::<Vec<_>>();
+            if !joined.is_empty() {
+                args.extend([flag.to_owned(), joined.join(",")]);
+            }
+        }
+        let positive = |n: Option<i64>| n.filter(|n| *n > 0).map(|n| n.to_string());
+        let mut args: Vec<String> = Vec::new();
+        set(&mut args, "--category", &self.categories);
+        set(&mut args, "--fit", &self.fits);
+        set(&mut args, "--work-mode", &self.work_modes);
+        set(&mut args, "--sponsorship", &self.sponsorships);
+        set(
+            &mut args,
+            "--max-age",
+            self.max_age_days.map(|d| d.to_string()),
+        );
+        if self.open_only {
+            args.push("--open".to_owned());
+        }
+        set(&mut args, "--state", &self.states);
+        // An area never holds a comma (Vani splits locations on them), but one
+        // that did would split into two filters, so it is left out instead.
+        set(&mut args, "--area", sendable(&self.areas));
+        set(&mut args, "--country", self.sendable_countries());
+        if self.remote_only {
+            args.push("--remote".to_owned());
+        }
+        if self.widens_to_remote() {
+            args.push("--or-remote".to_owned());
+        }
+        set(&mut args, "--min-salary", positive(self.min_salary));
+        if self.salary_listed {
+            args.push("--salary-listed".to_owned());
+        }
+        if self.currency != JobFilter::default().currency {
+            args.extend(["--currency".to_owned(), self.currency.clone()]);
+        }
+        set(&mut args, "--seniority", &self.seniorities);
+        set(&mut args, "--min-relevance", positive(self.min_relevance));
+        args
     }
 }
 
@@ -1874,8 +2648,20 @@ pub const DEFAULT_RADIUS: f64 = 14.0;
 /// `radius` points, the earliest on a tie; `None` when none is that close or a
 /// position is unknown (a point the chart could not place is never picked).
 pub fn nearest(target: (f64, f64), points: &[Option<(f64, f64)>], radius: f64) -> Option<usize> {
-    let _ = (target, points, radius);
-    todo!()
+    if radius.is_nan() || radius <= 0.0 || !target.0.is_finite() || !target.1.is_finite() {
+        return None;
+    }
+    let mut best: Option<(usize, f64)> = None;
+    for (i, point) in points.iter().enumerate() {
+        let Some((x, y)) = point.filter(|(x, y)| x.is_finite() && y.is_finite()) else {
+            continue;
+        };
+        let distance = (x - target.0).hypot(y - target.1);
+        if distance < best.map_or(radius, |(_, d)| d) {
+            best = Some((i, distance));
+        }
+    }
+    best.map(|(i, _)| i)
 }
 
 /// `vani jobs stats --json`: distributions over the same selection a list shows.
@@ -2004,7 +2790,14 @@ impl JobsStatsAreaCount {
     }
 
     pub fn label(&self) -> String {
-        todo!()
+        [
+            self.area.as_str(),
+            self.state.as_deref().unwrap_or_default(),
+        ]
+        .into_iter()
+        .filter(|p| !p.is_empty())
+        .collect::<Vec<_>>()
+        .join(", ")
     }
 }
 
@@ -2160,16 +2953,34 @@ impl JobsClient {
     /// `--half-life` for a setting: nothing when it is unset, not usable, or
     /// already Vani's default.
     pub(crate) fn half_life_arguments(days: Option<f64>) -> Vec<String> {
-        let _ = days;
-        todo!()
+        days.filter(|d| {
+            d.is_finite()
+                && *d > 0.0
+                && *d <= Self::MAX_HALF_LIFE_DAYS
+                && *d != Self::DEFAULT_HALF_LIFE_DAYS
+        })
+        .map_or_else(Vec::new, |d| vec!["--half-life".to_owned(), general(d)])
     }
 
     /// Setting the options' `cancellation` stops the child at once and fails with `VaniCallCancelled`: a
     /// list a newer one superseded need not run on to its timeout (on a large ledger it takes many seconds
     /// of CPU and a gigabyte of memory).
     pub fn list(&self, view: JobView, options: JobsListOptions) -> anyhow::Result<JobsPage> {
-        let _ = (view, options);
-        todo!()
+        let args = Self::list_arguments(
+            view,
+            &options.query,
+            options.sort,
+            &options.filter,
+            options.limit,
+            self.half_life_days,
+        );
+        self.call(
+            &args,
+            JobsCallOptions {
+                cancellation: options.cancellation.as_deref(),
+                ..JobsCallOptions::default()
+            },
+        )
     }
 
     /// Distributions over the selection a list with the same arguments shows.
@@ -2180,8 +2991,13 @@ impl JobsClient {
         filter: &JobFilter,
         cancellation: Option<&CancelFlag>,
     ) -> anyhow::Result<JobsStats> {
-        let _ = (view, query, filter, cancellation);
-        todo!()
+        self.call(
+            &Self::stats_arguments(view, query, filter, self.half_life_days),
+            JobsCallOptions {
+                cancellation,
+                ..JobsCallOptions::default()
+            },
+        )
     }
 
     pub(crate) fn list_arguments(
@@ -2192,8 +3008,21 @@ impl JobsClient {
         limit: usize,
         half_life_days: Option<f64>,
     ) -> Vec<String> {
-        let _ = (view, query, sort, filter, limit, half_life_days);
-        todo!()
+        let mut args = strings(&[
+            "jobs",
+            "list",
+            "--json",
+            "--view",
+            view.raw_value(),
+            "--limit",
+        ]);
+        args.push(limit.to_string());
+        if sort != JobSort::Standard {
+            args.extend(strings(&["--sort", sort.raw_value()]));
+        }
+        args.extend(Self::half_life_arguments(half_life_days));
+        args.extend(Self::selection(query, filter));
+        args
     }
 
     pub(crate) fn stats_arguments(
@@ -2202,36 +3031,65 @@ impl JobsClient {
         filter: &JobFilter,
         half_life_days: Option<f64>,
     ) -> Vec<String> {
-        let _ = (view, query, filter, half_life_days);
-        todo!()
+        let mut args = strings(&["jobs", "stats", "--json", "--view", view.raw_value()]);
+        args.extend(Self::half_life_arguments(half_life_days));
+        args.extend(Self::selection(query, filter));
+        args
     }
 
     pub(crate) fn selection(query: &str, filter: &JobFilter) -> Vec<String> {
-        let _ = (query, filter);
-        todo!()
+        let mut args = Vec::new();
+        let query = query.trim();
+        if !query.is_empty() {
+            args.push("--q".to_owned());
+            args.push(query.graphemes(true).take(200).collect());
+        }
+        args.extend(filter.arguments());
+        args
     }
 
     pub fn show(&self, key: &str) -> anyhow::Result<Job> {
-        let _ = key;
-        todo!()
+        self.call(
+            &strings(&["jobs", "show", "--json", key]),
+            JobsCallOptions::default(),
+        )
     }
 
     /// Set the mark, or clear it with `None`.
     pub fn mark(&self, key: &str, mark: Option<JobMark>) -> anyhow::Result<Job> {
-        let _ = (key, mark);
-        todo!()
+        self.write_mark(key, mark.map_or("clear", JobMark::raw_value))
     }
 
     /// Set the stage of an applied job, or set it back to plain applied with `None`. The mark stays applied.
     pub fn stage(&self, key: &str, stage: Option<JobStage>) -> anyhow::Result<Job> {
-        let _ = (key, stage);
-        todo!()
+        self.write_mark(key, stage.map_or("unstage", JobStage::raw_value))
+    }
+
+    fn write_mark(&self, key: &str, word: &str) -> anyhow::Result<Job> {
+        self.call(
+            &strings(&["jobs", "mark", "--json", key, word]),
+            JobsCallOptions {
+                writes: true,
+                ..JobsCallOptions::default()
+            },
+        )
     }
 
     /// Save the note; an empty note clears it.
     pub fn note(&self, key: &str, text: &str) -> anyhow::Result<Job> {
-        let _ = (key, text);
-        todo!()
+        if text.len() > Self::MAX_NOTE_BYTES {
+            bail!(BankError::new(
+                format!("A note can be at most {} bytes.", Self::MAX_NOTE_BYTES),
+                None
+            ));
+        }
+        self.call(
+            &strings(&["jobs", "note", "--json", key, text]),
+            JobsCallOptions {
+                writes: true,
+                ..JobsCallOptions::default()
+            },
+        )
     }
 
     /// Write roles to `to` as an Excel workbook (`vani jobs export`): the first N of the list these
@@ -2245,8 +3103,16 @@ impl JobsClient {
         to: &Path,
         options: &JobsExportOptions,
     ) -> anyhow::Result<JobsExport> {
-        let _ = (view, scope, to, options);
-        todo!()
+        let Some(out) = to.to_str() else {
+            // vani would be given another name than the one chosen.
+            bail!(BankError::new(
+                "That file name cannot be passed to vani.",
+                None
+            ));
+        };
+        let args =
+            Self::export_arguments(view, scope, Some(out), options, self.half_life_days, false);
+        self.run_export(&args, scope, true)
     }
 
     /// What `export` would write, without writing anything (`--dry-run`): above all, how many of
@@ -2259,8 +3125,49 @@ impl JobsClient {
         filter: &JobFilter,
         scope: &JobsExportScope,
     ) -> anyhow::Result<JobsExport> {
-        let _ = (view, query, sort, filter, scope);
-        todo!()
+        let options = JobsExportOptions {
+            query: query.to_owned(),
+            sort,
+            filter: filter.clone(),
+            already: None,
+        };
+        let args = Self::export_arguments(view, scope, None, &options, self.half_life_days, true);
+        self.run_export(&args, scope, false)
+    }
+
+    fn run_export(
+        &self,
+        args: &[String],
+        scope: &JobsExportScope,
+        writes: bool,
+    ) -> anyhow::Result<JobsExport> {
+        let input = match scope {
+            JobsExportScope::Top(_) => None,
+            JobsExportScope::Keys(keys) if keys.is_empty() => {
+                bail!(BankError::new("Select at least one role to export.", None))
+            }
+            JobsExportScope::Keys(keys) if keys.len() > Self::MAX_EXPORT_ROWS => {
+                bail!(BankError::new(
+                    format!(
+                        "At most {} roles can be exported at once.",
+                        formatted(Self::MAX_EXPORT_ROWS as i64)
+                    ),
+                    None
+                ))
+            }
+            JobsExportScope::Keys(keys) => Some((keys.join("\n") + "\n").into_bytes()),
+        };
+        // "missing" can name every asked-for key: the list's bound, not a small one.
+        self.call(
+            args,
+            JobsCallOptions {
+                too_old: "this vani is too old to export jobs; rebuild the app",
+                input,
+                writes,
+                timeout: Some(self.export_timeout),
+                ..JobsCallOptions::default()
+            },
+        )
     }
 
     /// `out` `None` is vani's default file, for a dry run that writes none.
@@ -2272,8 +3179,25 @@ impl JobsClient {
         half_life_days: Option<f64>,
         dry_run: bool,
     ) -> Vec<String> {
-        let _ = (view, scope, out, options, half_life_days, dry_run);
-        todo!()
+        let mut args = strings(&["jobs", "export", "--json", "--view", view.raw_value()]);
+        // "--out=": a path is never read as a flag.
+        args.extend(out.map(|out| format!("--out={out}")));
+        match scope {
+            JobsExportScope::Top(n) => args.extend(["--top".to_owned(), n.to_string()]),
+            JobsExportScope::Keys(_) => args.push("--keys-stdin".to_owned()),
+        }
+        if let Some(already) = options.already {
+            args.extend(strings(&["--already-exported", already.raw_value()]));
+        }
+        if dry_run {
+            args.push("--dry-run".to_owned());
+        }
+        if options.sort != JobSort::Standard {
+            args.extend(strings(&["--sort", options.sort.raw_value()]));
+        }
+        args.extend(Self::half_life_arguments(half_life_days));
+        args.extend(Self::selection(&options.query, &options.filter));
+        args
     }
 
     /// Runs `vani <args>` and decodes its reply, with `input` as its stdin. `jobs
@@ -2288,8 +3212,32 @@ impl JobsClient {
         args: &[String],
         options: JobsCallOptions<'_>,
     ) -> anyhow::Result<T> {
-        let _ = (args, options);
-        todo!()
+        let timeout = options.timeout.unwrap_or(self.timeout);
+        if let (Some(serve), [jobs, op, json, rest @ ..]) = (&self.serve, args)
+            && jobs == "jobs"
+            && json == "--json"
+            && JobsServeClient::OPS.contains(&op.as_str())
+        {
+            let input = options.input.as_deref().map(String::from_utf8_lossy);
+            let answer = serve.ask(
+                op,
+                rest,
+                input.as_deref(),
+                options.writes,
+                timeout,
+                options.cancellation,
+            )?;
+            if let Some(answer) = answer {
+                return Self::decode(answer, &format!("vani jobs {op}"), options.max_output_bytes);
+            }
+        }
+        self.command(
+            args,
+            JobsCallOptions {
+                timeout: Some(timeout),
+                ..options
+            },
+        )
     }
 
     /// Runs `vani <args>` as a command, never through serve, and decodes its reply. `options.writes` has
@@ -2299,8 +3247,17 @@ impl JobsClient {
         args: &[String],
         options: JobsCallOptions<'_>,
     ) -> anyhow::Result<T> {
-        let _ = (args, options);
-        todo!()
+        vani_process::call(
+            &self.vani_binary,
+            args,
+            self.config_path.as_deref(),
+            self.state_dir.as_deref(),
+            options.input.as_deref(),
+            options.timeout.unwrap_or(self.timeout),
+            options.max_output_bytes,
+            options.too_old,
+            options.cancellation,
+        )
     }
 
     /// Serve's answer read as the command's: its reply decoded, or its failure returned.
@@ -2309,7 +3266,19 @@ impl JobsClient {
         name: &str,
         max_output_bytes: usize,
     ) -> anyhow::Result<T> {
-        let _ = (answer, name, max_output_bytes);
-        todo!()
+        match answer {
+            JobsServeClientAnswer::Failed { message } => Err(BankError::new(message, None).into()),
+            JobsServeClientAnswer::Reply(reply) if reply.len() > max_output_bytes => {
+                Err(vani_process::too_large(max_output_bytes).into())
+            }
+            JobsServeClientAnswer::Reply(reply) => {
+                Ok(vani_process::decode_reply(&reply, name, || {
+                    BankError::new(format!("{name} sent a reply this app cannot read"), None)
+                })?)
+            }
+        }
     }
 }
+
+#[cfg(test)]
+pub(crate) mod tests;

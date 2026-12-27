@@ -6,8 +6,10 @@
 //! extension uses. The card shows the resume saved for this job and can open it;
 //! choosing a different file still happens in the browser popup (see `RESUME_NOTE`).
 
+use unicode_segmentation::UnicodeSegmentation;
+
 use crate::home_overview::Reading;
-use crate::jobs::Job;
+use crate::jobs::{Job, JobMark};
 
 /// The longest posting text a draft is prefilled with. A scraped description can be
 /// megabytes; a text editor holding that stalls the sheet, and Claude needs far less.
@@ -29,8 +31,17 @@ pub enum ApplyKitResumePresence {
 
 /// "Resume_Acme.pdf · 12 KB · 2026-10-23". The date is omitted when it is not a day.
 pub fn resume_detail(name: &str, bytes: i64, picked_at: &str) -> String {
-    let _ = (name, bytes, picked_at);
-    todo!()
+    let kb = ((bytes.max(0) as f64 / 1024.0).round() as i64).max(1);
+    let day: Vec<&str> = picked_at.graphemes(true).take(10).collect();
+    let dated = day.len() == 10
+        && day
+            .iter()
+            .all(|c| *c == "-" || c.starts_with(char::is_numeric));
+    if dated {
+        format!("{name} · {kb} KB · {}", day.concat())
+    } else {
+        format!("{name} · {kb} KB")
+    }
 }
 
 /// What the draft sheet opens with: the job's own fields, the description cut to
@@ -45,27 +56,64 @@ pub struct ApplyKitDraftPrefill {
 /// `description` is the text the detail pane loaded, which a list row may not carry;
 /// when `None` the row's own description is used.
 pub fn draft_prefill(job: &Job, description: Option<&str>) -> ApplyKitDraftPrefill {
-    let _ = (job, description);
-    todo!()
+    ApplyKitDraftPrefill {
+        company: job.company.clone(),
+        title: job.title.clone(),
+        posting: description
+            .or(job.description.as_deref())
+            .unwrap_or_default()
+            .graphemes(true)
+            .take(MAX_POSTING_CHARS)
+            .collect(),
+    }
 }
 
 /// "27 saved answers · 3 to review", "No saved answers yet", "1 saved answer".
 pub fn readiness_line(total: i64, review: i64) -> String {
-    let _ = (total, review);
-    todo!()
+    let total = total.max(0);
+    let review = review.clamp(0, total);
+    if total == 0 {
+        return "No saved answers yet".to_owned();
+    }
+    let noun = if total == 1 { "answer" } else { "answers" };
+    let base = format!("{total} saved {noun}");
+    if review > 0 {
+        format!("{base} · {review} to review")
+    } else {
+        base
+    }
 }
 
 /// The application form's link, only when it is a real http(s) link that is not the
 /// posting itself (compared without the fragment and a trailing slash, and with scheme
 /// and host in lower case), so the card never repeats the main Open Posting button.
 pub fn distinct_apply_link(job: &Job) -> Option<String> {
-    let _ = job;
-    todo!()
+    let apply = job.apply_link()?;
+    match job.posting_link() {
+        Some(posting) if comparable(&apply) == comparable(&posting) => None,
+        _ => Some(apply),
+    }
 }
 
 pub(crate) fn comparable(u: &str) -> String {
-    let _ = u;
-    todo!()
+    let u = u.split_once('#').map_or(u, |(before, _)| before);
+    let Some((scheme, rest)) = u.split_once("://") else {
+        return u.to_owned();
+    };
+    let (authority, rest) = rest.split_at(rest.find(['/', '?']).unwrap_or(rest.len()));
+    let (path, query) = rest.split_at(rest.find('?').unwrap_or(rest.len()));
+    let host = authority.rfind('@').map_or(0, |at| at + 1);
+    let path = if path.len() > 1 {
+        path.strip_suffix('/').unwrap_or(path)
+    } else {
+        path
+    };
+    format!(
+        "{}://{}{}{path}{query}",
+        scheme.to_lowercase(),
+        &authority[..host],
+        authority[host..].to_lowercase()
+    )
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -115,6 +163,38 @@ pub fn steps(
     answers: &Reading<ApplyKitAnswerCounts>,
     resume: &ApplyKitResumePresence,
 ) -> Vec<ApplyKitStep> {
-    let _ = (job, answers, resume);
-    todo!()
+    let draft = match answers {
+        Reading::Pending => ApplyKitStepState::Todo,
+        Reading::Failed(why) => ApplyKitStepState::Unavailable(why.clone()),
+        Reading::Ready(a) if a.total > 0 && a.review == 0 => ApplyKitStepState::Done,
+        Reading::Ready(_) => ApplyKitStepState::Todo,
+    };
+    let attach = match resume {
+        ApplyKitResumePresence::Unknown | ApplyKitResumePresence::None => ApplyKitStepState::Manual,
+        ApplyKitResumePresence::Unavailable(why) => ApplyKitStepState::Unavailable(why.clone()),
+        ApplyKitResumePresence::Saved(_) => ApplyKitStepState::Done,
+    };
+    let applied = if job.mark() == Some(JobMark::Applied) {
+        ApplyKitStepState::Done
+    } else {
+        ApplyKitStepState::Todo
+    };
+    let step = |number, title: &str, state| ApplyKitStep {
+        number,
+        title: title.to_owned(),
+        state,
+    };
+    vec![
+        step(1, "Draft answers", draft),
+        step(2, "Attach resume", attach),
+        step(
+            3,
+            "Open posting & Fill with the extension",
+            ApplyKitStepState::Todo,
+        ),
+        step(4, "Mark applied", applied),
+    ]
 }
+
+#[cfg(test)]
+mod tests;

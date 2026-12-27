@@ -13,16 +13,22 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
+use anyhow::bail;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use unicode_properties::{GeneralCategory, UnicodeGeneralCategory};
 
 use crate::agent::XPCAgentClient;
 use crate::bank_validator::BankError;
+use crate::draft_settings::DraftSettings;
+use crate::job_ingest;
 use crate::job_row::JobRow;
-use crate::jobs::{JobMark, JobsClient, Lenient};
+use crate::jobs::{Job, JobMark, JobsCallOptions, JobsClient, Lenient, strings};
+use crate::jobs_serve::JobsServeClient;
+use crate::wire::whole_numbers;
 
 /// The note `vani jobs find` attaches when other postings at the page's company were
 /// applied to lately (internal/jobview.RepeatApplyNote). A note only: the extension
@@ -166,7 +172,42 @@ impl JobMatch {
     /// What a browser is told: the job to ask about, or that there is none. The
     /// ledger path and record count stay on this side.
     pub fn as_json_object(&self) -> Map<String, Value> {
-        todo!()
+        let mut out = Map::new();
+        out.insert("found".to_owned(), self.job.is_some().into());
+        out.insert("url".to_owned(), self.url.clone().into());
+        out.insert("matches".to_owned(), self.matches.into());
+        if self.ambiguous == Some(true) {
+            out.insert("ambiguous".to_owned(), true.into());
+        }
+        if let Some(job) = &self.job {
+            let mut j = Map::new();
+            for (key, value) in [
+                ("key", &job.key),
+                ("company", &job.company),
+                ("title", &job.title),
+                ("status", &job.status),
+                ("matchedOn", &job.matched_on),
+            ] {
+                j.insert(key.to_owned(), value.clone().into());
+            }
+            if job.closed == Some(true) {
+                j.insert("closed".to_owned(), true.into());
+            }
+            if let Some(mark) = job.mark() {
+                j.insert("mark".to_owned(), mark.raw_value().into());
+            }
+            if let Some(row) = job.row.as_ref().and_then(JobRow::json_object) {
+                j.insert("row".to_owned(), row.into());
+            }
+            if let Some(note) = job.repeat_apply.as_ref().and_then(RepeatApply::json_object) {
+                j.insert("repeatApply".to_owned(), note.into());
+            }
+            if let Some(note) = job.apply_form_note().filter(|n| !n.is_empty()) {
+                j.insert("applyFormNote".to_owned(), note.into());
+            }
+            out.insert("job".to_owned(), j.into());
+        }
+        out
     }
 }
 
@@ -214,13 +255,37 @@ impl JobsBackend for JobsClient {
     /// as the command's own timeout does. The command is never given serve's `--fresh`: it reads the
     /// ledger every time.
     fn find(&self, url: &str) -> anyhow::Result<JobMatch> {
-        let _ = url;
-        todo!()
+        let args = strings(&["jobs", "find", "--json", "--url", url]);
+        let Some(serve) = &self.serve else {
+            return self.call(&args, JobsCallOptions::default());
+        };
+        let name = "vani jobs find";
+        let started = Instant::now();
+        if let Some(answer) = serve.find(&strings(&["--url", url]), self.timeout, None)? {
+            return Self::decode(answer, name, Self::MAX_OUTPUT_BYTES);
+        }
+        let left = self.timeout.saturating_sub(started.elapsed());
+        if left < Self::FIND_COMMAND_RESERVE {
+            bail!(BankError::new(
+                format!("{name} did not finish within {} s", self.timeout.as_secs()),
+                None
+            ));
+        }
+        self.command(
+            &args,
+            JobsCallOptions {
+                timeout: Some(left),
+                ..JobsCallOptions::default()
+            },
+        )
     }
 
     fn mark_applied(&self, key: &str) -> anyhow::Result<()> {
-        let _ = key;
-        todo!()
+        let job = self.mark(key, Some(JobMark::Applied))?;
+        if job.mark() != Some(JobMark::Applied) {
+            bail!(BankError::new("vani did not record the mark", None));
+        }
+        Ok(())
     }
 
     fn ingest(&self, payload: &[u8]) -> anyhow::Result<Vec<u8>> {
@@ -244,19 +309,26 @@ impl AgentJobsOps {
 
     /// The match as JSON (`JobMatch`).
     pub fn find(&self, url: &str) -> Result<Vec<u8>, String> {
-        let _ = url;
-        todo!()
+        let url = checked_url_str(url).ok_or("not an http(s) page URL")?;
+        let found = self.jobs.find(url).map_err(|e| e.to_string())?;
+        serde_json::to_vec(&found).map_err(|e| e.to_string())
     }
 
     pub fn mark_applied(&self, key: &str) -> Result<(), String> {
-        let _ = key;
-        todo!()
+        let key = checked_key_str(key).ok_or("not a posting key")?;
+        self.jobs.mark_applied(key).map_err(|e| e.to_string())
     }
 
     /// Re-checks the request, since the agent trusts no caller, and hands vani the rebuilt one.
     pub fn ingest(&self, payload: &[u8]) -> Result<Vec<u8>, String> {
-        let _ = payload;
-        todo!()
+        if payload.len() > job_ingest::MAX_PAYLOAD_BYTES {
+            return Err("not a jobsIngest request".to_owned());
+        }
+        let Ok(Value::Object(request)) = serde_json::from_slice(payload) else {
+            return Err("not a jobsIngest request".to_owned());
+        };
+        let checked = job_ingest::payload(&request).map_err(|e| e.to_string())?;
+        self.jobs.ingest(&checked).map_err(|e| e.to_string())
     }
 }
 
@@ -271,7 +343,6 @@ pub struct AgentJobsBackends {
     pub store_dir: PathBuf,
     pub vani_binary: PathBuf,
     /// True once `warm` has been called.
-    #[allow(dead_code, reason = "warm's body is not written yet")]
     warmed: AtomicBool,
     /// A find's whole budget, serve's start included; under the client's agent call timeout so a hung
     /// vani is an error, not silence.
@@ -296,18 +367,28 @@ impl AgentJobsBackends {
         }
     }
 
+    fn ops(&self, timeout: Duration, resident: bool) -> AgentJobsOps {
+        AgentJobsOps::new(DraftSettings::jobs_backend(
+            &self.store_dir,
+            &self.vani_binary,
+            timeout,
+            resident,
+            resident,
+        ))
+    }
+
     pub fn find(&self) -> AgentJobsOps {
-        todo!()
+        self.ops(self.find_timeout, true)
     }
 
     pub fn mark_applied(&self) -> AgentJobsOps {
-        todo!()
+        self.ops(self.find_timeout, false)
     }
 
     /// Queueing scraped jobs may drain the inbox into the ledger, so it gets its own ceiling
     /// (`JobsClient::INGEST_TIMEOUT`).
     pub fn ingest(&self) -> AgentJobsOps {
-        todo!()
+        self.ops(JobsClient::INGEST_TIMEOUT, true)
     }
 
     /// Begins starting serve for the saved settings on a thread of its own, so a find meets a serve
@@ -317,36 +398,74 @@ impl AgentJobsBackends {
     /// does a warm-up whose settings a change has overtaken: it never replaces the serve a request
     /// started for newer settings (`JobsServeClient::warm_shared`).
     pub fn warm(&self) {
-        todo!()
+        if self.warmed.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        let (store_dir, vani_binary) = (self.store_dir.clone(), self.vani_binary.clone());
+        std::thread::spawn(move || {
+            let Ok(settings) = DraftSettings::load(&store_dir) else {
+                return;
+            };
+            let (config, state) = settings.jobs_paths();
+            JobsServeClient::warm_shared(&vani_binary, config.as_deref(), state.as_deref(), true);
+        });
     }
 
     /// Stops the agent's serve and waits for it to exit (`JobsServeClient::stop_shared`, exiting): the
     /// agent calls it before it exits, so no serve outlives it, and none starts after it. `grace` is
     /// `vani_process::TERMINATION_GRACE` outside tests.
     pub fn stop_serve(grace: Duration) -> bool {
-        let _ = grace;
-        todo!()
+        JobsServeClient::stop_shared(grace, true)
     }
+}
+
+fn agent_unreachable() -> anyhow::Error {
+    let reply = XPCAgentClient::unreachable();
+    let why = reply.get("error").and_then(Value::as_str);
+    BankError::new(why.unwrap_or("the agent sent no result"), None).into()
+}
+
+/// A payload the agent sent, or why there is none.
+fn answered(reply: Option<(Option<Vec<u8>>, Option<String>)>) -> anyhow::Result<Vec<u8>> {
+    let (data, error) = reply.ok_or_else(agent_unreachable)?;
+    data.ok_or_else(|| {
+        let why = error.unwrap_or_else(|| "the agent sent no result".to_owned());
+        BankError::new(why, None).into()
+    })
 }
 
 /// The agent's route: the Jobs ops go to the agent, which runs `vani jobs`. Unlike drafts and
 /// suggestions these are not jobs: they answer in one call and are never queued behind one.
 impl JobsBackend for XPCAgentClient {
     fn find(&self, url: &str) -> anyhow::Result<JobMatch> {
-        let _ = url;
-        todo!()
+        let found = answered(self.call(XPCAgentClient::CALL_TIMEOUT, |agent, done| {
+            agent.find(url, Box::new(move |data, error| done.set((data, error))));
+        }))?;
+        serde_json::from_slice::<Value>(&found)
+            .and_then(|v| JobMatch::deserialize(whole_numbers(&v).as_ref()))
+            .map_err(|_| BankError::new("the agent's reply was not understood", None).into())
     }
 
     fn mark_applied(&self, key: &str) -> anyhow::Result<()> {
-        let _ = key;
-        todo!()
+        let error = self
+            .call(XPCAgentClient::CALL_TIMEOUT, |agent, done| {
+                agent.mark_applied(key, Box::new(move |error| done.set(error)));
+            })
+            .ok_or_else(agent_unreachable)?;
+        error.map_or(Ok(()), |e| Err(BankError::new(e, None).into()))
     }
 
     /// vani may drain the inbox into the ledger, so this waits longer than the other calls
     /// (`XPCAgentClient::INGEST_CALL_TIMEOUT`).
     fn ingest(&self, payload: &[u8]) -> anyhow::Result<Vec<u8>> {
-        let _ = payload;
-        todo!()
+        answered(
+            self.call(XPCAgentClient::INGEST_CALL_TIMEOUT, |agent, done| {
+                agent.ingest(
+                    payload,
+                    Box::new(move |data, error| done.set((data, error))),
+                );
+            }),
+        )
     }
 }
 
@@ -354,6 +473,11 @@ impl JobsBackend for XPCAgentClient {
 pub const MAX_URL_BYTES: usize = 2048;
 /// marks.MaxKeyBytes.
 pub const MAX_KEY_BYTES: usize = 512;
+
+/// Not whitespace, a control or an invisible format character (Foundation's `controlCharacters` is both).
+fn printable(c: char) -> bool {
+    !c.is_whitespace() && !c.is_control() && c.general_category() != GeneralCategory::Format
+}
 
 /// `checked_url_str` of a request's field: `None` too when it is absent or not a string.
 pub fn checked_url(raw: Option<&Value>) -> Option<&str> {
@@ -364,8 +488,13 @@ pub fn checked_url(raw: Option<&Value>) -> Option<&str> {
 /// characters, or `None`. A page URL that fails is refused before `vani` starts,
 /// which also keeps vani's exit 2 (a usage error) from reading as "this vani is old".
 pub fn checked_url_str(raw: &str) -> Option<&str> {
-    let _ = raw;
-    todo!()
+    if raw.len() > MAX_URL_BYTES {
+        return None;
+    }
+    Job::http_url(Some(raw))?;
+    raw.chars()
+        .all(|c| printable(c) && !['<', '>', '\\'].contains(&c))
+        .then_some(raw)
 }
 
 /// `checked_key_str` of a request's field: `None` too when it is absent or not a string.
@@ -376,6 +505,13 @@ pub fn checked_key(raw: Option<&Value>) -> Option<&str> {
 /// A posting key as vani writes them (`ats:board:id`): bounded, printable,
 /// with an ats prefix, and never starting with "-" so it cannot read as a flag.
 pub fn checked_key_str(raw: &str) -> Option<&str> {
-    let _ = raw;
-    todo!()
+    (!raw.is_empty()
+        && raw.len() <= MAX_KEY_BYTES
+        && !raw.starts_with('-')
+        && raw.contains(':')
+        && raw.chars().all(printable))
+    .then_some(raw)
 }
+
+#[cfg(test)]
+pub(crate) mod tests;

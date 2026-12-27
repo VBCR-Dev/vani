@@ -80,8 +80,14 @@ impl JobRowDecodeError {
     /// The refusal inside a decode error, or `None` when decoding failed for another reason: serde
     /// carries a custom error as its text only.
     pub fn from_serde(error: &serde_json::Error) -> Option<JobRowDecodeError> {
-        let _ = error;
-        todo!()
+        error
+            .to_string()
+            .strip_prefix("jobs row schema version ")?
+            .split_once(" is not supported")?
+            .0
+            .parse()
+            .ok()
+            .map(|version| JobRowDecodeError { version })
     }
 }
 
@@ -124,3 +130,6 @@ impl Serialize for JobRow {
         JobRow::serialize(self, serializer)
     }
 }
+
+#[cfg(test)]
+mod tests;

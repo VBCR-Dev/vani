@@ -1,8 +1,15 @@
 //! Vani's watchlist: the boards it reads, as `vani watchlist` lists, adds and removes them.
 
+use std::collections::HashSet;
+
+use anyhow::bail;
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer};
 
-use crate::jobs::{JobsClient, null_as_default};
+use crate::bank_validator::BankError;
+use crate::job_applied::MAX_URL_BYTES;
+use crate::jobs::{Job, JobsClient, null_as_default};
+use crate::vani_process;
 
 /// One board of Vani's watchlist, as `vani watchlist list --json` prints it
 /// (docs/EXTENSION_INGEST.md "Saved searches in the app"). Decoded leniently:
@@ -112,12 +119,24 @@ impl WatchlistEntry {
 
     /// The search terms: `searches` when vani sent them, then the single `search`; blanks and repeats dropped.
     pub fn terms(&self) -> Vec<String> {
-        todo!()
+        let mut seen = HashSet::new();
+        self.searches
+            .iter()
+            .flatten()
+            .chain(&self.search)
+            .map(|term| term.trim())
+            .filter(|term| !term.is_empty() && seen.insert(*term))
+            .map(str::to_owned)
+            .collect()
     }
 
     /// The page to open for a careers-page board: its `url`, only when it is https.
     pub fn open_url(&self) -> Option<String> {
-        todo!()
+        let url = self.url.as_deref().filter(|u| u.len() <= MAX_URL_BYTES)?;
+        Job::http_url(self.is_page().then_some(url)).filter(|u| {
+            u.get(..8)
+                .is_some_and(|head| head.eq_ignore_ascii_case("https://"))
+        })
     }
 }
 
@@ -127,9 +146,42 @@ impl JobsClient {
     /// The most boards shown; a longer list is refused rather than cut.
     pub(crate) const MAX_WATCHLIST_ENTRIES: usize = 5000;
 
+    fn call_watchlist<T: DeserializeOwned + 'static>(
+        &self,
+        args: &[&str],
+        max_output_bytes: usize,
+        too_old: &str,
+    ) -> anyhow::Result<T> {
+        vani_process::call(
+            &self.vani_binary,
+            args,
+            self.config_path.as_deref(),
+            self.state_dir.as_deref(),
+            None,
+            self.timeout,
+            max_output_bytes,
+            too_old,
+            None,
+        )
+    }
+
     /// `vani watchlist list --json`. Fails with vani's own message, never with an empty list.
     pub fn watchlist(&self) -> anyhow::Result<Vec<WatchlistEntry>> {
-        todo!()
+        let list: WatchlistReply = self.call_watchlist(
+            &["watchlist", "list", "--json"],
+            Self::MAX_WATCHLIST_BYTES,
+            "this vani is too old to list saved searches; rebuild the app",
+        )?;
+        if list.entries.len() > Self::MAX_WATCHLIST_ENTRIES {
+            bail!(BankError::new(
+                format!(
+                    "vani listed more than {} boards",
+                    Self::MAX_WATCHLIST_ENTRIES
+                ),
+                None
+            ));
+        }
+        Ok(list.entries)
     }
 
     /// `vani watchlist add --json --ats ... --token ... --company ... [--allow-host]`.
@@ -140,14 +192,44 @@ impl JobsClient {
         company: &str,
         allow_host: bool,
     ) -> anyhow::Result<WatchlistEntry> {
-        let _ = (ats, token, company, allow_host);
-        todo!()
+        let mut args = vec![
+            "watchlist",
+            "add",
+            "--json",
+            "--ats",
+            ats,
+            "--token",
+            token,
+            "--company",
+            company,
+        ];
+        if allow_host {
+            args.push("--allow-host");
+        }
+        let reply: WatchlistAddReply = self.call_watchlist(
+            &args,
+            64 << 10,
+            "this vani is too old to add watchlist boards; rebuild the app",
+        )?;
+        Ok(reply.board)
     }
 
     /// `vani watchlist remove --json --ats ... --token ...`: the reply names the board it removed.
     pub fn remove_board(&self, ats: &str, token: &str) -> anyhow::Result<WatchlistEntry> {
-        let _ = (ats, token);
-        todo!()
+        let reply: WatchlistRemoveReply = self.call_watchlist(
+            &[
+                "watchlist",
+                "remove",
+                "--json",
+                "--ats",
+                ats,
+                "--token",
+                token,
+            ],
+            64 << 10,
+            "this vani is too old to remove watchlist boards; rebuild the app",
+        )?;
+        Ok(reply.removed)
     }
 }
 
@@ -176,3 +258,6 @@ impl<'de> Deserialize<'de> for WatchlistReply {
         })
     }
 }
+
+#[cfg(test)]
+mod tests;

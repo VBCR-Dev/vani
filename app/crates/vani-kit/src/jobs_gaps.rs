@@ -8,11 +8,13 @@
 use std::collections::HashSet;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
+use serde_json::Value;
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::bank_validator::BankError;
-use crate::jobs::{JobFilter, JobView, JobsClient, JobsInsight};
+use crate::jobs::{JobFilter, JobView, JobsCallOptions, JobsClient, JobsInsight, strings};
 use crate::vani_process::CancelFlag;
+use crate::wire::whole_numbers;
 
 // `remote = "Self"` makes the derived code inherent functions, which the trait impls below wrap.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -104,7 +106,12 @@ impl JobsGapsGap {
 
     /// Why it is a gap: DevPrism's finding, else the target summary not naming it.
     pub fn basis_label(&self) -> String {
-        todo!()
+        let roles = JobsGaps::count(self.roles, "role");
+        match self.missing {
+            ..=0 => "Not named by your target summary".to_owned(),
+            n if n >= self.roles => format!("Found missing by DevPrism in {roles}"),
+            n => format!("Found missing by DevPrism in {n} of {roles}"),
+        }
     }
 
     /// "3 roles · 2 companies".
@@ -118,7 +125,17 @@ impl JobsGapsGap {
 
     /// The tooltip: what the weights add up.
     pub fn weight_help(&self) -> String {
-        todo!()
+        let mut s = format!(
+            "Weight {}: the summed priority of the roles that ask for it.",
+            Self::one(self.weight)
+        );
+        if self.missing > 0 {
+            s += &format!(
+                " {} of it from roles where DevPrism found it missing.",
+                Self::one(self.missing_weight)
+            );
+        }
+        s
     }
 
     pub(crate) fn one(v: f64) -> String {
@@ -169,8 +186,23 @@ impl JobsGaps {
     /// Decodes one reply, refusing one that is too large, malformed, or that
     /// contradicts itself (a count that cannot add up is never displayed).
     pub fn decode(data: &[u8]) -> Result<JobsGaps, BankError> {
-        let _ = data;
-        todo!()
+        if data.len() > Self::MAX_REPLY_BYTES {
+            return Err(BankError::new(
+                format!(
+                    "vani's gaps reply was larger than {} MB",
+                    Self::MAX_REPLY_BYTES >> 20
+                ),
+                None,
+            ));
+        }
+        let malformed =
+            |why: String| BankError::new(format!("vani's gaps reply is malformed: {why}"), None);
+        let value: Value = serde_json::from_slice(data)
+            .map_err(|_| malformed("The given data was not valid JSON.".to_owned()))?;
+        let gaps = JobsGaps::deserialize(whole_numbers(&value).as_ref())
+            .map_err(|e: serde_json::Error| malformed(describe(&e.to_string())))?;
+        gaps.check().map_err(malformed)?;
+        Ok(gaps)
     }
 
     /// Why the reply contradicts itself, or nothing when it adds up.
@@ -214,21 +246,45 @@ impl JobsGaps {
     }
 
     pub fn status(&self) -> JobsGapsStatus {
-        todo!()
+        if !self.gaps.is_empty() {
+            JobsGapsStatus::Listed
+        } else if self.roles == 0 {
+            JobsGapsStatus::NoRoles
+        } else if !self.target_known && self.with_missing == 0 {
+            JobsGapsStatus::Unjudged
+        } else {
+            JobsGapsStatus::None {
+                keywords_judged: self.target_known,
+            }
+        }
     }
 
     pub fn status_text(&self) -> Option<&'static str> {
-        todo!()
+        match self.status() {
+            JobsGapsStatus::Listed => None,
+            JobsGapsStatus::NoRoles => Some("No roles in this list, so there is nothing to judge."),
+            JobsGapsStatus::Unjudged => Some(
+                "No gaps could be judged: no role has a DevPrism gap analysis and your target summary was not read.",
+            ),
+            JobsGapsStatus::None {
+                keywords_judged: true,
+            } => Some("No gaps found."),
+            JobsGapsStatus::None {
+                keywords_judged: false,
+            } => Some("No DevPrism gaps found. Keyword gaps were not judged."),
+        }
     }
 
     /// Shown whenever the target summary was not read and roles were counted.
     pub fn target_note(&self) -> Option<&'static str> {
-        todo!()
+        (!self.target_known && self.roles > 0)
+            .then_some("Only DevPrism gaps were counted: your target summary was not read.")
     }
 
     /// "Showing 25 of 61", when Vani cut the list.
     pub fn shown_note(&self) -> Option<String> {
-        todo!()
+        (self.total_gaps > self.gaps.len() as i64)
+            .then(|| format!("Showing {} of {}", self.gaps.len(), self.total_gaps))
     }
 
     /// "12 roles, 4 with a DevPrism gap analysis".
@@ -241,8 +297,24 @@ impl JobsGaps {
     }
 
     pub(crate) fn count(n: i64, noun: &str) -> String {
-        let _ = (n, noun);
-        todo!()
+        if n == 1 {
+            return format!("1 {noun}");
+        }
+        match noun.strip_suffix('y') {
+            Some(stem) if stem.ends_with(|c| !"aeiou".contains(c)) => format!("{n} {stem}ies"),
+            _ => format!("{n} {noun}s"),
+        }
+    }
+}
+
+/// What a decode error says about the reply, without the value it met.
+fn describe(error: &str) -> String {
+    let field = error
+        .strip_prefix("missing field `")
+        .and_then(|rest| rest.split_once('`'));
+    match field {
+        Some((name, _)) => format!("missing “{name}”"),
+        None => "a field has the wrong type".to_owned(),
     }
 }
 
@@ -262,8 +334,9 @@ impl Serialize for JobsGaps {
 
 impl JobsClient {
     pub(crate) fn gaps_arguments(view: JobView, query: &str, filter: &JobFilter) -> Vec<String> {
-        let _ = (view, query, filter);
-        todo!()
+        let mut args = strings(&["jobs", "gaps", "--json", "--view", view.raw_value()]);
+        args.extend(Self::selection(query, filter));
+        args
     }
 
     /// The skills the roles a list with the same arguments shows ask for that
@@ -275,7 +348,17 @@ impl JobsClient {
         filter: &JobFilter,
         cancellation: Option<&CancelFlag>,
     ) -> anyhow::Result<JobsGaps> {
-        let _ = (view, query, filter, cancellation);
-        todo!()
+        self.call(
+            &Self::gaps_arguments(view, query, filter),
+            JobsCallOptions {
+                max_output_bytes: JobsGaps::MAX_REPLY_BYTES,
+                too_old: "this vani is too old for skills to build; rebuild the app",
+                cancellation,
+                ..JobsCallOptions::default()
+            },
+        )
     }
 }
+
+#[cfg(test)]
+mod tests;

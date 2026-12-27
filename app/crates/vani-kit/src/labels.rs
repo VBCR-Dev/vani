@@ -3,12 +3,12 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Deserializer, de};
 use serde_json::Value;
 
-use crate::jobs::JobsClient;
+use crate::jobs::{JobsCallOptions, JobsClient, strings};
 
 /// The label vocabularies, owned by Go (internal/jobview/labels.go) and read
 /// once from `vani labels --json`: fit, status, category and the triage slots'
@@ -52,8 +52,14 @@ impl LabelVocabularyDecodeError {
     /// The refusal inside a decode error, or `None` when decoding failed for another reason: serde
     /// carries a custom error as its text only.
     pub fn from_serde(error: &serde_json::Error) -> Option<LabelVocabularyDecodeError> {
-        let _ = error;
-        todo!()
+        error
+            .to_string()
+            .strip_prefix("label table schema version ")?
+            .split_once(" is not supported")?
+            .0
+            .parse()
+            .ok()
+            .map(|version| LabelVocabularyDecodeError { version })
     }
 }
 
@@ -226,37 +232,57 @@ pub enum LabelsSource {
     Fallback,
 }
 
+static STATE: LazyLock<Mutex<(Arc<LabelVocabulary>, LabelsSource)>> = LazyLock::new(|| {
+    Mutex::new((
+        Arc::new(LabelVocabulary::fallback()),
+        LabelsSource::Fallback,
+    ))
+});
+
+fn state() -> MutexGuard<'static, (Arc<LabelVocabulary>, LabelsSource)> {
+    STATE.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// The vocabulary the app shows, process-wide. It starts as the built-in
 /// fallback with `source() == Fallback`; `install` replaces it with vani's table.
 pub fn current() -> Arc<LabelVocabulary> {
-    todo!()
+    state().0.clone()
 }
 
 pub fn source() -> LabelsSource {
-    todo!()
+    state().1
 }
 
 /// Make vani's table the one shown.
 pub fn install(vocabulary: LabelVocabulary) {
-    let _ = vocabulary;
-    todo!()
+    *state() = (Arc::new(vocabulary), LabelsSource::Vani);
 }
 
 /// Back to the built-in table (tests, and a vani that stopped answering).
 pub fn use_fallback() {
-    todo!()
+    *state() = (
+        Arc::new(LabelVocabulary::fallback()),
+        LabelsSource::Fallback,
+    );
 }
 
 /// An option value in words: "none" is no reading; a value no table knows
 /// shows with underscores and hyphens as spaces.
 pub fn label(value: &str) -> String {
-    let _ = value;
-    todo!()
+    if value == "none" {
+        return "No reading".to_owned();
+    }
+    current()
+        .label(value)
+        .map_or_else(|| value.replace(['_', '-'], " "), str::to_owned)
 }
 
 impl JobsClient {
     /// `vani labels --json`: reads no config, ledger or state.
     pub fn labels(&self) -> anyhow::Result<LabelVocabulary> {
-        todo!()
+        self.call(&strings(&["labels", "--json"]), JobsCallOptions::default())
     }
 }
+
+#[cfg(test)]
+pub(crate) mod tests;

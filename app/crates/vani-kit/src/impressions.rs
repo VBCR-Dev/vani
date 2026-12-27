@@ -7,7 +7,8 @@
 use serde::{Deserialize, Serialize};
 use time::{OffsetDateTime, UtcOffset};
 
-use crate::jobs::{JobView, JobsClient};
+use crate::jobs::{JobView, JobsClient, strings};
+use crate::vani_process;
 
 /// Where a reported row was shown; the values `--surface` takes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -90,15 +91,27 @@ impl JobsClient {
     /// the same view again the same day reports nothing new and a new day is a
     /// new slate. `offset` is the local one at `day`.
     pub fn jobs_slate(view: JobView, day: OffsetDateTime, offset: UtcOffset) -> String {
-        let _ = (view, day, offset);
-        todo!()
+        let day = day.to_offset(offset);
+        Self::slate_token(&format!(
+            "{}-{:04}{:02}{:02}",
+            view.raw_value(),
+            day.year(),
+            u8::from(day.month()),
+            day.day()
+        ))
     }
 
     /// `s` as the token Go's feedback log takes: lower case, anything outside
     /// letters, digits and `_:-.` becomes `-`, at most 64 characters.
     pub fn slate_token(s: &str) -> String {
-        let _ = s;
-        todo!()
+        s.to_lowercase()
+            .chars()
+            .take(64)
+            .map(|c| match c {
+                'a'..='z' | '0'..='9' | '_' | ':' | '-' | '.' => c,
+                _ => '-',
+            })
+            .collect()
     }
 
     pub(crate) fn impressions_arguments(
@@ -106,8 +119,20 @@ impl JobsClient {
         slate: &str,
         section: &str,
     ) -> Vec<String> {
-        let _ = (surface, slate, section);
-        todo!()
+        let mut args = strings(&[
+            "impressions",
+            "log",
+            "--json",
+            "--surface",
+            surface.raw_value(),
+            "--slate",
+            &Self::slate_token(slate),
+        ]);
+        let section = Self::slate_token(section);
+        if !section.is_empty() {
+            args.extend(["--section".to_owned(), section]);
+        }
+        args
     }
 
     /// The request body: `keys` in display order from `first_position`, at most `MAX_IMPRESSION_ROWS`.
@@ -120,8 +145,25 @@ impl JobsClient {
         source: Option<&str>,
         p_select: Option<f64>,
     ) -> anyhow::Result<Vec<u8>> {
-        let _ = (keys, first_position, source, p_select);
-        todo!()
+        #[derive(Serialize)]
+        struct Request {
+            rows: Vec<ImpressionRow>,
+        }
+        let sampled = source
+            .map(Self::slate_token)
+            .filter(|s| !s.is_empty())
+            .zip(p_select.filter(|p| p.is_finite() && *p > 0.0));
+        let first = usize::try_from(first_position).unwrap_or(1).max(1);
+        let rows = keys
+            .iter()
+            .take(Self::MAX_IMPRESSION_ROWS)
+            .enumerate()
+            .map(|(i, key)| {
+                let (source, p_select) = sampled.clone().unzip();
+                ImpressionRow::new(key, first.saturating_add(i), source, p_select)
+            })
+            .collect();
+        Ok(serde_json::to_vec(&Request { rows })?)
     }
 
     /// Reports `keys` (in display order, the first at `options.first_position`) as shown on
@@ -134,7 +176,28 @@ impl JobsClient {
         keys: &[String],
         options: &ImpressionsOptions,
     ) -> anyhow::Result<i64> {
-        let _ = (surface, slate, keys, options);
-        todo!()
+        if keys.is_empty() {
+            return Ok(0);
+        }
+        let reply: JobsClientImpressionsLogged = vani_process::call(
+            &self.vani_binary,
+            &Self::impressions_arguments(surface, slate, &options.section),
+            self.config_path.as_deref(),
+            self.state_dir.as_deref(),
+            Some(&Self::impressions_request(
+                keys,
+                options.first_position,
+                options.source.as_deref(),
+                options.p_select,
+            )?),
+            self.timeout,
+            1 << 16,
+            "this vani is too old to record impressions; rebuild the app",
+            None,
+        )?;
+        Ok(reply.logged)
     }
 }
+
+#[cfg(test)]
+mod tests;
