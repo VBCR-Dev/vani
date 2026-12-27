@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui_kit::{App, AppContext as _, Context, Entity, TestAppContext};
+use gpui_kit::{AnyWindowHandle, App, AppContext as _, Context, Entity, TestAppContext};
 use serde_json::{Value, json};
 use vani_kit::bank_store::BankStore;
 use vani_kit::jobs::Job;
@@ -154,7 +154,7 @@ pub(crate) fn place(entry: &str) -> ResumeDraftPlace {
 
 pub(crate) struct Rig {
     pub f: FakeVani,
-    pub bank: tempfile::TempDir,
+    _bank: tempfile::TempDir,
     pub resume: Entity<ResumeStudioModel>,
     pub e: Entity<ResumeStudioEditor>,
     pub cx: TestAppContext,
@@ -199,7 +199,7 @@ impl Rig {
             m
         });
         let e = cx.new(|_| ResumeStudioEditor::new(A, resume.clone(), setup.job.then(job)));
-        let r = Self { f, bank, resume, e, cx };
+        let r = Self { f, _bank: bank, resume, e, cx };
 
         let known = json!({"pool": setup.pool.then(pool), "check_error": setup.check_error});
         let show = if setup.versions {
@@ -326,4 +326,10 @@ impl Rig {
         let path = self.f.path(name);
         eventually(&mut self.cx, name, |_| path.exists()).await;
     }
+}
+
+/// The words on the window: every text it painted in its last frame, a line for each.
+pub(crate) fn words(window: AnyWindowHandle, cx: &mut TestAppContext) -> String {
+    let texts = cx.update_window(window, |_, window, _| gpui_kit::base::test_support::texts(window)).unwrap();
+    texts.iter().map(gpui_kit::base::test_support::TextSnapshot::text).collect::<Vec<_>>().join("\n")
 }
