@@ -1994,7 +1994,6 @@ mod over_a_fake_vani {
     }
 
     #[test]
-    #[ignore = "needs vani_process"]
     fn reads_status_and_passes_the_vani_paths() {
         let (dir, vani) = fake_vani(&Reply::default().json(), 0, "");
         let s = client(&vani, TIMEOUT).status().unwrap();
@@ -2003,7 +2002,6 @@ mod over_a_fake_vani {
     }
 
     #[test]
-    #[ignore = "needs vani_process"]
     fn surfaces_an_error_reply() {
         assert_eq!(
             status_error(r#"{"error":"state dir is not readable"}"#, 1),
@@ -2012,7 +2010,6 @@ mod over_a_fake_vani {
     }
 
     #[test]
-    #[ignore = "needs vani_process"]
     fn rejects_a_too_old_vani_garbage_and_another_version() {
         let old = status_error("vani: flag provided but not defined: -json", 2);
         assert!(old.contains("too old"), "{old}");
@@ -2029,7 +2026,6 @@ mod over_a_fake_vani {
     }
 
     #[test]
-    #[ignore = "needs vani_process"]
     fn reports_a_missing_binary_a_timeout_and_an_oversized_reply() {
         let missing = client(Path::new("/nonexistent/vani"), TIMEOUT)
             .status()
@@ -2049,7 +2045,6 @@ mod over_a_fake_vani {
     }
 
     #[test]
-    #[ignore = "needs vani_process"]
     fn asks_for_the_latest_runs_failures_with_the_vani_paths() {
         let (dir, vani) = fake_vani(OK_REPLY, 0, "");
         let report = client(&vani, TIMEOUT).failure_report().unwrap();
@@ -2060,7 +2055,6 @@ mod over_a_fake_vani {
 
     /// Nothing to copy is an error with a reason, never an empty copy.
     #[test]
-    #[ignore = "needs vani_process"]
     fn failures_are_errors_not_empty_copies() {
         // An older vani has no `runs`: exit 2, said as such.
         let old = report_error(
@@ -2097,7 +2091,6 @@ mod over_a_fake_vani {
     }
 
     #[test]
-    #[ignore = "needs vani_process"]
     fn request_run_calls_run_request_and_decodes_the_reply() {
         let options = ManualRunOptions {
             advance: 7,
@@ -2117,7 +2110,6 @@ mod over_a_fake_vani {
     /// vani's refusal ({"error"}, exit 1) is the error shown; a vani without
     /// run-request (exit 2) says to rebuild the app.
     #[test]
-    #[ignore = "needs vani_process"]
     fn request_run_refusals() {
         for (reply, status, want) in [
             (
@@ -2137,7 +2129,6 @@ mod over_a_fake_vani {
     }
 
     #[test]
-    #[ignore = "needs vani_process"]
     fn asks_for_the_bundle_and_decodes_the_path_reply() {
         let reply = r#"{"version":1,"path":"/tmp/out.json","bytes":2048,"warnings":["free text withheld"]}"#;
         let (dir, vani) = fake_vani(reply, 0, "");
@@ -2161,7 +2152,6 @@ mod over_a_fake_vani {
 
     /// An older vani without the command, or one that refuses, is an error and never a saved file.
     #[test]
-    #[ignore = "needs vani_process"]
     fn an_old_or_refusing_vani_makes_no_bundle() {
         for (reply, status) in [("vani: unknown command \"support\"", 2), ("not json", 0)] {
             let (_dir, vani) = fake_vani(reply, status, "");
@@ -2176,10 +2166,10 @@ mod over_a_fake_vani {
 
 // MARK: - Against the real vani
 
-/// The Go vani at `VANI_BINARY`, else this checkout's build/vani. Without one the test that asked says it
+/// The Go vani at `VANI_TEST_BINARY`, else this checkout's build/vani. Without one the test that asked says it
 /// checked nothing.
 fn real_vani(test: &str) -> Option<PathBuf> {
-    let vani = std::env::var_os("VANI_BINARY").map_or_else(
+    let vani = std::env::var_os("VANI_TEST_BINARY").map_or_else(
         || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../build/vani"),
         PathBuf::from,
     );
@@ -2187,7 +2177,7 @@ fn real_vani(test: &str) -> Option<PathBuf> {
         return Some(vani);
     }
     eprintln!(
-        "SKIPPED {test}: no Go vani at {}; build it or set VANI_BINARY. Nothing was checked.",
+        "SKIPPED {test}: no Go vani at {}; build it or set VANI_TEST_BINARY. Nothing was checked.",
         vani.display()
     );
     None

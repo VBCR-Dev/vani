@@ -164,7 +164,6 @@ fn a_reply_missing_a_list_or_a_cap_is_refused() {
 // MARK: the client
 
 #[test]
-#[ignore = "needs vani_process"]
 fn a_load_reads_the_config_drafting_uses() {
     let lists = r#"{"titles":["intern"],"title_unless":[],"companies":["Acme"],"locations":["India"],"only_locations":["United States","Canada"],"descriptions":[]}"#;
     let vani = recording(&reply(lists, ""), 0);
@@ -185,7 +184,6 @@ fn a_load_reads_the_config_drafting_uses() {
 }
 
 #[test]
-#[ignore = "needs vani_process"]
 fn a_save_sends_the_lists_on_stdin_never_as_arguments() {
     let vani = recording(&reply(EMPTY, ""), 0);
     let lists = ExclusionLists {
@@ -205,7 +203,6 @@ fn a_save_sends_the_lists_on_stdin_never_as_arguments() {
 }
 
 #[test]
-#[ignore = "needs vani_process"]
 fn vanis_refusal_and_an_old_vani_are_named() {
     let duplicate = r#","error":"config invalid: exclude.titles[1]: duplicate \"Intern\"""#;
     let error = client(&recording(&reply(EMPTY, duplicate), 1)).save(&Default::default(), None).unwrap_err();
@@ -217,7 +214,6 @@ fn vanis_refusal_and_an_old_vani_are_named() {
 /// Staleness is the reply's code, not its text: a duplicate-entry refusal echoes the owner's
 /// entry, which can spell the stale phrase, and must stay an ordinary refusal.
 #[test]
-#[ignore = "needs vani_process"]
 fn only_the_stale_code_is_stale_whatever_the_text_says() {
     let refusal = |text: &str, code: &str| {
         let vani = recording(&reply(EMPTY, &format!(r#","error":"{text}","code":"{code}""#)), 1);
@@ -234,7 +230,6 @@ fn only_the_stale_code_is_stale_whatever_the_text_says() {
 // MARK: the editor
 
 #[test]
-#[ignore = "needs vani_process"]
 fn the_editor_saves_each_change_and_tells_jobs() {
     let vani = config_vani(EMPTY);
     let reloads = Arc::new(AtomicUsize::new(0));
@@ -263,7 +258,6 @@ fn the_editor_saves_each_change_and_tells_jobs() {
 }
 
 #[test]
-#[ignore = "needs vani_process"]
 fn removing_matches_as_vani_compares_entries() {
     let vani = config_vani(EMPTY);
     let editor = editor(&vani);
@@ -277,7 +271,6 @@ fn removing_matches_as_vani_compares_entries() {
 /// Changes made while a save runs go out together in one more save, so a
 /// burst of edits never reaches the config out of order.
 #[test]
-#[ignore = "needs vani_process"]
 fn changes_made_during_a_save_go_out_together() {
     let vani = config_vani(EMPTY);
     let editor = editor(&vani);
@@ -300,7 +293,6 @@ fn changes_made_during_a_save_go_out_together() {
 /// A refused save keeps what the owner entered (a pane switch or a refresh
 /// does not throw it away) and is retried only when asked.
 #[test]
-#[ignore = "needs vani_process"]
 fn refused_edits_are_kept_until_retried_or_undone() {
     let vani = config_vani(EMPTY);
     let editor = editor(&vani);
@@ -334,7 +326,6 @@ fn refused_edits_are_kept_until_retried_or_undone() {
 /// Jobs' "Exclude Company": reads the config first when Settings never
 /// did, keeps every other entry, and keeps a posting's company one entry.
 #[test]
-#[ignore = "needs vani_process"]
 fn adding_from_jobs_reads_first_and_keeps_the_rest() {
     let vani = config_vani(
         r#"{"titles":["intern"],"title_unless":[],"companies":["Acme"],"locations":[],"only_locations":["US"],"descriptions":[]}"#,
@@ -361,7 +352,6 @@ fn adding_from_jobs_reads_first_and_keeps_the_rest() {
 }
 
 #[test]
-#[ignore = "needs vani_process"]
 fn a_save_names_the_revision_it_was_built_on() {
     let vani = config_vani(EMPTY);
     let editor = editor(&vani);
@@ -380,7 +370,6 @@ fn a_save_names_the_revision_it_was_built_on() {
 /// An exclusion saved elsewhere after the pane read: the pane's save is refused, it reads again,
 /// merges its change onto what is there and saves that. Both survive and the owner is told.
 #[test]
-#[ignore = "needs vani_process"]
 fn a_stale_save_is_merged_with_what_is_there() {
     let vani = config_vani(
         r#"{"titles":["trainee"],"title_unless":[],"companies":[],"locations":[],"only_locations":[],"descriptions":[]}"#,
@@ -412,7 +401,6 @@ fn a_stale_save_is_merged_with_what_is_there() {
 /// A config that changes on every save is given up on, with the owner's
 /// edit kept and the reason shown, not retried forever.
 #[test]
-#[ignore = "needs vani_process"]
 fn a_config_that_keeps_changing_is_given_up_on() {
     let vani = config_vani(EMPTY);
     vani.write("alwaysstale", "");
@@ -430,7 +418,6 @@ fn a_config_that_keeps_changing_is_given_up_on() {
 /// An edit made while a read runs is neither lost nor written over: the
 /// save waits for the read, then goes out on the read's revision.
 #[test]
-#[ignore = "needs vani_process"]
 fn an_edit_made_while_a_read_runs_is_kept() {
     let vani = config_vani(EMPTY);
     let editor = editor(&vani);
@@ -457,7 +444,6 @@ fn an_edit_made_while_a_read_runs_is_kept() {
 }
 
 #[test]
-#[ignore = "needs vani_process"]
 fn a_save_and_a_failure_are_announced() {
     let said = Arc::new(Mutex::new(Vec::new()));
     let heard = said.clone();
@@ -480,7 +466,6 @@ fn a_save_and_a_failure_are_announced() {
 
 /// A callback may ask the editor anything: no lock is held while it runs.
 #[test]
-#[ignore = "needs vani_process"]
 fn a_callback_may_read_the_editor() {
     let vani = config_vani(EMPTY);
     let editor = editor(&vani);

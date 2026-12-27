@@ -104,7 +104,6 @@ fn a_save_that_cannot_replace_the_file_says_so_and_cleans_up() {
 // MARK: loading
 
 #[test]
-#[ignore = "needs bank_store"]
 fn what_was_saved_is_loaded_and_a_missing_file_is_the_defaults() {
     let dir = temp_dir();
     let store = dir.path().join("目录").join("bänk-α");
@@ -125,7 +124,6 @@ fn what_was_saved_is_loaded_and_a_missing_file_is_the_defaults() {
 /// B2-9: a missing file is the defaults; a present but corrupt one is a named error, and every
 /// launch path built from it refuses instead of running against the default config and account.
 #[test]
-#[ignore = "needs bank_store, demo_mode, similar_labels"]
 fn corrupt_settings_are_a_named_error_and_every_runner_refuses() {
     let vani = Path::new("/x/vani");
     let runner = |dir: &Path| DraftSettings::runner_loading_from(dir, vani, DraftRunnerKeySource::NoKey);
@@ -168,7 +166,6 @@ mod on_disk {
     }
 
     #[test]
-    #[ignore = "needs bank_store"]
     fn a_file_over_the_cap_is_refused_and_one_at_it_is_decoded() {
         for through_a_link in [false, true] {
             let load = |bytes: usize| {
@@ -188,7 +185,6 @@ mod on_disk {
     }
 
     #[test]
-    #[ignore = "needs bank_store"]
     fn what_is_not_a_file_is_an_error_never_the_defaults() {
         let dir = temp_dir();
         let file = DraftSettings::url(dir.path());
@@ -215,7 +211,6 @@ mod on_disk {
     }
 
     #[test]
-    #[ignore = "needs bank_store"]
     fn a_file_this_user_may_not_read_is_an_error() {
         // SAFETY: geteuid has no preconditions and cannot fail.
         if unsafe { libc::geteuid() } == 0 {
@@ -228,7 +223,6 @@ mod on_disk {
     }
 
     #[test]
-    #[ignore = "needs bank_store"]
     fn a_link_to_a_small_file_still_loads() {
         let dir = temp_dir();
         let saved = settings("/tmp/vani-config.json", "/tmp/vani-state");
@@ -248,7 +242,6 @@ fn the_half_life_reaches_the_jobs_client() {
 }
 
 #[test]
-#[ignore = "needs demo_mode, vani_process"]
 fn the_account_comes_from_the_settings() {
     let vani = fake_vani();
     let launcher = fake("#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$(dirname \"$0\")/args\"\nwhile [ \"$1\" != \"--\" ]; do shift; done\nshift\nexec \"$@\"\n");
@@ -269,7 +262,6 @@ fn the_account_comes_from_the_settings() {
 
 /// The clients the settings build, against the Go vani itself.
 #[test]
-#[ignore = "needs demo_mode, vani_process"]
 fn the_real_vani_answers_every_client() {
     let Some(vani) = real_vani() else { return };
     let dir = temp_dir();

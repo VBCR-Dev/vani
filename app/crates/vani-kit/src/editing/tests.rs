@@ -23,7 +23,6 @@ fn owner_key<'a>(question: &str, bank: &'a Bank) -> Option<&'a str> {
 }
 
 #[test]
-#[ignore = "needs classifier"]
 fn new_answer_uses_the_normalized_question_as_key() {
     let a = add("Preferred First Name *", FieldKind::Text, "  Ada  ", &Bank::empty()).unwrap();
     assert_eq!(a.key, "preferred first name");
@@ -34,7 +33,6 @@ fn new_answer_uses_the_normalized_question_as_key() {
 }
 
 #[test]
-#[ignore = "needs classifier"]
 fn refuses_secrets_empties_duplicates_and_overflow() {
     let none = Bank::empty();
     let refused = |question: &str, kind, text: &str, bank: &Bank| add(question, kind, text, bank).unwrap_err();
@@ -51,7 +49,6 @@ fn refuses_secrets_empties_duplicates_and_overflow() {
 }
 
 #[test]
-#[ignore = "needs classifier"]
 fn choice_answers_are_one_option_per_line() {
     let a = add("Which languages?", FieldKind::Checkbox, "Go\n\n Rust \nSwift", &Bank::empty()).unwrap();
     assert_eq!(a.value, ["Go", "Rust", "Swift"]);
@@ -59,7 +56,6 @@ fn choice_answers_are_one_option_per_line() {
 }
 
 #[test]
-#[ignore = "needs classifier"]
 fn long_text_is_a_draft_and_self_id_is_marked() {
     let essay = add("Why us?", FieldKind::Textarea, &"word ".repeat(80), &Bank::empty()).unwrap();
     assert!(essay.review);
@@ -72,7 +68,6 @@ fn long_text_is_a_draft_and_self_id_is_marked() {
 }
 
 #[test]
-#[ignore = "needs classifier"]
 fn saved_drafts_are_always_for_review() {
     let fresh = saving_draft("Why Modal?", "Short.", &Bank::empty(), now()).unwrap();
     assert!(fresh.review);
@@ -95,7 +90,6 @@ fn hostnames() {
 }
 
 #[test]
-#[ignore = "needs bank_validator"]
 fn export_round_trips_through_import() {
     let mut bank = bank_of([answer("first name", "Ada")]);
     bank.settings = Settings::new(true, vec!["x.example".to_owned()]);
@@ -106,7 +100,6 @@ fn export_round_trips_through_import() {
 // ConceptKeyTests
 
 #[test]
-#[ignore = "needs concept"]
 fn a_sibling_wording_is_a_duplicate_naming_the_existing_key() {
     let held = bank_of([answer("linkedin", "v")]);
     let e = add("LinkedIn profile URL", FieldKind::Text, "https://l/in/a", &held).unwrap_err();
@@ -117,7 +110,6 @@ fn a_sibling_wording_is_a_duplicate_naming_the_existing_key() {
 }
 
 #[test]
-#[ignore = "needs concept"]
 fn another_kind_or_sensitivity_is_not_a_duplicate() {
     let held = bank_of([answer("country of residence", "v")]);
     assert_eq!(add("Residence country", FieldKind::Select, "Peru", &held).unwrap().key, "residence country");
@@ -127,7 +119,6 @@ fn another_kind_or_sensitivity_is_not_a_duplicate() {
 }
 
 #[test]
-#[ignore = "needs concept"]
 fn an_empty_concept_never_matches() {
     let held = bank_of([labelled("ab", &["ab", "url"])]);
     assert_eq!(owner_key("Profile URL", &held), None);
@@ -135,7 +126,6 @@ fn an_empty_concept_never_matches() {
 }
 
 #[test]
-#[ignore = "needs concept"]
 fn the_owner_is_the_most_used_then_the_newest_then_the_smaller_key() {
     let row = |key: &str, uses, updated_at: &str| Answer {
         uses,
@@ -154,7 +144,6 @@ fn the_owner_is_the_most_used_then_the_newest_then_the_smaller_key() {
 
 /// A handle row is no owner of the URL question (and the reverse): typing one makes its own row.
 #[test]
-#[ignore = "needs concept"]
 fn a_handle_is_not_a_url() {
     let concept = |label: &str| classifier::concept_key(label, "");
     assert_ne!(concept("Twitter handle"), concept("Twitter URL"));
@@ -166,7 +155,6 @@ fn a_handle_is_not_a_url() {
 }
 
 #[test]
-#[ignore = "needs concept"]
 fn saving_a_draft_updates_the_sibling_owner() {
     let held = bank_of([answer("linkedin", "old")]);
     let saved = saving_draft("LinkedIn Profile URL", "new", &held, now()).unwrap();
@@ -178,7 +166,6 @@ fn saving_a_draft_updates_the_sibling_owner() {
 /// A repeated section's entry n: "Degree (vani section 2)" is held by the answer saved as entry 2 under another
 /// wording of the question entry 1's owner holds, as bank.ts ownerIndex finds it (extension/test/workdaysections.test.ts).
 #[test]
-#[ignore = "needs concept"]
 fn entry_n_is_held_under_another_wording_of_entry_ones_owner() {
     const SECOND: &str = "Degree (vani section 2)";
     let first = labelled("degree type", &["degree type", "degree"]);
@@ -199,7 +186,6 @@ fn entry_n_is_held_under_another_wording_of_entry_ones_owner() {
 }
 
 #[test]
-#[ignore = "needs classifier"]
 fn a_section_label_keeps_the_marker_when_the_question_is_cut() {
     assert_eq!(section_label("Job title", 1), "Job title");
     assert_eq!(section_label("Job title", 2), "Job title (vani section 2)");

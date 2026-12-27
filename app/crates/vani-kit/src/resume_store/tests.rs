@@ -362,8 +362,8 @@ fn delete_keeps_the_entry_when_the_file_cannot_be_removed_and_retries() {
 /// The bindings the Swift app's format holds in the seeded demo read, and each file is the one its hash names.
 #[test]
 fn the_seeded_demos_resumes_read() {
-    let Some(demo) = std::env::var_os("VANI_DEMO_STATE") else {
-        eprintln!("SKIPPED, not passed: VANI_DEMO_STATE names no seeded demo folder");
+    let Some(demo) = std::env::var_os("VANI_TEST_DEMO") else {
+        eprintln!("SKIPPED, not passed: VANI_TEST_DEMO names no seeded demo folder");
         return;
     };
     let (_dir, store) = temp_resumes();

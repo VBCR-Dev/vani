@@ -84,7 +84,6 @@ fn the_redraft_codes_say_what_was_spent_and_what_to_do() {
 }
 
 #[test]
-#[ignore = "needs retriage"]
 fn a_paid_failure_says_what_was_charged() {
     let note = |usd, complete, recorded, model: Option<&str>| {
         let cost = ResumeCost::new(Some(usd), complete, 2);
@@ -141,7 +140,6 @@ fn usable() -> ResumeDryRun {
 }
 
 #[test]
-#[ignore = "needs retriage"]
 fn the_confirmation_says_the_cost_and_the_cap() {
     let c = confirmation(&usable(), None);
     assert_eq!(
@@ -235,7 +233,6 @@ fn a_saved_line_says_whether_it_became_current() {
 }
 
 #[test]
-#[ignore = "needs retriage"]
 fn a_cost_is_a_lower_bound_when_incomplete_and_nothing_when_unknown() {
     let cost = |usd, complete| ResumeCost::new(usd, complete, 2);
     assert_eq!(cost_line(Some(&cost(Some(0.31), true))).unwrap(), "Charged $0.310 over 2 turns");

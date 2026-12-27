@@ -741,7 +741,6 @@ fn share_link_and_subject() {
 }
 
 #[test]
-#[ignore = "needs vani_process"]
 fn passes_arguments_and_state_dir_only() {
     let fake = FakeVani::script(
         r#"printf '{"key":"gh:a:1","company":"%s","title":"%s","status":"live"}\n' "$*" "${VANI_STATE_DIR:-none}""#,
@@ -756,7 +755,6 @@ fn passes_arguments_and_state_dir_only() {
 }
 
 #[test]
-#[ignore = "needs vani_process"]
 fn errors_carry_vanis_message() {
     let typo = FakeVani::replying(
         r#"{"error":"jobs: no posting \"gh:a:typo\" in the ledger"}"#,
@@ -777,7 +775,6 @@ fn refuses_an_oversized_note_before_running_vani() {
 }
 
 #[test]
-#[ignore = "needs vani_process"]
 fn times_out() {
     let slow = FakeVani::script("sleep 5");
     let client = JobsClient::new(
@@ -1414,7 +1411,6 @@ fn stages_are_the_ones_vani_accepts() {
 
 /// One command sets the marks and the stages: `jobs mark KEY WORD`.
 #[test]
-#[ignore = "needs vani_process"]
 fn the_client_sets_a_stage_with_the_mark_command() {
     let fake = FakeVani::replying(
         &applied_job(r#","stage":"interview","furthest_stage":"interview""#),
@@ -1442,7 +1438,6 @@ fn the_client_sets_a_stage_with_the_mark_command() {
 
 /// An older vani refuses a stage word it does not know; the error reaches the caller, not a silent success.
 #[test]
-#[ignore = "needs vani_process"]
 fn a_refused_stage_is_an_error() {
     let old = FakeVani::replying(
         r#"{"error":"jobs mark: \"interview\" is not saved, applied, hidden or clear"}"#,
@@ -2306,7 +2301,6 @@ fn marking_a_pending_posting_moves_the_pending_summary() {
 
 /// A cancelled list stops its child and fails as `VaniCallCancelled`, not as a timeout.
 #[test]
-#[ignore = "needs vani_process"]
 fn a_cancelled_list_fails_as_cancelled_promptly() {
     let slow = FakeVani::script("trap 'kill $! 2>/dev/null; exit 143' TERM\nsleep 30 &\nwait");
     let flag = Arc::new(CancelFlag::new());
@@ -2698,7 +2692,6 @@ fn the_real_vanis_replies_decode() {
 }
 
 #[test]
-#[ignore = "needs vani_process"]
 fn against_the_real_vani() {
     let Some(vani) = real_vani() else { return };
     let line = event(
@@ -2765,7 +2758,6 @@ fn against_the_real_vani() {
 /// The location and pay contracts end to end: what Go reads decodes here, and the filters the app
 /// sends are flags the real vani accepts.
 #[test]
-#[ignore = "needs vani_process"]
 fn filters_against_the_real_vani() {
     let Some(vani) = real_vani() else { return };
     // Titles differ by key: vani folds exact company+title duplicates into one row
@@ -2862,7 +2854,6 @@ fn filters_against_the_real_vani() {
 }
 
 #[test]
-#[ignore = "needs vani_process"]
 fn awaiting_triage_against_the_real_vani() {
     let Some(vani) = real_vani() else { return };
     let fit = json!({"annotations": {"triage.role_fit": "strong_fit"}});
@@ -2934,7 +2925,6 @@ fn awaiting_triage_against_the_real_vani() {
 }
 
 #[test]
-#[ignore = "needs vani_process"]
 fn exports_against_the_real_vani() {
     let Some(vani) = real_vani() else { return };
     let line = |n: u8, fit: &str| {

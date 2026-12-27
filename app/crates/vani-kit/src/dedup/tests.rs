@@ -78,7 +78,6 @@ const LINKED_IN: [&str; 3] = ["linkedin", "linkedin profile url", "your linkedin
 // Finding
 
 #[test]
-#[ignore = "needs concept"]
 fn linked_in_rows_form_one_cluster_with_survivor_and_newest_value() {
     let all = clusters(&bank_of(linked_in()), &[]);
     assert_eq!(grouped(&all), [LINKED_IN]);
@@ -94,7 +93,6 @@ fn linked_in_rows_form_one_cluster_with_survivor_and_newest_value() {
 }
 
 #[test]
-#[ignore = "needs concept"]
 fn the_survivor_tie_breaks_on_newest_then_key() {
     let newer = Answer { updated_at: "2026-12-01T00:00:00.000Z".to_owned(), ..used("linkedin profile url", 2) };
     let tie = bank_of([used("your linkedin profile", 2), used("linkedin", 2), newer]);
@@ -104,7 +102,6 @@ fn the_survivor_tie_breaks_on_newest_then_key() {
 }
 
 #[test]
-#[ignore = "needs concept"]
 fn an_intent_groups_different_wordings() {
     let b = bank_of([
         row("are you legally authorized to work in the united states"),
@@ -117,7 +114,6 @@ fn an_intent_groups_different_wordings() {
 }
 
 #[test]
-#[ignore = "needs concept"]
 fn identical_answers_under_different_questions_are_shown_but_not_selected() {
     let b = bank_of([
         valued("favourite colour", "Ultramarine blue"),
@@ -132,7 +128,6 @@ fn identical_answers_under_different_questions_are_shown_but_not_selected() {
 }
 
 #[test]
-#[ignore = "needs concept"]
 fn similar_pairs_group_and_bad_pairs_are_ignored() {
     let b = bank_of(["alpha", "beta", "gamma"].map(row));
     let pairs = [
@@ -148,7 +143,6 @@ fn similar_pairs_group_and_bad_pairs_are_ignored() {
 }
 
 #[test]
-#[ignore = "needs concept"]
 fn similar_rows_join_only_on_a_direct_pair_with_the_survivor() {
     let b = bank_of(["alpha", "beta", "gamma", "delta"].map(row));
     // Both pairs touch alpha (the survivor): a star, not a chain.
@@ -161,7 +155,6 @@ fn similar_rows_join_only_on_a_direct_pair_with_the_survivor() {
 }
 
 #[test]
-#[ignore = "needs concept"]
 fn a_similar_row_attaches_to_a_concept_group_by_a_pair_with_any_member() {
     let b = bank_of(linked_in().into_iter().chain([row("zeta thing"), row("omega thing")]));
     let pairs = [pair("your linkedin profile", "zeta thing", 0.92), pair("zeta thing", "omega thing", 0.9)];
@@ -171,7 +164,6 @@ fn a_similar_row_attaches_to_a_concept_group_by_a_pair_with_any_member() {
 }
 
 #[test]
-#[ignore = "needs concept"]
 fn a_pairs_tier_sets_the_default_selection() {
     let b = bank_of(["alpha", "beta", "gamma", "delta"].map(row));
     let pairs = [tiered("alpha", "beta", 0.95, "likely"), tiered("gamma", "delta", 0.8, "possible")];
@@ -186,7 +178,6 @@ fn a_pairs_tier_sets_the_default_selection() {
 }
 
 #[test]
-#[ignore = "needs concept"]
 fn empty_and_single_row_banks_have_no_clusters() {
     assert_eq!(clusters(&Bank::empty(), &[]), []);
     assert_eq!(clusters(&bank_of([row("only")]), &[pair("only", "x", 1.0)]), []);
@@ -194,7 +185,6 @@ fn empty_and_single_row_banks_have_no_clusters() {
 
 /// A bank keeps its rows in key order, so only the pairs can come in another order.
 #[test]
-#[ignore = "needs concept"]
 fn clusters_are_deterministic() {
     let rows = linked_in().into_iter().chain([
         valued("favourite colour", "Ultramarine blue"),
@@ -212,7 +202,6 @@ fn clusters_are_deterministic() {
 }
 
 #[test]
-#[ignore = "needs concept"]
 fn two_thousand_rows_cluster_within_a_bound() {
     let rows = (0..2000).map(|i| Answer {
         labels: vec![format!("field{i} question"), format!("field{i} wording")],
@@ -228,7 +217,6 @@ fn two_thousand_rows_cluster_within_a_bound() {
 // Guards
 
 #[test]
-#[ignore = "needs concept"]
 fn secret_rows_are_never_offered() {
     let b = bank_of(["passport number", "passport no", "passport"].map(|k| sensed(k, Sensitivity::Secret)));
     assert_eq!(clusters(&b, &[pair("passport number", "passport no", 1.0)]), []);
@@ -236,7 +224,6 @@ fn secret_rows_are_never_offered() {
 }
 
 #[test]
-#[ignore = "needs concept"]
 fn self_id_and_standard_are_refused_naming_the_row() {
     let mut b = bank_of([
         sensed("gender", Sensitivity::SelfID),
@@ -250,7 +237,6 @@ fn self_id_and_standard_are_refused_naming_the_row() {
 }
 
 #[test]
-#[ignore = "needs concept"]
 fn self_id_clusters_only_when_the_setting_allows_it() {
     let mut b = bank_of(["gender", "gender identity"].map(|k| sensed(k, Sensitivity::SelfID)));
     assert_eq!(clusters(&b, &[]), [], "not offered while the setting is off");
@@ -263,7 +249,6 @@ fn self_id_clusters_only_when_the_setting_allows_it() {
 }
 
 #[test]
-#[ignore = "needs concept"]
 fn a_merge_that_would_reclassify_the_survivor_is_refused_naming_the_row() {
     // Each row alone is standard; "social" + "security" read together as a secret.
     let b = bank_of([used("social", 5), row("security")]);
@@ -274,7 +259,6 @@ fn a_merge_that_would_reclassify_the_survivor_is_refused_naming_the_row() {
 }
 
 #[test]
-#[ignore = "needs concept"]
 fn choice_and_text_need_allow_cross_kind() {
     let select = Answer { kind: FieldKind::Select, value: strings(&["Yes"]), ..used("work authorization", 3) };
     let mut b = bank_of([select, valued("authorized to work", "Yes, I am")]);
@@ -288,7 +272,6 @@ fn choice_and_text_need_allow_cross_kind() {
 }
 
 #[test]
-#[ignore = "needs concept"]
 fn select_radio_and_checkbox_may_merge_together() {
     let b = bank_of([
         Answer { kind: FieldKind::Select, ..used("linkedin", 2) },
@@ -298,7 +281,6 @@ fn select_radio_and_checkbox_may_merge_together() {
 }
 
 #[test]
-#[ignore = "needs classifier"]
 fn a_plan_that_does_not_hold_never_partly_applies() {
     let b = bank_of(linked_in());
     let ok = plan("linkedin", &["your linkedin profile"], "linkedin");
@@ -318,7 +300,6 @@ fn a_plan_that_does_not_hold_never_partly_applies() {
 // Merging
 
 #[test]
-#[ignore = "needs bank_validator"]
 fn a_merge_through_the_store_writes_one_revision() {
     let (_dir, store) = temp_store();
     let seeded = store
@@ -344,7 +325,6 @@ fn a_merge_through_the_store_writes_one_revision() {
 }
 
 #[test]
-#[ignore = "needs concept"]
 fn the_chosen_value_and_its_draft_flag_come_from_the_chosen_row() {
     let mut b = bank_of(linked_in());
     let mut chosen = clusters(&b, &[])[0].plan(false);
@@ -355,7 +335,6 @@ fn the_chosen_value_and_its_draft_flag_come_from_the_chosen_row() {
 }
 
 #[test]
-#[ignore = "needs classifier"]
 fn another_survivor_keeps_its_own_row() {
     let mut b = bank_of(linked_in());
     merge(&mut b, &[plan("your linkedin profile", &["linkedin", "linkedin profile url"], "linkedin")], now()).unwrap();
@@ -365,7 +344,6 @@ fn another_survivor_keeps_its_own_row() {
 }
 
 #[test]
-#[ignore = "needs bank_validator"]
 fn the_label_cap_keeps_merged_keys_first() {
     let with = |key: &str, more: &str, n: usize| Answer {
         labels: std::iter::once(key.to_owned()).chain((0..n).map(|i| format!("{more} {i}"))).collect(),
@@ -383,7 +361,6 @@ fn the_label_cap_keeps_merged_keys_first() {
 }
 
 #[test]
-#[ignore = "needs classifier"]
 fn the_signature_cap_keeps_the_survivors_first() {
     let of = |tag: &str| (0..40).map(|i| format!("{tag}|{i}")).collect::<Vec<_>>();
     let mut b = bank_of([
@@ -397,7 +374,6 @@ fn the_signature_cap_keeps_the_survivors_first() {
 }
 
 #[test]
-#[ignore = "needs bank_validator"]
 fn counts_stop_at_the_largest_the_validator_keeps() {
     let big = MAX_COUNT - 1;
     let mut b = bank_of([
@@ -413,7 +389,6 @@ fn counts_stop_at_the_largest_the_validator_keeps() {
 // A new wording
 
 #[test]
-#[ignore = "needs classifier"]
 fn adding_a_wording() {
     let b = bank_of(linked_in());
     let add = |label: &str, key: &str| super::adding_wording(label, key, &b, now());
@@ -425,7 +400,6 @@ fn adding_a_wording() {
 }
 
 #[test]
-#[ignore = "needs classifier"]
 fn adding_a_wording_refuses_a_reclassified_or_overfull_row() {
     let full = Answer { labels: (0..MAX_LABELS).map(|i| format!("w{i}")).collect(), ..row("full") };
     let b = bank_of([row("social"), full]);

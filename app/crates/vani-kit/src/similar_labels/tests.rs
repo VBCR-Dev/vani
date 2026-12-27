@@ -82,7 +82,6 @@ fn only_the_wordings_are_on_stdin() {
 }
 
 #[test]
-#[ignore = "needs dedup, classifier"]
 fn secret_and_hidden_self_id_rows_are_not_sent() {
     let mut b = bank();
     assert_eq!(SimilarLabels::request(&b), sent());
@@ -102,7 +101,6 @@ fn labels(vani: impl Into<PathBuf>, timeout: Duration) -> SimilarLabels {
 }
 
 #[test]
-#[ignore = "needs dedup, classifier"]
 fn fewer_than_two_wordings_need_no_call() {
     let none = Bank::new(BTreeMap::new(), Settings::default());
     let r = labels("/nonexistent/vani", SimilarLabels::TIMEOUT).find(&none);
@@ -134,7 +132,6 @@ fn fake_vani(dir: &Path, body: &str) -> PathBuf {
 
 #[cfg(unix)]
 #[test]
-#[ignore = "needs vani_process, demo_mode, dedup, classifier"]
 fn find_asks_vani_and_never_reads_a_failure_as_no_duplicates() {
     let dir = tempfile::tempdir().unwrap();
     let find = |body: &str, timeout| labels(fake_vani(dir.path(), body), timeout).find(&bank());
@@ -316,7 +313,6 @@ fn the_real_vani_answers_a_similar_request() {
 
 #[cfg(unix)]
 #[test]
-#[ignore = "needs vani_process, demo_mode"]
 fn similar_runs_vani_with_the_request_on_stdin_and_a_deadline() {
     let dir = tempfile::tempdir().unwrap();
     let vani = fake_vani(
@@ -336,7 +332,6 @@ fn similar_runs_vani_with_the_request_on_stdin_and_a_deadline() {
 
 #[cfg(unix)]
 #[test]
-#[ignore = "needs vani_process, demo_mode"]
 fn a_vani_that_fails_is_the_check_not_running_never_no_pairs() {
     let dir = tempfile::tempdir().unwrap();
     for (body, timeout) in [
@@ -358,7 +353,6 @@ fn a_vani_that_fails_is_the_check_not_running_never_no_pairs() {
 }
 
 #[test]
-#[ignore = "needs draft_settings"]
 fn unreadable_settings_refuse_every_request() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("draft-settings.json"), "{not json").unwrap();
@@ -369,7 +363,6 @@ fn unreadable_settings_refuse_every_request() {
 }
 
 #[test]
-#[ignore = "needs agent"]
 fn an_agent_that_is_not_running_is_unavailable() {
     let r = XPCAgentClient::new("dev.vbcr.vani.no-such-service").similar(&r3());
     assert_eq!(r["available"], false);

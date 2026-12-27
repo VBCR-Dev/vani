@@ -329,7 +329,6 @@ mod with_real_children {
     use super::*;
 
     #[test]
-    #[ignore = "needs vani_process"]
     fn a_daemon_that_keeps_crashing_is_started_again_with_a_bounded_wait() {
         let r = Rig::new();
         // The second daemon the ledger lock refuses looks the same: it exits at once, non-zero.
@@ -344,7 +343,6 @@ mod with_real_children {
     }
 
     #[test]
-    #[ignore = "needs vani_process"]
     fn a_missing_binary_is_logged_and_retried() {
         let r = Rig::new();
         let rig = r.clone();
@@ -355,7 +353,6 @@ mod with_real_children {
     }
 
     #[test]
-    #[ignore = "needs vani_process"]
     fn the_key_reaches_the_child_and_nothing_else_writes_it() {
         let r = Rig::new();
         let marker = r.path("marker");
@@ -376,7 +373,6 @@ mod with_real_children {
     }
 
     #[test]
-    #[ignore = "needs vani_process"]
     fn stop_ends_the_daemon_with_sigterm_and_waits_for_it() {
         let r = Rig::new();
         // A daemon that cleans up on SIGTERM (it removes daemon.json) takes a moment to do so.
@@ -396,7 +392,6 @@ mod with_real_children {
     }
 
     #[test]
-    #[ignore = "needs vani_process"]
     fn a_daemon_that_ignores_sigterm_is_killed_after_the_grace() {
         let r = Rig::new();
         let program = r.trapping("''");
@@ -413,7 +408,6 @@ mod with_real_children {
     }
 
     #[test]
-    #[ignore = "needs vani_process"]
     fn force_stop_child_kills_a_daemon_that_ignores_sigterm() {
         let r = Rig::new();
         let program = r.trapping("''");
@@ -432,7 +426,6 @@ mod with_real_children {
     }
 
     #[test]
-    #[ignore = "needs vani_process"]
     fn a_stop_during_the_backoff_returns_at_once() {
         let r = Rig::new();
         let program = r.script("exit 1");
@@ -445,7 +438,6 @@ mod with_real_children {
     }
 
     #[test]
-    #[ignore = "needs vani_process"]
     fn stop_signals_the_child_while_a_watch_check_is_stuck() {
         let r = Rig::new();
         let cleaned = r.path("cleaned");
@@ -473,7 +465,6 @@ mod with_real_children {
     }
 
     #[test]
-    #[ignore = "needs vani_process"]
     fn changed_settings_restart_the_daemon_on_the_new_pair() {
         let r = Rig::new();
         let program = r.script("exec sleep 30");
@@ -519,7 +510,6 @@ mod with_real_children {
     }
 
     #[test]
-    #[ignore = "needs vani_process"]
     fn a_key_added_rotated_or_removed_restarts_the_daemon_once_each() {
         for (before, after, reason) in [
             (None, Some(100), "the decision key is now in the Keychain"),
@@ -542,7 +532,6 @@ mod with_real_children {
     }
 
     #[test]
-    #[ignore = "needs vani_process"]
     fn a_watch_check_that_hangs_does_not_restart_the_daemon() {
         let r = Rig::new();
         let program = r.script("exec sleep 30");
@@ -569,7 +558,6 @@ mod with_real_children {
     }
 
     #[test]
-    #[ignore = "needs vani_process"]
     fn a_config_restart_is_immediate_only_after_the_daemon_has_lived() {
         let r = Rig::new();
         let program = r.script("sleep 1.5; exit 75");
@@ -629,7 +617,6 @@ fn refusal(attempt: ScheduleAttempt) -> (String, Option<PathBuf>) {
 }
 
 #[test]
-#[ignore = "needs draft_settings and drafting"]
 fn the_daemon_gets_the_saved_pair_and_the_key_in_its_environment_only() {
     let dir = settings_dir("/Users/o/cfg/config.json", "/Users/o/cfg/state", "");
     let (l, log) = launched(attempted(dir.path(), found(Some(SENTINEL))));
@@ -661,7 +648,6 @@ fn the_daemon_gets_the_saved_pair_and_the_key_in_its_environment_only() {
 }
 
 #[test]
-#[ignore = "needs draft_settings, drafting and vani_process"]
 fn empty_settings_pin_the_default_pair_not_nothing() {
     let dir = settings_dir("", "", "");
     let (l, log) = launched(attempted(dir.path(), found(None)));
@@ -671,7 +657,6 @@ fn empty_settings_pin_the_default_pair_not_nothing() {
 }
 
 #[test]
-#[ignore = "needs draft_settings and drafting"]
 fn a_missing_refused_or_unanswered_key_starts_the_daemon_without_it_and_says_why() {
     let dir = settings_dir("/c/config.json", "/c/state", "");
     let start = |lookup| {
@@ -696,7 +681,6 @@ fn a_missing_refused_or_unanswered_key_starts_the_daemon_without_it_and_says_why
 }
 
 #[test]
-#[ignore = "needs draft_settings"]
 fn unreadable_or_relative_settings_refuse_instead_of_starting_against_the_wrong_pair() {
     let dir = tempfile::tempdir().expect("tempdir");
     let file = dir.path().join(DraftSettings::FILE_NAME);
@@ -733,7 +717,6 @@ printf '{{"decision":{{"provider":"%s","model":"m","choices":[%s]}},"llm":{{"pro
 /// Switching the decision or llm provider in Settings rewrites the config, not the settings;
 /// the daemon must still restart, because it holds the old provider's key.
 #[test]
-#[ignore = "needs draft_settings, drafting and model_switch"]
 fn the_fingerprint_tracks_the_providers_keys_the_pair_and_the_account() {
     let cfg = tempfile::tempdir().expect("tempdir");
     let vani = models_vani(cfg.path());
@@ -764,7 +747,6 @@ fn the_fingerprint_tracks_the_providers_keys_the_pair_and_the_account() {
 }
 
 #[test]
-#[ignore = "needs draft_settings, drafting and model_switch"]
 fn an_anthropic_config_without_the_launcher_refuses_rather_than_start_keyless() {
     let cfg = tempfile::tempdir().expect("tempdir");
     let vani = models_vani(cfg.path());
@@ -778,7 +760,6 @@ fn an_anthropic_config_without_the_launcher_refuses_rather_than_start_keyless() 
 }
 
 #[test]
-#[ignore = "needs draft_settings, drafting and contacts"]
 fn jarvis_reaches_the_daemon_and_a_broken_one_refuses_without_leaking_its_file() {
     let dir = settings_dir("/c/config.json", "/c/state", "");
     let print = || current_fingerprint(dir.path(), None).expect("a fingerprint");
@@ -1043,7 +1024,6 @@ pub(crate) fn demo() -> Option<(tempfile::TempDir, PathBuf, Option<String>, Opti
 /// the schedule, the model on or off, a second daemon is refused by the ledger lock, and a stop removes its record.
 #[cfg(unix)]
 #[test]
-#[ignore = "needs draft_settings, drafting, vani_process and pipeline"]
 fn the_supervised_real_daemon_keeps_the_schedule_with_and_without_the_key() {
     let Some(vani) = real_vani() else { return };
     for key in [Some(SENTINEL), None] {

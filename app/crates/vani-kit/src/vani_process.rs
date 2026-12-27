@@ -51,6 +51,19 @@ pub fn helpers_directory(argv0: &str, executable: Option<&Path>) -> PathBuf {
     program.parent().map_or_else(PathBuf::new, Path::to_owned)
 }
 
+/// The `vani` this app runs when the settings name none: the one beside it, or this program itself when `vani` is
+/// the app's host. None when there is neither.
+pub fn own_vani() -> Option<PathBuf> {
+    let this = std::env::current_exe().ok();
+    let argv0 = std::env::args().next().unwrap_or_default();
+    let name = if cfg!(windows) { "vani.exe" } else { "vani" };
+    let beside = helpers_directory(&argv0, this.as_deref()).join(name);
+    if crate::bridge::installed().is_some() {
+        return this;
+    }
+    beside.is_file().then_some(beside)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct VaniProcessOutcome {
     /// The exit status, or None when the process could not start or timed out. The signal's number

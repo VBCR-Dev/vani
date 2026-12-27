@@ -226,7 +226,6 @@ fn any_call() -> ResumeStudioClientCall {
 // MARK: argv and timeouts
 
 #[test]
-#[ignore = "needs demo_mode, distribution_channel"]
 fn every_calls_arguments_and_timeout_are_exact() {
     let c = client(Path::new("/nonexistent/vani"), DraftRunnerOptions::default());
     let calls: Vec<(ResumeStudioClientCall, Vec<&str>, u64, bool)> = vec![
@@ -256,7 +255,6 @@ fn every_calls_arguments_and_timeout_are_exact() {
 
 #[cfg(unix)]
 #[test]
-#[ignore = "needs drafting, vani_process, demo_mode, distribution_channel"]
 fn the_commands_run_with_those_arguments_and_the_edit_on_stdin() {
     let fake = Fake::new(SHOWN, 0);
     let c = fake.client();
@@ -273,7 +271,6 @@ fn the_commands_run_with_those_arguments_and_the_edit_on_stdin() {
 
 #[cfg(unix)]
 #[test]
-#[ignore = "needs drafting, vani_process, demo_mode, distribution_channel"]
 fn an_explicit_timeout_is_passed_and_said() {
     let fake = Fake::new("{}", 0);
     fake.sleep(6);
@@ -288,7 +285,6 @@ fn an_explicit_timeout_is_passed_and_said() {
 
 #[cfg(unix)]
 #[test]
-#[ignore = "needs drafting, vani_process, demo_mode, distribution_channel"]
 fn only_the_estimate_and_the_build_take_the_key_and_never_the_keychain() {
     use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
     let fake = Fake::new(DRY, 0);
@@ -337,7 +333,6 @@ fn only_the_estimate_and_the_build_take_the_key_and_never_the_keychain() {
 
 #[cfg(unix)]
 #[test]
-#[ignore = "needs drafting, vani_process, model_switch, demo_mode, distribution_channel"]
 fn the_key_comes_from_anthropic_account_for_the_estimate_and_build_only() {
     use crate::drafting::DraftRunnerKeySource::AnthropicAccount;
     let fake = Fake::new(DRY, 0);
@@ -388,7 +383,6 @@ fn the_key_comes_from_anthropic_account_for_the_estimate_and_build_only() {
 
 #[cfg(unix)]
 #[test]
-#[ignore = "needs drafting, demo_mode, distribution_channel"]
 fn a_refusing_runner_refuses_before_starting_vani() {
     let fake = Fake::new(DRY, 0);
     let refusal = crate::drafting::DraftReply::failure("settings", "draft-settings.json is unreadable");
@@ -418,7 +412,6 @@ fn a_key_or_version_vani_could_not_have_issued_is_refused() {
 
 #[cfg(unix)]
 #[test]
-#[ignore = "needs demo_mode, distribution_channel"]
 fn what_is_refused_is_never_passed() {
     let fake = Fake::new(DRY, 0);
     let c = fake.client();
@@ -442,7 +435,6 @@ fn what_is_refused_is_never_passed() {
 }
 
 #[test]
-#[ignore = "needs drafting, demo_mode, distribution_channel"]
 fn a_missing_binary_is_a_config_failure() {
     let c = client(Path::new("/nonexistent/vani"), DraftRunnerOptions::default());
     assert_eq!(c.estimate(KEY, None, None).failure_code().unwrap(), "config");
@@ -710,7 +702,6 @@ fn an_error_without_a_code_is_unknown() {
 }
 
 #[test]
-#[ignore = "needs vani_process"]
 fn no_reply_names_the_exit_status() {
     let of = |text: &str, status| {
         let out = VaniProcessOutcome { status: Some(status), stdout: text.into(), ..Default::default() };
@@ -733,7 +724,6 @@ fn an_oversize_reply_is_too_large_not_a_cut_off_decode() {
 
 #[cfg(unix)]
 #[test]
-#[ignore = "needs drafting, vani_process, demo_mode, distribution_channel"]
 fn build_and_use_replies_are_small_and_show_has_room_for_the_pool() {
     let fake = Fake::new(&json!({"key": KEY, "pad": "x".repeat(600 * 1024)}).to_string(), 0);
     let c = fake.client();
@@ -747,7 +737,6 @@ fn build_and_use_replies_are_small_and_show_has_room_for_the_pool() {
 
 #[cfg(unix)]
 #[test]
-#[ignore = "needs drafting, vani_process, demo_mode, distribution_channel"]
 fn a_stop_ends_vani_and_a_paid_one_still_says_so() {
     let dir = tempfile::tempdir().unwrap();
     let vani = dir.path().join("vani");
@@ -785,7 +774,6 @@ fn a_stop_ends_vani_and_a_paid_one_still_says_so() {
 
 #[cfg(unix)]
 #[test]
-#[ignore = "needs drafting, vani_process, contacts, demo_mode, distribution_channel"]
 fn a_build_forwards_jarvis_and_fails_closed_when_it_is_broken_while_show_still_runs() {
     use crate::contacts::{JarvisLocation, JarvisLocationState};
     let dir = tempfile::tempdir().unwrap();

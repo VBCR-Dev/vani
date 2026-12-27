@@ -235,7 +235,6 @@ fn every_combination_says_something() {
 }
 
 #[test]
-#[ignore = "needs drafting"]
 fn prepare_reports_what_became_of_the_decision_key() {
     let outcome = |lookup: KeyLookup, with_key| {
         let keychain_timeout = Duration::from_millis(300);

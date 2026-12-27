@@ -257,6 +257,11 @@ impl Bridge {
         Arc::default()
     }
 
+    #[cfg(test)]
+    pub(crate) fn open_sessions(&self) -> usize {
+        lock(&self.state).sessions.len()
+    }
+
     // The window's side.
 
     /// Opens a session per call. It fails when the bridge is shut or [`MAX_SESSIONS`] are open.

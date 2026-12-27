@@ -54,7 +54,6 @@ fn unreadable_settings_refuse_every_call_before_vani_is_started() {
 }
 
 #[test]
-#[ignore = "needs vani_process"]
 fn what_is_saved_travels_on_stdin_never_as_an_argument() {
     let vani = recording(r#"{"target_summary":"t","identifying_words_ok":true}"#, 0);
     let options = TargetSummaryClientOptions { config_path: Some("/tmp/c.json".into()), ..Default::default() };

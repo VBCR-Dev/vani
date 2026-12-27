@@ -228,13 +228,11 @@ mod system_store {
     }
 
     #[test]
-    #[ignore = "needs demo_mode"]
     fn it_is_a_credential_store() {
         is_a_credential_store(&store("whole"));
     }
 
     #[test]
-    #[ignore = "needs demo_mode"]
     fn more_sign_ins_than_one_item_can_list_are_all_listed() {
         let store = store("many");
         let origins: Vec<String> = (100..160).map(|i| format!("https://portal-{i}.example.com")).collect();
@@ -255,7 +253,6 @@ mod system_store {
     }
 
     #[test]
-    #[ignore = "needs demo_mode"]
     fn a_save_the_system_refuses_is_an_error_and_leaves_nothing() {
         let store = store("refusing");
         store.put(ORIGIN, "candidate@example.test", "pw").unwrap();
@@ -267,7 +264,6 @@ mod system_store {
     }
 
     #[test]
-    #[ignore = "needs demo_mode"]
     fn an_item_that_is_not_vanis_is_an_error_that_does_not_show_it() {
         let store = store("damaged");
         items().insert(("damaged".to_owned(), ORIGIN.to_owned()), b"synthetic-raw".to_vec());
@@ -279,7 +275,6 @@ mod system_store {
     }
 
     #[test]
-    #[ignore = "needs demo_mode"]
     fn saves_at_the_same_time_are_all_listed() {
         let store = store("together");
         std::thread::scope(|s| {

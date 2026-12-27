@@ -74,7 +74,6 @@ fn sentences_start_upper_case_and_end() {
 }
 
 #[test]
-#[ignore = "needs demo_mode"]
 fn new_bounds_the_detail_and_drops_a_blank_hint() {
     let e = UserFacingError::new("Failed.", Some(&"x".repeat(500)), true, Some("  \n"));
     assert_eq!(e.technical_detail.unwrap().len(), 300);
@@ -83,7 +82,6 @@ fn new_bounds_the_detail_and_drops_a_blank_hint() {
 }
 
 #[test]
-#[ignore = "needs demo_mode"]
 fn map_bank_error_preserves_plain_message_and_classifies_retryability() {
     let transient = bank("fake vani: no reply for jobs mark", None);
     assert_eq!(transient.message, "fake vani: no reply for jobs mark");
@@ -103,7 +101,6 @@ fn map_bank_error_preserves_plain_message_and_classifies_retryability() {
 }
 
 #[test]
-#[ignore = "needs demo_mode"]
 fn map_long_bank_error_bounds_displayed_message() {
     let m = bank(&"stderr line\n\u{0007}".repeat(40), None);
     assert!(count(&m.message) <= UserFacingError::MAX_MESSAGE_LENGTH + 1);
@@ -114,7 +111,6 @@ fn map_long_bank_error_bounds_displayed_message() {
 }
 
 #[test]
-#[ignore = "needs demo_mode"]
 fn map_edit_error_is_non_retryable_with_plain_message() {
     let m = mapped(EditError::Duplicate("city".into()));
     assert_eq!(m.message, EditError::Duplicate("city".into()).to_string());
@@ -122,7 +118,6 @@ fn map_edit_error_is_non_retryable_with_plain_message() {
 }
 
 #[test]
-#[ignore = "needs demo_mode"]
 fn map_resume_failure_respects_paid_guardrail() {
     let unpaid = mapped(resume("timeout", "timed out", None));
     assert!(unpaid.can_retry && unpaid.message.contains("timed out"));
@@ -141,7 +136,6 @@ fn map_resume_failure_respects_paid_guardrail() {
 }
 
 #[test]
-#[ignore = "needs demo_mode"]
 fn map_resume_preview_file_failure() {
     let m = mapped(ResumePreviewFileFailure::new("the preview page is empty or too large"));
     assert_eq!(m.message, "The preview page is empty or too large.");
@@ -150,7 +144,6 @@ fn map_resume_preview_file_failure() {
 }
 
 #[test]
-#[ignore = "needs demo_mode"]
 fn map_schedule_toggle_fault() {
     let missing = mapped(ScheduleToggleFault::JobMissing);
     assert_eq!(missing.message, "The schedule agent is not registered.");
@@ -161,7 +154,6 @@ fn map_schedule_toggle_fault() {
 }
 
 #[test]
-#[ignore = "needs demo_mode"]
 fn map_native_messaging_read_error() {
     let truncated = mapped(NativeMessagingReadError::Truncated);
     assert_eq!(truncated.message, "The browser connection closed before the message finished.");
@@ -172,7 +164,6 @@ fn map_native_messaging_read_error() {
 }
 
 #[test]
-#[ignore = "needs demo_mode"]
 fn map_draft_settings_load_error() {
     let m = mapped(DraftSettingsLoadError { reason: "not valid settings JSON".into() });
     assert!(m.message.contains("not valid settings JSON"));
@@ -181,7 +172,6 @@ fn map_draft_settings_load_error() {
 }
 
 #[test]
-#[ignore = "needs demo_mode"]
 fn map_sqlite_bank_store_error() {
     let busy = mapped(SQLiteBankStoreStoreError::Busy("database is locked".into()));
     assert_eq!(busy.message, "The answer bank is busy in another process. Try again in a moment.");
@@ -193,7 +183,6 @@ fn map_sqlite_bank_store_error() {
 }
 
 #[test]
-#[ignore = "needs demo_mode"]
 fn map_store_failures() {
     let m = mapped(ResumeStoreFailure::new("busy", "the store is busy"));
     assert_eq!(m.message, "The store is busy.");
@@ -202,7 +191,6 @@ fn map_store_failures() {
 }
 
 #[test]
-#[ignore = "needs demo_mode"]
 fn map_io_errors() {
     use std::io::{Error as Io, ErrorKind as K};
     for (kind, message, retry) in [
@@ -221,7 +209,6 @@ fn map_io_errors() {
 }
 
 #[test]
-#[ignore = "needs demo_mode"]
 fn a_reply_that_did_not_decode_never_quotes_its_value() {
     let e = serde_json::from_str::<i64>(r#""sk-secret""#).unwrap_err();
     assert!(e.to_string().contains("sk-secret"), "serde quotes it");
@@ -231,7 +218,6 @@ fn a_reply_that_did_not_decode_never_quotes_its_value() {
 }
 
 #[test]
-#[ignore = "needs demo_mode"]
 fn a_context_does_not_hide_the_error_under_it() {
     let e = Err::<(), _>(BankError::new("store busy", Some("busy".into()))).context("saving").unwrap_err();
     assert_eq!(message(e.as_ref(), "x"), "store busy");
@@ -240,7 +226,6 @@ fn a_context_does_not_hide_the_error_under_it() {
 /// Only errors classified as transient offer Retry, so a Retry button never re-runs an action whose failure
 /// nobody understood.
 #[test]
-#[ignore = "needs demo_mode"]
 fn unclassified_errors_default_to_not_retryable() {
     let custom = mapped(Words("the widget could not be frobbed".into()));
     assert_eq!(custom.message, "the widget could not be frobbed");

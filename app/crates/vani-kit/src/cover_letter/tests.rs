@@ -25,7 +25,6 @@ fn a_path_is_standardized_by_its_spelling() {
 }
 
 #[test]
-#[ignore = "needs demo_mode"]
 fn a_key_vani_did_not_issue_is_refused_before_it_is_started() {
     let client = client(Path::new("/nonexistent/vani"), None);
     for key in ["", "--set", "a\nb", &"k".repeat(513)] {
@@ -35,7 +34,6 @@ fn a_key_vani_did_not_issue_is_refused_before_it_is_started() {
 }
 
 #[test]
-#[ignore = "needs demo_mode, vani_process"]
 fn replies_are_read_by_their_version() {
     let vani = fake("#!/bin/sh\nd=$(dirname \"$0\")\necho \"$* keychain=$VANI_NO_KEYCHAIN\" >> \"$d/args\"\ncat \"$d/reply\"\n");
     let client = client(&vani.vani, None);
@@ -68,7 +66,6 @@ fn replies_are_read_by_their_version() {
 
 #[cfg(unix)]
 #[test]
-#[ignore = "needs demo_mode"]
 fn only_a_file_under_the_letters_folder_is_read() {
     use std::os::unix::fs::symlink;
     let state = temp_dir();

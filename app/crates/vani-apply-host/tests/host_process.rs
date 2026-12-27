@@ -217,7 +217,6 @@ fn refuses_to_run_without_a_chrome_origin() {
 }
 
 #[test]
-#[ignore = "needs bank_store"]
 fn refuses_relative_paths() {
     let store = Dir::new();
     for flag in ["--store-dir", "--vani", "--anthropic-account"] {
@@ -233,7 +232,6 @@ fn refuses_relative_paths() {
 }
 
 #[test]
-#[ignore = "needs bank_store, vani_process, drafting, draft_settings, contacts"]
 fn answers_a_session_and_exits_at_end_of_input() {
     let store = Dir::new();
     let mut input = frames(&[
@@ -257,7 +255,6 @@ fn answers_a_session_and_exits_at_end_of_input() {
 /// contract it leans on: pipelined requests are answered one each, in order, and the host stays up
 /// until its input ends.
 #[test]
-#[ignore = "needs bank_store, vani_process, drafting, draft_settings, contacts"]
 fn pipelined_frames_get_one_reply_each_in_order_and_the_host_exits_only_at_end_of_input() {
     let store = Dir::new();
     let mut host = Host::start(&[&origin(), "--store-dir", store.str()]);
@@ -296,7 +293,6 @@ fn next(replies: &mpsc::Receiver<Value>) -> Value {
 }
 
 #[test]
-#[ignore = "needs bank_store, vani_process, drafting, draft_settings, contacts"]
 fn no_keychain_starts_vani_without_the_launcher() {
     let (store, bin) = (Dir::new(), Dir::new());
     let config = anthropic_config(&bin, "config.json");
@@ -314,7 +310,6 @@ fn no_keychain_starts_vani_without_the_launcher() {
 }
 
 #[test]
-#[ignore = "needs bank_store, vani_process, drafting, draft_settings, contacts"]
 fn draft_settings_edited_between_requests_apply_without_restarting_the_host() {
     let (store, bin) = (Dir::new(), Dir::new());
     let (one, two) = (anthropic_config(&bin, "one.json"), anthropic_config(&bin, "two.json"));
@@ -344,7 +339,6 @@ fn draft_settings_edited_between_requests_apply_without_restarting_the_host() {
 }
 
 #[test]
-#[ignore = "needs bank_store, vani_process, drafting, draft_settings, contacts"]
 fn truncated_input_fails_without_a_reply_and_an_oversized_one_is_refused() {
     let store = Dir::new();
     let r = run(&[&origin(), "--store-dir", store.str()], &[9, 0, 0, 0, 0x7B]);
@@ -361,7 +355,6 @@ fn truncated_input_fails_without_a_reply_and_an_oversized_one_is_refused() {
 }
 
 #[test]
-#[ignore = "needs bank_store, vani_process, drafting, draft_settings, contacts"]
 fn an_unconfigured_contacts_frame_is_unsupported() {
     let store = Dir::new();
     let ask = |op: Value| json!({ "op": "contacts", "request": op });

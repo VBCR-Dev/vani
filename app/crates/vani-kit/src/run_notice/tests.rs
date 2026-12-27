@@ -12,6 +12,8 @@
 use std::path::Path;
 
 use super::*;
+use std::fs;
+use serde_json::Value;
 use crate::pipeline::PipelineStatusLastRunState as State;
 
 type Run = PipelineStatusLastRun;
@@ -204,7 +206,6 @@ fn golden_notices_read_as_written() {
 /// The app posts exactly what vani wrote, and nothing when vani says not to.
 /// Only the notifier lock and the key are the app's.
 #[test]
-#[ignore = "needs notifier_lock"]
 fn golden_notices_are_posted_as_written() {
     for (name, wire) in golden_notices() {
         // Held since before the run, so only vani's own word decides.
@@ -271,7 +272,6 @@ fn an_unknown_notice_version_is_refused_loudly() {
 }
 
 #[test]
-#[ignore = "needs notifier_lock"]
 fn an_unknown_notice_version_is_not_posted() {
     let dir = tempfile::tempdir().unwrap();
     let mut app = App::new(dir.path(), memory(), Duration::ZERO);
@@ -413,7 +413,6 @@ fn open_app(dir: &tempfile::TempDir) -> App {
 }
 
 #[test]
-#[ignore = "needs notifier_lock"]
 fn a_run_is_announced_once() {
     let dir = tempfile::tempdir().unwrap();
     let mut app = open_app(&dir);
@@ -433,7 +432,6 @@ fn a_run_is_announced_once() {
 }
 
 #[test]
-#[ignore = "needs notifier_lock"]
 fn the_next_run_is_announced() {
     let dir = tempfile::tempdir().unwrap();
     let mut app = open_app(&dir);
@@ -448,7 +446,6 @@ fn the_next_run_is_announced() {
 }
 
 #[test]
-#[ignore = "needs notifier_lock"]
 fn a_running_record_then_its_end_announces_the_end() {
     let dir = tempfile::tempdir().unwrap();
     let mut app = open_app(&dir);
@@ -466,7 +463,6 @@ fn a_running_record_then_its_end_announces_the_end() {
 }
 
 #[test]
-#[ignore = "needs notifier_lock"]
 fn skipped_reads_leave_the_store_alone() {
     let dir = tempfile::tempdir().unwrap();
     let mut app = open_app(&dir);
@@ -481,7 +477,6 @@ fn skipped_reads_leave_the_store_alone() {
 }
 
 #[test]
-#[ignore = "needs notifier_lock"]
 fn a_relaunched_app_reads_the_key_from_disk() {
     let dir = tempfile::tempdir().unwrap();
     let store = || {
@@ -502,7 +497,6 @@ fn a_relaunched_app_reads_the_key_from_disk() {
 // MARK: Daemon as the fallback
 
 #[test]
-#[ignore = "needs notifier_lock"]
 fn a_run_that_ended_before_the_app_took_the_lock_is_the_daemons() {
     // The app opened after the run ended: the daemon saw no lock and posted.
     let dir = tempfile::tempdir().unwrap();
@@ -515,7 +509,6 @@ fn a_run_that_ended_before_the_app_took_the_lock_is_the_daemons() {
 
 /// Finished exactly when the lock was taken: the app's.
 #[test]
-#[ignore = "needs notifier_lock"]
 fn a_run_that_ended_as_the_app_took_the_lock_is_the_apps() {
     let dir = tempfile::tempdir().unwrap();
     let mut app = App::open_since(dir.path(), memory(), finished());
@@ -524,7 +517,6 @@ fn a_run_that_ended_as_the_app_took_the_lock_is_the_apps() {
 }
 
 #[test]
-#[ignore = "needs notifier_lock"]
 fn the_first_read_takes_the_lock_and_leaves_earlier_runs_to_the_daemon() {
     let dir = tempfile::tempdir().unwrap();
     let mut app = App::new(dir.path(), memory(), Duration::ZERO);
@@ -549,7 +541,6 @@ fn the_first_read_takes_the_lock_and_leaves_earlier_runs_to_the_daemon() {
 
 /// No lock, no notice: another holder announces the run, and this app says why it did not.
 #[test]
-#[ignore = "needs notifier_lock"]
 fn without_the_lock_the_app_posts_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let _holder = open_app(&dir);
@@ -568,7 +559,6 @@ fn without_the_lock_the_app_posts_nothing() {
 // MARK: The daemon's handoff
 
 #[test]
-#[ignore = "needs notifier_lock"]
 fn a_handoff_launch_announces_the_run_that_just_ended_once() {
     let dir = tempfile::tempdir().unwrap();
     let mut app = App::new(dir.path(), memory(), GRACE);
@@ -583,7 +573,6 @@ fn a_handoff_launch_announces_the_run_that_just_ended_once() {
 }
 
 #[test]
-#[ignore = "needs notifier_lock"]
 fn a_handoff_launch_still_leaves_older_runs_to_the_daemon() {
     let dir = tempfile::tempdir().unwrap();
     let mut app = App::new(dir.path(), memory(), GRACE);

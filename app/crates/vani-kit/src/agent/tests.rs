@@ -254,7 +254,6 @@ fn job_hop_waits_at_least_ten_seconds_and_identity_stays_at_five() {
 
 /// ingest stays on its own budget. find and mark stay on the short hop.
 #[test]
-#[ignore = "needs job_applied"]
 fn ingest_keeps_its_budget() {
     let seen = waits(|client| {
         assert!(client.ingest(b"").is_err());
@@ -267,7 +266,6 @@ fn ingest_keeps_its_budget() {
 }
 
 #[test]
-#[ignore = "needs contacts"]
 fn contacts_wait_covers_the_draft_runner_budgets() {
     let request = |value: Value| value.as_object().expect("object").clone();
     let get = request(json!({"op": "get", "key": "email"}));
@@ -787,7 +785,6 @@ fn reply_of(bytes: &[u8]) -> Value {
 }
 
 #[test]
-#[ignore = "needs drafting"]
 fn run_job_runs_the_named_subcommand() {
     let dir = tempfile::tempdir().expect("tempdir");
     let vani = fake_vani(
@@ -822,7 +819,6 @@ printf '{"fields":[{"id":"q1","status":"manual","sub":"%s","or":"%s"}]}\n' "$1" 
 }
 
 #[test]
-#[ignore = "needs drafting"]
 fn an_unanswered_keychain_prompt_is_bounded() {
     let dir = tempfile::tempdir().expect("tempdir");
     let vani = fake_vani(dir.path(), "#!/bin/sh\ncat >/dev/null\necho '{\"fields\":[]}'\n");
@@ -849,7 +845,6 @@ fn an_unanswered_keychain_prompt_is_bounded() {
 }
 
 #[test]
-#[ignore = "needs vani_process"]
 fn helpers_directory_ignores_a_relative_argv0() {
     // launchd starts the agent with argv[0] = the plist's relative BundleProgram.
     let exe = Path::new("/Applications/Vani Apply.app/Contents/Helpers/vani-apply-agent");
@@ -882,7 +877,6 @@ impl AgentClient for LocalAgent {
 }
 
 #[test]
-#[ignore = "needs native_protocol and bank_store"]
 fn protocol_job_ops_from_both_browsers() {
     let dir = tempfile::tempdir().expect("tempdir");
     let store = BankStore::new(dir.path(), 1 << 20, Duration::from_secs(5));
@@ -925,7 +919,6 @@ fn protocol_job_ops_from_both_browsers() {
 // MARK: contacts through the agent
 
 #[test]
-#[ignore = "needs contacts"]
 fn contacts_payloads_are_validated_and_an_unconfigured_jarvis_is_not_run() {
     let huge = " ".repeat(contacts::MAX_REQUEST_BYTES + 1);
     // Adversarial and malformed payloads are rejected before invoking vani.
@@ -968,7 +961,6 @@ fn contacts_payloads_are_validated_and_an_unconfigured_jarvis_is_not_run() {
 }
 
 #[test]
-#[ignore = "needs drafting"]
 fn contacts_failures_name_their_scope_and_keep_vanis_own() {
     let dir = tempfile::tempdir().expect("tempdir");
     let jarvis_binary = dir.path().join("jarvis");

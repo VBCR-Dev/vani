@@ -172,7 +172,6 @@ fn script(dir: &Path, body: &str) -> PathBuf {
 
 #[cfg(unix)]
 #[test]
-#[ignore = "needs vani_process, demo_mode"]
 fn export_relays_vanis_reply_and_its_refusal() {
     let dir = tempfile::tempdir().unwrap();
     let run = |jarvis, body: &str| client(jarvis, script(dir.path(), body)).export_diagnostic_bundle(b"{}");

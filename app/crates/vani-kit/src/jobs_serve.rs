@@ -362,7 +362,13 @@ impl JobsServeClient {
             }
             None => {}
         }
-        let client = Self::new(binary, config_path, state_dir, find_only);
+        let client = Self::new_with_launcher(
+            binary,
+            config_path,
+            state_dir,
+            find_only,
+            host_launcher(binary),
+        );
         shared.current = Some((id, Arc::clone(&client)));
         client
     }
@@ -1057,6 +1063,29 @@ impl Identity {
             state_dir: state_dir.map(str::to_owned),
             find_only,
         }
+    }
+}
+
+/// Where this process's serve for `binary` runs: in this process when `vani` is its host and `binary` is this
+/// very program, else in a child. A `vani` the owner points the app at must answer for itself, and a session
+/// the bridge refuses (too many open, the app quitting) is a serve that did not start.
+pub fn host_launcher(binary: &Path) -> ServeLauncher {
+    launcher_for(
+        binary,
+        std::env::current_exe().ok().as_deref(),
+        crate::bridge::installed(),
+    )
+}
+
+fn launcher_for(
+    binary: &Path,
+    this_program: Option<&Path>,
+    bridge: Option<Arc<crate::bridge::Bridge>>,
+) -> ServeLauncher {
+    let same = |a: &Path, b: &Path| matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b);
+    match bridge {
+        Some(bridge) if this_program.is_some_and(|p| same(p, binary)) => bridge.launcher(),
+        _ => child_launcher(),
     }
 }
 

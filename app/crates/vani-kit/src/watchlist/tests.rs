@@ -112,7 +112,6 @@ fn only_https_page_urls_open() {
 }
 
 #[test]
-#[ignore = "needs vani_process"]
 fn a_failure_is_never_an_empty_list() {
     let run = |reply: &str, status| FakeVani::replying(reply, status).client().watchlist();
     let fake = FakeVani::replying(WATCHLIST, 0);
@@ -141,7 +140,6 @@ fn a_failure_is_never_an_empty_list() {
 }
 
 #[test]
-#[ignore = "needs vani_process"]
 fn add_and_remove_name_the_board() {
     let board = r#"{"ats":"gh","token":"acme","company":"Acme"}"#;
     let fake = FakeVani::replying(&format!(r#"{{"board":{board}}}"#), 0);

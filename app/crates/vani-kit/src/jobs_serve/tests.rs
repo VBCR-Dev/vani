@@ -1254,3 +1254,22 @@ echo eof >> "$d/eof"
         assert!(message.contains("not a usable http(s) URL"), "{message}");
     }
 }
+
+#[test]
+fn only_this_very_program_is_served_through_the_bridge() {
+    let dir = tempfile::tempdir().unwrap();
+    let (this, other) = (dir.path().join("vani"), dir.path().join("other"));
+    std::fs::write(&this, "").unwrap();
+    std::fs::write(&other, "").unwrap();
+    let bridge = crate::bridge::Bridge::new();
+    let sessions = |binary: &Path, program: Option<&Path>| {
+        let before = bridge.open_sessions();
+        let key = crate::bridge::ServeKey { binary: binary.to_owned(), environment: Default::default() };
+        let _serve = launcher_for(binary, program, Some(Arc::clone(&bridge)))(&key);
+        bridge.open_sessions() - before
+    };
+    assert_eq!(sessions(&this, Some(&this)), 1);
+    assert_eq!(sessions(&other, Some(&this)), 0, "a vani the settings name answers for itself");
+    assert_eq!(sessions(&this, None), 0);
+    assert_eq!(sessions(&dir.path().join("gone"), Some(&dir.path().join("gone"))), 0);
+}

@@ -120,7 +120,6 @@ fn a_newer_table_is_refused_by_version() {
 }
 
 #[test]
-#[ignore = "needs vani_process"]
 fn the_client_reads_labels_from_vani() {
     let fake = FakeVani::script(&format!(
         "[ \"$1 $2\" = \"labels --json\" ] || exit 2\ncat '{}'",
@@ -130,7 +129,6 @@ fn the_client_reads_labels_from_vani() {
 }
 
 #[test]
-#[ignore = "needs vani_process"]
 fn the_client_fails_loudly_when_vani_cannot_answer() {
     for body in [
         "echo 'vani: unknown command \"labels\"' >&2\nexit 2",

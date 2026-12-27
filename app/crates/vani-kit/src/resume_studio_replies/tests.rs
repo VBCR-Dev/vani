@@ -277,7 +277,6 @@ mod with_a_fake_vani {
     use crate::resume_studio::tests::Fake;
 
     #[test]
-    #[ignore = "needs drafting, vani_process, demo_mode, distribution_channel"]
     fn a_redraft_sends_its_flags_and_a_plain_build_none() {
         let f = Fake::new(DRY, 0);
         let c = f.client();
@@ -307,7 +306,6 @@ mod with_a_fake_vani {
     }
 
     #[test]
-    #[ignore = "needs drafting, vani_process, demo_mode, distribution_channel"]
     fn a_scope_or_lock_cannot_be_combined_with_the_base_fallback() {
         let f = Fake::new("{}", 0);
         let c = f.client();
@@ -320,7 +318,6 @@ mod with_a_fake_vani {
     }
 
     #[test]
-    #[ignore = "needs drafting, vani_process, demo_mode, distribution_channel"]
     fn a_diff_that_contradicts_itself_or_answers_for_other_versions_is_refused() {
         let f = Fake::new(&DIFF.replace(r#""same":false"#, r#""same":true"#), 0);
         let c = f.client();
@@ -332,7 +329,6 @@ mod with_a_fake_vani {
     }
 
     #[test]
-    #[ignore = "needs drafting, vani_process, demo_mode, distribution_channel"]
     fn current_and_coverage_must_answer_for_the_version_asked() {
         let f = Fake::new(r#"{"key":"gh:acme:1","version":4,"changed":true}"#, 0);
         let c = f.client();
@@ -349,7 +345,6 @@ mod with_a_fake_vani {
     }
 
     #[test]
-    #[ignore = "needs drafting, vani_process, demo_mode, distribution_channel"]
     fn a_dry_run_never_passes_for_a_write_nor_the_reverse() {
         let f = Fake::new(
             r#"{"key":"gh:acme:1","terms":["Triton","Rust"],"written":false,"file":"/s/gaps.jsonl","dry_run":true}"#,
@@ -373,7 +368,6 @@ mod with_a_fake_vani {
     }
 
     #[test]
-    #[ignore = "needs demo_mode, distribution_channel"]
     fn the_new_calls_have_their_own_timeouts_and_never_use_a_model() {
         let c = Fake::new("{}", 0).client();
         // Go's deadlines (docs/RUNTIME.md) plus 15 s: diff 5, current 10, coverage and gaps 45.

@@ -326,7 +326,6 @@ fn gaps_arguments() {
 }
 
 #[test]
-#[ignore = "needs vani_process"]
 fn the_client_runs_vani_and_reports_its_failures() {
     let gaps = |c: JobsClient| c.gaps(JobView::Saved, "infra", &JobFilter::new(), None);
     let run = |reply: &str, status| gaps(FakeVani::replying(reply, status).client());
@@ -381,7 +380,6 @@ fn the_real_vanis_reply_decodes() {
 }
 
 #[test]
-#[ignore = "needs vani_process"]
 fn against_the_real_vani() {
     let Some(vani) = real_vani() else { return };
     let state = state_with(&[ledger_line()]);

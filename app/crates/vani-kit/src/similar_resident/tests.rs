@@ -291,7 +291,6 @@ printf '%s\n' '@REPLY@'
 
     /// Each way the resident can fail is answered by the one-shot, run once, and the timing says fallback.
     #[test]
-    #[ignore = "needs vani_process, demo_mode"]
     fn each_failure_falls_back_once_to_the_one_shot() {
         for (hello, mode, _) in FAILURES {
             let f = Fake::new();
@@ -525,7 +524,6 @@ printf '%s\n' '@REPLY@'
     /// The app's setting turns the resident off: every request is one-shot, and a resident already running is stopped
     /// off the request's path. The Chrome host's backend never keeps one, whatever the setting says.
     #[test]
-    #[ignore = "needs draft_settings, vani_process, demo_mode"]
     fn the_off_switch_forces_the_one_shot() {
         use crate::draft_settings::DraftSettings;
         let _turn = locked(&REGISTRY);

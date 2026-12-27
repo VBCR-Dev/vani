@@ -220,7 +220,6 @@ fn top_roles_of_a_huge_list_is_bounded() {
 }
 
 #[test]
-#[ignore = "needs jobs"]
 fn fit_note_joins_label_and_reason_and_bounds_untrusted_text() {
     let mut j = job("a");
     assert_eq!(fit_note(&j, 80), None);

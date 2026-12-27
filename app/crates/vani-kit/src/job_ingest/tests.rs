@@ -278,7 +278,6 @@ fn a_job_url_is_on_the_pages_site_or_a_recognized_ats() {
 // MARK: the op
 
 #[test]
-#[ignore = "needs native_protocol"]
 fn the_op_sends_the_payload_and_returns_vanis_reply_unchanged() {
     let backend = Arc::new(RecordingBackend::new(Ok(INGEST_REPLY)));
     let reply = ask(request(), Some(backend.clone()));
@@ -297,7 +296,6 @@ fn the_op_sends_the_payload_and_returns_vanis_reply_unchanged() {
 }
 
 #[test]
-#[ignore = "needs native_protocol"]
 fn without_a_jobs_backend_the_op_is_unsupported_and_a_failure_is_coded_jobs() {
     // Even an invalid request answers unsupported first: nothing here can run it.
     for req in [request(), json!({"op": "jobsIngest"})] {
@@ -324,7 +322,6 @@ fn valid_payload() -> Vec<u8> {
 }
 
 #[test]
-#[ignore = "needs vani_process"]
 fn the_client_sends_the_request_on_stdin_and_returns_vanis_reply_unchanged() {
     let fake = FakeVani::replying(INGEST_REPLY, 0);
     let out = fake.client().ingest(&valid_payload()).unwrap();
@@ -339,7 +336,6 @@ fn the_client_sends_the_request_on_stdin_and_returns_vanis_reply_unchanged() {
 }
 
 #[test]
-#[ignore = "needs vani_process"]
 fn the_client_refuses_what_is_not_a_json_object_and_reports_failures() {
     let huge = format!(
         "{{{}}}",
@@ -396,7 +392,6 @@ fn with_jarvis() -> (FakeVani, JarvisLocation, String) {
 }
 
 #[test]
-#[ignore = "needs vani_process"]
 fn a_configured_jarvis_reaches_vanis_environment() {
     let (fake, jarvis, want) = with_jarvis();
     let options = JobsClientOptions {
@@ -430,7 +425,6 @@ fn a_broken_jarvis_is_refused_without_starting_vani() {
 }
 
 #[test]
-#[ignore = "needs native_protocol"]
 fn the_op_keeps_the_unavailable_code() {
     let options = JobsClientOptions {
         jarvis: JarvisLocationState::Broken("not readable".to_owned()),
@@ -443,7 +437,6 @@ fn the_op_keeps_the_unavailable_code() {
 
 /// `DraftSettings::jobs_backend` loads jarvis.json, and refuses when `contacts-copied` exists without it.
 #[test]
-#[ignore = "needs draft_settings vani_process"]
 fn the_saved_jarvis_reaches_ingest() {
     let (fake, jarvis, want) = with_jarvis();
     let settings = tempfile::tempdir().unwrap();
@@ -493,7 +486,6 @@ fn the_agent_checks_the_request_again_before_running_vani() {
 }
 
 #[test]
-#[ignore = "needs native_protocol"]
 fn safari_reaches_ingest_through_the_agent() {
     for (reply, field, want) in [
         (Ok(INGEST_REPLY), "analysis", "daemon"),
@@ -516,7 +508,6 @@ fn safari_reaches_ingest_through_the_agent() {
 }
 
 #[test]
-#[ignore = "needs agent"]
 fn an_unreachable_agent_fails_ingest_with_an_error() {
     let client = XPCAgentClient::new("com.example.no-such-service");
     let started = Instant::now();

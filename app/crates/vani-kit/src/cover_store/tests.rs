@@ -198,8 +198,8 @@ fn delete_keeps_the_entry_when_a_file_cannot_be_removed_and_retries() {
 /// The letters the Swift app's format holds in the seeded demo read.
 #[test]
 fn the_seeded_demos_letters_read() {
-    let Some(demo) = std::env::var_os("VANI_DEMO_STATE") else {
-        eprintln!("SKIPPED, not passed: VANI_DEMO_STATE names no seeded demo folder");
+    let Some(demo) = std::env::var_os("VANI_TEST_DEMO") else {
+        eprintln!("SKIPPED, not passed: VANI_TEST_DEMO names no seeded demo folder");
         return;
     };
     let (_dir, letters) = temp_letters();

@@ -171,7 +171,6 @@ fn adding_a_provider_keeps_unsaved_edits() {
 /// Every argument the app sends is accepted by build/vani, and its reply decodes with the
 /// new id, the custom provider and the workflow in place: no rebuild for any of them.
 #[test]
-#[ignore = "needs vani_process"]
 fn the_real_vani_takes_new_models_and_providers() {
     let Some(vani) = real_vani() else { return };
     let dir = temp_dir();

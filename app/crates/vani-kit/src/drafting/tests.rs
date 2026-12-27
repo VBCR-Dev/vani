@@ -262,7 +262,6 @@ pub(crate) fn real_vani() -> Option<PathBuf> {
 // MARK: the launch
 
 #[test]
-#[ignore = "needs demo_mode, vani_process"]
 fn runs_vani_with_a_minimal_environment_and_no_key_of_its_own() {
     assert!(std::env::var_os("CARGO_PKG_NAME").is_some(), "there is something to inherit");
     let mut o = options(Some("/cfg.json"), DraftRunnerKeySource::NoKey);
@@ -275,14 +274,12 @@ fn runs_vani_with_a_minimal_environment_and_no_key_of_its_own() {
 }
 
 #[test]
-#[ignore = "needs demo_mode, vani_process"]
 fn no_key_and_default_paths() {
     let reply = draft_with(&fake_vani().vani, options(None, DraftRunnerKeySource::NoKey), "Why us?");
     assert_eq!(reply.draft.unwrap(), "key=unset cfg=none state=none ws=none inherited=none");
 }
 
 #[test]
-#[ignore = "needs demo_mode, vani_process"]
 fn an_anthropic_config_starts_vani_through_anthropic_account() {
     let (dir, vani) = (temp_dir(), fake_vani());
     let cfg = vani_config(&dir, Some("anthropic"));
@@ -307,7 +304,6 @@ fn an_anthropic_config_starts_vani_through_anthropic_account() {
 }
 
 #[test]
-#[ignore = "needs demo_mode, vani_process"]
 fn other_providers_and_unreadable_configs_skip_the_launcher() {
     let (dir, vani) = (temp_dir(), fake_vani());
     let pad = "a".repeat(MAX_BYTES);
@@ -336,7 +332,6 @@ fn other_providers_and_unreadable_configs_skip_the_launcher() {
 }
 
 #[test]
-#[ignore = "needs demo_mode, vani_process"]
 fn no_key_never_uses_the_launcher_even_for_anthropic() {
     let dir = temp_dir();
     let cfg = vani_config(&dir, Some("anthropic"));
@@ -346,7 +341,6 @@ fn no_key_never_uses_the_launcher_even_for_anthropic() {
 }
 
 #[test]
-#[ignore = "needs demo_mode, app_group, vani_process"]
 fn an_anthropic_run_without_the_launcher_fails_instead_of_going_keyless() {
     let (dir, vani) = (temp_dir(), fake_vani());
     let cfg = vani_config(&dir, Some("anthropic"));
@@ -369,7 +363,6 @@ fn an_anthropic_run_without_the_launcher_fails_instead_of_going_keyless() {
 /// the owner's base resume; with the launcher missing it is refused like a draft rather than
 /// quietly going untailored.
 #[test]
-#[ignore = "needs demo_mode, agent, vani_process"]
 fn a_resume_job_gets_the_model_key_like_a_draft() {
     let dir = temp_dir();
     let vani = fake_with_models(
@@ -397,7 +390,6 @@ printf '{"pdf":"JVBERi0=","name":"Resume_Acme.pdf","bytes":5,"key":"%s"}\n' "${A
 }
 
 #[test]
-#[ignore = "needs demo_mode, vani_process"]
 fn a_bad_saved_account_never_reaches_the_launcher() {
     let (dir, vani) = (temp_dir(), fake_vani());
     let cfg = vani_config(&dir, Some("anthropic"));
@@ -410,7 +402,6 @@ fn a_bad_saved_account_never_reaches_the_launcher() {
 }
 
 #[test]
-#[ignore = "needs demo_mode, vani_process"]
 fn the_launchers_refusal_becomes_an_account_reply() {
     let (dir, vani) = (temp_dir(), fake_vani());
     let cfg = vani_config(&dir, Some("anthropic"));
@@ -440,7 +431,6 @@ fn only_the_launchers_own_words_are_its_refusal() {
 }
 
 #[test]
-#[ignore = "needs demo_mode, vani_process"]
 fn failures_become_coded_replies() {
     let (dir, vani) = (temp_dir(), fake_vani());
     let no_key = |config: Option<&str>| options(config, DraftRunnerKeySource::NoKey);
@@ -471,7 +461,6 @@ fn failures_become_coded_replies() {
 /// figure nobody showed the model) is the host's own reply, passed on whole, with
 /// what the draft held unbacked (`kind`).
 #[test]
-#[ignore = "needs demo_mode, vani_process"]
 fn a_host_code_the_app_does_not_know_reaches_the_caller_whole() {
     let vani = fake(
         r#"#!/bin/sh
@@ -562,7 +551,6 @@ fn a_request_from_a_browser_is_strict() {
 // MARK: the accounts
 
 #[test]
-#[ignore = "needs demo_mode, vani_process"]
 fn lists_the_launchers_accounts() {
     let seconds = Duration::from_secs(10);
     let listed = FakeLauncher::new();
@@ -589,7 +577,6 @@ fn locates_the_first_installed_launcher() {
 }
 
 #[test]
-#[ignore = "needs demo_mode, app_group"]
 fn the_launcher_is_looked_for_in_the_home_folder_first() {
     let looked = candidates();
     assert!(looked[0].starts_with(home_directory()), "{looked:?}");
@@ -620,7 +607,6 @@ const MODEL_JOBS: [(JobKind, &str); 4] = [
 ];
 
 #[test]
-#[ignore = "needs demo_mode, agent, vani_process"]
 fn every_model_job_forwards_the_jarvis_environment() {
     let vani = fake(
         r#"#!/bin/sh
@@ -641,7 +627,6 @@ printf '{"draft":"%s|%s|%s"}\n' "$VANI_JARVIS_BINARY" "$VANI_JARVIS_ROOT" "$VANI
 }
 
 #[test]
-#[ignore = "needs demo_mode, vani_process"]
 fn a_broken_jarvis_refuses_all_model_launches_without_spawning_vani() {
     let vani = fake("#!/bin/sh\necho ran > \"$(dirname \"$0\")/ran\"\necho '{\"draft\":\"should not run\"}'\n");
     let jarvis = JarvisLocationState::Broken("missing".into());
@@ -665,7 +650,6 @@ fn a_broken_jarvis_refuses_all_model_launches_without_spawning_vani() {
 // MARK: the config
 
 #[test]
-#[ignore = "needs demo_mode"]
 fn the_autofill_provider_and_its_fallbacks() {
     let dir = temp_dir();
     let pad = "a".repeat(MAX_BYTES);
@@ -688,7 +672,6 @@ fn the_autofill_provider_and_its_fallbacks() {
 }
 
 #[test]
-#[ignore = "needs demo_mode, agent, vani_process"]
 fn autofill_resolves_its_default_provider_before_any_credential_check() {
     let dir = temp_dir();
     let vani = fake_with_models(
@@ -777,7 +760,6 @@ fn adzuna_environment(
 }
 
 #[test]
-#[ignore = "needs demo_mode, vani_process"]
 fn an_adzuna_board_carries_the_key_pair() {
     let dir = temp_dir();
     let cfg = adzuna_config(&dir, r#"[{"ats":"gh","token":"acme"},{"ats":"ad","token":"us"}]"#);
@@ -791,7 +773,6 @@ fn an_adzuna_board_carries_the_key_pair() {
 /// Only the commands that read boards get the pair, with or without the decision key; the item is
 /// not read without an Adzuna board, nor under the host's --no-keychain.
 #[test]
-#[ignore = "needs demo_mode, vani_process"]
 fn only_board_reading_runs_get_the_pair() {
     let dir = temp_dir();
     let cfg = adzuna_config(&dir, r#"[{"ats":"ad","token":"us"}]"#);
@@ -816,7 +797,6 @@ fn only_board_reading_runs_get_the_pair() {
 /// A missing, refused or malformed item never refuses the launch: the run goes ahead and
 /// the Adzuna board fails with its own message.
 #[test]
-#[ignore = "needs demo_mode, vani_process"]
 fn a_bad_adzuna_item_launches_without_the_key() {
     let dir = temp_dir();
     let cfg = adzuna_config(&dir, r#"[{"ats":"ad","token":"us"}]"#);
@@ -837,7 +817,6 @@ fn an_adzuna_item_is_an_id_and_a_key() {
 }
 
 #[test]
-#[ignore = "needs demo_mode"]
 fn unreadable_configs_have_no_adzuna_board() {
     let dir = temp_dir();
     for path in [
@@ -955,7 +934,6 @@ fn a_key_read_is_bounded() {
 const SENTINEL: &str = "MODEL-KEY-SENTINEL-not-a-real-key";
 
 #[test]
-#[ignore = "needs demo_mode, vani_process"]
 fn a_failing_config_models_falls_back_to_the_openrouter_key() {
     let bad_json = fake("#!/bin/sh\necho 'not-json'\nexit 0\n");
     let failing = fake("#!/bin/sh\necho 'boom' >&2\nexit 2\n");
@@ -968,7 +946,6 @@ fn a_failing_config_models_falls_back_to_the_openrouter_key() {
 }
 
 #[test]
-#[ignore = "needs demo_mode, vani_process"]
 fn a_subq_launch_carries_the_subq_key_only() {
     let (dir, vani) = (temp_dir(), fake_with_models("exit 1"));
     let cfg = json_file(&dir, "c.json", r#"{"decide":{"provider":"subq"},"llm":{"provider":"anthropic","model":"claude-opus-5-5"}}"#);
@@ -981,7 +958,6 @@ fn a_subq_launch_carries_the_subq_key_only() {
 }
 
 #[test]
-#[ignore = "needs demo_mode, vani_process"]
 fn a_decision_key_that_was_not_read_says_which_way() {
     let vani = fake_with_models("exit 1");
     let outcome = |lookup: KeyLookup| {
@@ -997,7 +973,6 @@ fn a_decision_key_that_was_not_read_says_which_way() {
 }
 
 #[test]
-#[ignore = "needs demo_mode, vani_process"]
 fn a_gemini_llm_launch_carries_the_ai_studio_key() {
     let (dir, vani) = (temp_dir(), fake_with_models("exit 1"));
     let cfg = json_file(&dir, "c.json", r#"{"llm":{"provider":"gemini","model":"gemini-4-hydrogen"},"decide":{"provider":"gemini"}}"#);
@@ -1018,7 +993,6 @@ fn a_gemini_llm_launch_carries_the_ai_studio_key() {
 }
 
 #[test]
-#[ignore = "needs demo_mode, vani_process"]
 fn a_gemini_llm_launch_without_a_key_is_refused_with_the_fix() {
     let (dir, vani) = (temp_dir(), fake_with_models("exit 1"));
     let cfg = json_file(&dir, "c.json", r#"{"llm":{"provider":"gemini","model":"gemini-4-hydrogen"}}"#);
@@ -1074,7 +1048,6 @@ fn sentinel_key() -> ServiceKeyLookup {
 }
 
 #[test]
-#[ignore = "needs demo_mode, vani_process"]
 fn a_workflow_providers_key_reaches_the_launch() {
     let reply = crate::model_settings_draft::tests::reply();
     let (launch, reads, _vani) = workflow_launch(&reply, FakeLauncher::new().keys(), sentinel_key());
@@ -1086,7 +1059,6 @@ fn a_workflow_providers_key_reaches_the_launch() {
 }
 
 #[test]
-#[ignore = "needs demo_mode, vani_process"]
 fn a_missing_workflow_key_does_not_stop_the_run() {
     let lookups: [ServiceKeyLookup; 4] = [
         Arc::new(|_| Ok(None)),
@@ -1106,7 +1078,6 @@ fn a_missing_workflow_key_does_not_stop_the_run() {
 }
 
 #[test]
-#[ignore = "needs demo_mode, vani_process"]
 fn a_run_without_the_key_store_reads_no_workflow_key() {
     let reply = crate::model_settings_draft::tests::reply();
     let (launch, reads, _vani) = workflow_launch(&reply, DraftRunnerKeySource::NoKey, sentinel_key());
@@ -1115,7 +1086,6 @@ fn a_run_without_the_key_store_reads_no_workflow_key() {
 }
 
 #[test]
-#[ignore = "needs demo_mode, vani_process"]
 fn a_key_route_cannot_read_another_item() {
     let reply = crate::model_settings_draft::tests::reply_with(
         r#"[{"service":"my-gw-api-key","env":"MY_GW_API_KEY"},{"service":"openrouter-api-key","env":"OPENROUTER_API_KEY"}]"#,
@@ -1128,7 +1098,6 @@ fn a_key_route_cannot_read_another_item() {
 }
 
 #[test]
-#[ignore = "needs demo_mode, vani_process"]
 fn claude_on_one_workflow_still_gets_its_account() {
     use crate::model_settings_draft::tests::reply;
     let json = reply()
@@ -1152,7 +1121,6 @@ fn claude_on_one_workflow_still_gets_its_account() {
 // MARK: vani data
 
 #[test]
-#[ignore = "needs demo_mode, vani_process"]
 fn a_data_command_checks_the_exit_status() {
     let run = |body: &str| {
         let vani = fake(&format!("#!/bin/sh\n{body}\n"));
@@ -1168,7 +1136,6 @@ fn a_data_command_checks_the_exit_status() {
 }
 
 #[test]
-#[ignore = "needs vani_process"]
 fn the_config_the_fake_reads_names_its_provider() {
     let dir = temp_dir();
     let vani = fake_vani();

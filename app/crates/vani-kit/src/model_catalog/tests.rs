@@ -47,7 +47,6 @@ fn every_word_is_looked_for_in_the_id_and_the_label() {
 }
 
 #[test]
-#[ignore = "needs vani_process"]
 fn the_catalog_passes_the_key_in_the_environment_only() {
     let gateway = providers().pop().unwrap();
     let bin = listing(LISTING, 0, &["MY_GW_API_KEY", "VANI_NO_KEYCHAIN"]);
@@ -61,7 +60,6 @@ fn the_catalog_passes_the_key_in_the_environment_only() {
 }
 
 #[test]
-#[ignore = "needs vani_process"]
 fn claudes_list_is_read_through_its_account() {
     let claude = providers().remove(0);
     let account = listing(LISTING, 0, &[]);
@@ -81,7 +79,6 @@ fn claudes_list_is_read_through_its_account() {
 }
 
 #[test]
-#[ignore = "needs vani_process"]
 fn catalog_failures_are_said() {
     let (claude, gateway) = (providers().remove(0), providers().pop().unwrap());
     let message = |json: &str, status: i32, provider: &ModelChoicesLLMProvider, key: Option<&'static str>| {

@@ -176,7 +176,6 @@ fn a_workflows_label_is_among_what_uses_its_key() {
 }
 
 #[test]
-#[ignore = "needs vani_process"]
 fn the_decision_key_route_follows_the_configured_provider() {
     let vani = fake_with_models("exit 1");
     let dir = temp_dir();
@@ -197,7 +196,6 @@ fn the_decision_key_route_follows_the_configured_provider() {
 }
 
 #[test]
-#[ignore = "needs vani_process"]
 fn a_vani_that_does_not_answer_is_an_error() {
     let load = |body: &str, timeout: Duration| {
         ModelSwitchClient::new(&fake(body).vani, None, None, timeout).load().unwrap_err().to_string()

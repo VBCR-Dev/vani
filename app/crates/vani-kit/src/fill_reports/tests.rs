@@ -87,7 +87,6 @@ const OLD: &str = "fill-reports.1.jsonl";
 const CAP: usize = BankStore::DEFAULT_MAX_FILL_REPORT_BYTES;
 
 #[test]
-#[ignore = "needs bank_validator"]
 fn report_and_meta_vectors() {
     let all = vectors();
     let check = |which: &str, more_than: usize, validate: Check| {
@@ -103,7 +102,6 @@ fn report_and_meta_vectors() {
 }
 
 #[test]
-#[ignore = "needs bank_validator"]
 fn adversarial_shapes() {
     let base = minimal();
     assert!(valid(&base));
@@ -136,7 +134,6 @@ fn adversarial_shapes() {
 }
 
 #[test]
-#[ignore = "needs bank_validator"]
 fn learned_rows_and_bank_read_timing() {
     let base = minimal();
     let mut row = with(&base["rows"][0], "reason", json!("learned"));
@@ -182,7 +179,6 @@ fn clean_is_as_the_contract_says() {
 }
 
 #[test]
-#[ignore = "needs bank_validator"]
 fn the_line_matches_the_vector() {
     let log = Log::new();
     let at = datetime!(2026-12-03 20:00 UTC);
@@ -196,7 +192,6 @@ fn the_line_matches_the_vector() {
 }
 
 #[test]
-#[ignore = "needs bank_validator"]
 fn rotation_keeps_two_generations() {
     let log = Log::new();
     let cap = log.line_bytes() * 2 + 1;
@@ -224,7 +219,6 @@ fn rotation_keeps_two_generations() {
 }
 
 #[test]
-#[ignore = "needs bank_validator"]
 fn the_default_cap_is_two_mib() {
     let log = Log::new();
     fs::write(log.path(LIVE), vec![b'\n'; 2 * 1024 * 1024 - log.line_bytes()]).unwrap();
@@ -236,7 +230,6 @@ fn the_default_cap_is_two_mib() {
 }
 
 #[test]
-#[ignore = "needs bank_validator"]
 fn paths_that_are_not_regular_files_are_refused() {
     let log = Log::new();
     fs::create_dir(log.path(LIVE)).unwrap();
@@ -255,7 +248,6 @@ fn paths_that_are_not_regular_files_are_refused() {
 }
 
 #[test]
-#[ignore = "needs bank_validator"]
 fn concurrent_writers_leave_whole_lines() {
     let log = Log::new();
     std::thread::scope(|s| {
@@ -273,7 +265,6 @@ fn concurrent_writers_leave_whole_lines() {
 }
 
 #[test]
-#[ignore = "needs bank_validator"]
 fn a_withheld_personal_row_validates() {
     let mut row = minimal()["rows"][0].clone();
     for (key, value) in
@@ -306,7 +297,6 @@ fn the_activity_log_is_unchanged() {
 }
 
 #[test]
-#[ignore = "needs bank_validator"]
 fn sensitive_rows_reject_non_empty_attributes() {
     for cls in ["self_id", "secret"] {
         let row = json!({ "reason": "manual", "kind": "text", "widget": "native", "cls": cls, "label": "", "name": "",
@@ -322,7 +312,6 @@ fn sensitive_rows_reject_non_empty_attributes() {
 }
 
 #[test]
-#[ignore = "needs bank_validator"]
 fn submit_block_validation() {
     let holds = |submit: Value| {
         let mut r = with(&minimal(), "trigger", json!("submit"));
@@ -350,7 +339,6 @@ fn submit_block_validation() {
 }
 
 #[test]
-#[ignore = "needs bank_validator"]
 fn v2_schema_and_caps() {
     let row = json!({
         "reason": "filled", "kind": "text", "widget": "native", "cls": "standard", "label": "Company", "name": "company",
@@ -396,10 +384,9 @@ fn v2_schema_and_caps() {
 
 /// The seeded demo's own fill reports are ones this check accepts.
 #[test]
-#[ignore = "needs bank_validator"]
 fn the_seeded_demos_fill_reports_validate() {
-    let Some(demo) = std::env::var_os("VANI_DEMO_STATE") else {
-        eprintln!("SKIPPED, not passed: VANI_DEMO_STATE names no seeded demo folder");
+    let Some(demo) = std::env::var_os("VANI_TEST_DEMO") else {
+        eprintln!("SKIPPED, not passed: VANI_TEST_DEMO names no seeded demo folder");
         return;
     };
     let all = lines(&Path::new(&demo).join("store").join(LIVE));

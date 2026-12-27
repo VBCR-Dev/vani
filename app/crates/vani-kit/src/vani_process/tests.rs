@@ -1276,7 +1276,6 @@ fn a_log_with_no_line_of_vanis_has_no_last_one() {
 
 /// Only the log's tail is read, and the line is bounded to one line.
 #[test]
-#[ignore = "needs pipeline"]
 fn the_last_vani_line_is_bounded() {
     let dir = tempfile::tempdir().unwrap();
     let log = dir.path().join("l.log");

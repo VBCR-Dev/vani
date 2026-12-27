@@ -154,7 +154,6 @@ fn a_result_decodes_with_before_after_and_cost() {
 }
 
 #[test]
-#[ignore = "needs jobs"]
 fn a_fit_factor_from_the_manual_tier_names_who_read_it() {
     let j = job(
         r#","score_factors":[{"name":"fit","value":1,"weight":0.3,"known":true,"backend":"manual","reading":"strong_fit"},
@@ -185,7 +184,6 @@ fn arguments_are_exact() {
 }
 
 #[test]
-#[ignore = "needs demo_mode"]
 fn a_key_vani_could_not_have_issued_is_never_passed() {
     let f = fake(DRY, 0);
     let client = f.client();
@@ -362,7 +360,6 @@ fn lookup(value: Option<&'static str>, hits: &Arc<AtomicUsize>) -> KeyLookup {
 }
 
 #[test]
-#[ignore = "needs vani_process and drafting"]
 fn only_a_run_is_given_the_key_and_none_reads_the_decision_key() {
     let f = fake(DRY, 0);
     let (key, decision) = (counter(), counter());
@@ -395,7 +392,6 @@ fn only_a_run_is_given_the_key_and_none_reads_the_decision_key() {
 }
 
 #[test]
-#[ignore = "needs vani_process, drafting and model_switch"]
 fn the_key_comes_from_anthropic_account_only_for_a_run() {
     let f = fake(RESULT, 0);
     let config = f.dir.path().join("config.json");
@@ -438,7 +434,6 @@ ANTHROPIC_API_KEY=sk-from-launcher exec "$@"
 }
 
 #[test]
-#[ignore = "needs vani_process and drafting"]
 fn a_runner_that_refuses_or_has_no_vani_starts_nothing() {
     let f = fake(DRY, 0);
     let refusal = Some(DraftReply::failure("settings", "draft-settings.json is unreadable"));
@@ -454,7 +449,6 @@ fn a_runner_that_refuses_or_has_no_vani_starts_nothing() {
 }
 
 #[test]
-#[ignore = "needs vani_process and drafting"]
 fn no_reply_is_reported_with_its_exit_status_and_a_too_old_vani_is_said() {
     let f = fake("panic: boom", 1);
     let broken = failure_of(f.client().run("k", None));
@@ -469,7 +463,6 @@ fn no_reply_is_reported_with_its_exit_status_and_a_too_old_vani_is_said() {
 
 #[cfg(unix)]
 #[test]
-#[ignore = "needs vani_process, drafting and jobs"]
 fn the_real_vanis_estimates_and_refusals_decode() {
     use crate::jobs::JobsClientOptions;
     use crate::retriage_batch::RetriageBatchClient;
@@ -537,7 +530,6 @@ fn run_replying(reply: &str) -> RetriageOutcome<RetriageResult> {
 }
 
 #[test]
-#[ignore = "needs vani_process and drafting"]
 fn a_stop_after_a_paid_answer_carries_what_was_charged() {
     for reply in [PAID.to_owned(), format!("{PAID}\n"), format!("  \n{PAID}\n"), format!("\t{PAID}")] {
         assert_eq!(failure_of(run_replying(&reply)).cost, Some(paid_cost()), "{reply:?}");
@@ -545,7 +537,6 @@ fn a_stop_after_a_paid_answer_carries_what_was_charged() {
 }
 
 #[test]
-#[ignore = "needs vani_process and drafting"]
 fn a_garbage_partial_or_foreign_reply_to_a_stop_is_a_plain_cancel() {
     let paid = r#"{"error":"cancelled","code":"cancelled","cost":{"usd":0.0072}"#;
     for reply in [
@@ -567,7 +558,6 @@ fn a_garbage_partial_or_foreign_reply_to_a_stop_is_a_plain_cancel() {
 
 /// An estimate and a clear spend nothing, so a "cancelled with cost" reply there is not a paid stop.
 #[test]
-#[ignore = "needs vani_process and drafting"]
 fn an_estimate_or_clear_stopped_with_a_cost_looking_reply_is_a_plain_cancel() {
     for estimate in [true, false] {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -584,7 +574,6 @@ fn an_estimate_or_clear_stopped_with_a_cost_looking_reply_is_a_plain_cancel() {
 
 #[cfg(unix)]
 #[test]
-#[ignore = "needs vani_process and drafting"]
 fn a_stop_ends_and_reaps_the_child_even_one_that_ignores_sigterm() {
     for on_term in [Some("exit 0"), None] {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -598,7 +587,6 @@ fn a_stop_ends_and_reaps_the_child_even_one_that_ignores_sigterm() {
 }
 
 #[test]
-#[ignore = "needs vani_process and drafting"]
 fn a_stop_before_the_start_starts_nothing_and_a_repeated_one_is_harmless() {
     let f = fake(RESULT, 0);
     let cancel = Arc::new(CancelFlag::new());
@@ -622,7 +610,6 @@ fn a_stop_before_the_start_starts_nothing_and_a_repeated_one_is_harmless() {
 }
 
 #[test]
-#[ignore = "needs vani_process and drafting"]
 fn a_call_that_outlives_its_bound_is_a_timeout_not_a_cancel() {
     let dir = tempfile::tempdir().expect("tempdir");
     let vani = waiting_vani(dir.path(), "", Some("exit 0"));
@@ -726,7 +713,6 @@ fn ranking(slots: [Option<&str>; 4]) -> RetriageRanking {
 }
 
 #[test]
-#[ignore = "needs labels"]
 fn diff_rows_use_labels_and_say_no_reading() {
     let before = ranking([Some("adjacent"), Some("mid"), None, Some("none")]);
     let after = ranking([Some("strong_fit"), Some("mid"), Some("not_stated"), Some("remote")]);
@@ -776,7 +762,6 @@ fn the_header_and_relative_time() {
 }
 
 #[test]
-#[ignore = "needs job_list_presentation"]
 fn score_lines_and_the_order_note() {
     for (before, after, want) in [
         (Some(71.2), Some(74.0), Some("Relevance 71 → 74")),

@@ -101,7 +101,6 @@ fn repeated(value: &str, count: usize) -> Bank {
 }
 
 #[test]
-#[ignore = "needs bank_store"]
 fn ping_get_put_conflict() {
     let f = Fixture::new();
     assert_eq!(f.ask(json!({ "op": "ping" })), json!({ "ok": true, "protocol": 1, "rev": 0 }));
@@ -118,7 +117,6 @@ fn ping_get_put_conflict() {
 }
 
 #[test]
-#[ignore = "needs bank_store"]
 fn refusals() {
     let f = Fixture::new();
     for request in [
@@ -173,7 +171,6 @@ fn ops_without_their_backend_are_unsupported() {
 }
 
 #[test]
-#[ignore = "needs bank_store"]
 fn log_accepts_only_names_hosts_and_counts() {
     let f = Fixture::new();
     let good = json!({ "event": "capture", "host": "Boards.Greenhouse.io", "counts": { "added": 3 } });
@@ -207,7 +204,6 @@ fn log_accepts_only_names_hosts_and_counts() {
 // MARK: patch
 
 #[test]
-#[ignore = "needs bank_store"]
 fn granular_patch_upsert_and_delete() {
     let f = Fixture::new();
     let first = json!({ "key": "first_name", "kind": "text", "value": ["Ada"],
@@ -222,7 +218,6 @@ fn granular_patch_upsert_and_delete() {
 }
 
 #[test]
-#[ignore = "needs bank_store"]
 fn a_patch_with_any_bad_row_applies_nothing_and_keeps_the_revision() {
     let f = Fixture::new();
     let good = json!({ "key": "good", "kind": "text", "value": ["x"], "labels": ["good"] });
@@ -275,7 +270,6 @@ fn a_patch_with_any_bad_row_applies_nothing_and_keeps_the_revision() {
 
 /// A row's own fields reach the bank, and what it leaves out has a default.
 #[test]
-#[ignore = "needs bank_store"]
 fn a_patched_row_keeps_its_fields() {
     let f = Fixture::new();
     let row = json!({ "key": "why us", "kind": "textarea", "value": ["a"], "labels": ["why us"], "uses": 3, "fills": 2,
@@ -292,7 +286,6 @@ fn a_patched_row_keeps_its_fields() {
 }
 
 #[test]
-#[ignore = "needs bank_store"]
 fn patch_duplicate_and_overlapping_keys_and_huge_batch() {
     let f = Fixture::new();
     let row = |k: &str, v: &str| json!({ "key": k, "kind": "text", "value": [v] });
@@ -315,7 +308,6 @@ fn patch_duplicate_and_overlapping_keys_and_huge_batch() {
 }
 
 #[test]
-#[ignore = "needs bank_store"]
 fn patch_base_rev_hostile_values() {
     let f = Fixture::new();
     f.ask(json!({ "op": "put", "baseRev": 0, "bank": bank_json(&["aa"]) }));
@@ -365,7 +357,6 @@ fn fetch_chunked(f: &Fixture) -> Vec<u8> {
 }
 
 #[test]
-#[ignore = "needs bank_store"]
 fn chunked_get_round_trips_values_that_escape_and_special_scalars() {
     for text in ["a", "\"\\", "\u{1}\u{2}\u{1F}", "\u{7F}", "\u{2028}\u{2029}", "\"\\/", "\u{1F600}\u{20AC}\u{E9}", "\0"] {
         let value = text.repeat(7000 / text.encode_utf16().count());
@@ -380,7 +371,6 @@ fn chunked_get_round_trips_values_that_escape_and_special_scalars() {
 }
 
 #[test]
-#[ignore = "needs bank_store"]
 fn a_scalar_across_a_chunk_boundary_round_trips_byte_identical() {
     let find = |bank: &Bank, scalar: &str| {
         let data = bank.encoded().unwrap();
@@ -408,7 +398,6 @@ fn a_scalar_across_a_chunk_boundary_round_trips_byte_identical() {
 }
 
 #[test]
-#[ignore = "needs bank_store"]
 fn a_bank_exactly_at_and_around_the_chunk_threshold() {
     // Padding is spread over answers of at most 7,000 bytes, as each value is capped.
     let make = |pad: usize| {
@@ -436,7 +425,6 @@ fn a_bank_exactly_at_and_around_the_chunk_threshold() {
 }
 
 #[test]
-#[ignore = "needs bank_store"]
 fn get_chunk_index_abuse() {
     let f = Fixture::holding(&repeated(&"x".repeat(8000), 120));
     let count = f.ask(json!({ "op": "get" }))["chunkCount"].as_i64().unwrap();
@@ -464,7 +452,6 @@ fn get_chunk_index_abuse() {
 }
 
 #[test]
-#[ignore = "needs bank_store"]
 fn a_change_mid_transfer_is_a_conflict_even_when_the_total_length_would_match() {
     let (a, b) = (repeated(&"a".repeat(8000), 120), repeated(&"b".repeat(8000), 120));
     let f = Fixture::holding(&a);
@@ -480,7 +467,6 @@ fn a_change_mid_transfer_is_a_conflict_even_when_the_total_length_would_match() 
 }
 
 #[test]
-#[ignore = "needs bank_store"]
 fn racing_get_chunk_with_put_never_mixes_banks() {
     let f = Fixture::holding(&repeated(&"a".repeat(8000), 120));
     let encoded = f.store.read().unwrap().bank.encoded().unwrap();
@@ -598,7 +584,6 @@ fn the_similar_op_checks_the_request_and_has_an_answer_without_a_backend() {
 }
 
 #[test]
-#[ignore = "needs bank_store, job_applied, job_ingest"]
 fn job_ops_check_the_request_and_log_only_a_count() {
     let f = Fixture::new();
     let jobs = Recording::new(|_| json!({}));
@@ -649,7 +634,6 @@ fn contact(op: Value) -> Value {
 }
 
 #[test]
-#[ignore = "needs bank_store, contacts, vani_process, demo_mode"]
 fn contacts_not_run_says_whether_jarvis_holds_the_contacts() {
     let owns = |reply: &Value| reply.get(contacts::JARVIS_OWNS_CONTACTS_KEY).cloned();
     let f = Fixture::new();
@@ -675,7 +659,6 @@ fn contacts_not_run_says_whether_jarvis_holds_the_contacts() {
 }
 
 #[test]
-#[ignore = "needs bank_store, contacts"]
 fn a_contact_import_is_marked_only_when_every_value_was_stored() {
     let replies: [(fn(&Map<String, Value>) -> Value, bool); 5] = [
         (|_| json!({ "stored": ["email"], "failed": ["phone"] }), false),
@@ -701,7 +684,6 @@ fn a_contact_import_is_marked_only_when_every_value_was_stored() {
 }
 
 #[test]
-#[ignore = "needs bank_store, contacts, drafting, vani_process"]
 fn a_broken_jarvis_is_unavailable_and_owns_the_contacts() {
     let f = Fixture::new();
     let file = f.store.directory.join(JarvisLocation::FILE_NAME);
@@ -724,7 +706,6 @@ fn no_key() -> DraftRunnerOptions {
 // MARK: files and credentials
 
 #[test]
-#[ignore = "needs resume_store, demo_mode"]
 fn a_pdf_the_page_holds_is_checked_before_it_is_opened() {
     let f = Fixture::without_mirror();
     let opened = Arc::new(Mutex::new(vec![]));
@@ -761,7 +742,6 @@ fn a_pdf_the_page_holds_is_checked_before_it_is_opened() {
 }
 
 #[test]
-#[ignore = "needs bank_store, credential_store"]
 fn credentials_round_trip_and_reach_no_file() {
     let f = Fixture::new();
     let held = Arc::new(credential_store::InMemoryCredentialStore::new());
@@ -796,7 +776,6 @@ fn credentials_round_trip_and_reach_no_file() {
 }
 
 #[test]
-#[ignore = "needs bank_store"]
 fn a_diagnostic_capture_is_staged_and_handed_over_whole() {
     struct Backend(Mutex<Vec<Value>>);
     impl DiagnosticBundleBackend for Backend {

@@ -493,7 +493,6 @@ fn an_open_nobody_can_do_fails_once() {
 // MARK: with the store
 
 #[test]
-#[ignore = "needs bank_store, bank_validator"]
 fn store_ops_keep_their_order_around_held_ops() {
     let dir = tempfile::tempdir().unwrap();
     let store = store_in(dir.path());
@@ -525,7 +524,6 @@ fn store_ops_keep_their_order_around_held_ops() {
 /// As in the appex: a fresh BankStore (and SQLite mirror connection) for every request, on whichever lane
 /// thread runs it.
 #[test]
-#[ignore = "needs bank_store, bank_validator"]
 fn a_store_per_request_stays_consistent_across_lanes() {
     let dir = tempfile::tempdir().unwrap();
     let folder = dir.path().to_owned();
@@ -554,7 +552,6 @@ fn a_store_per_request_stays_consistent_across_lanes() {
 /// put, open, delete, open: each sees the one before it, the open is asked for on the submitting thread, and
 /// the copy written before the delete still holds the bytes that were put.
 #[test]
-#[ignore = "needs bank_store, resume_store, resume_binding, job_applied, demo_mode"]
 fn opens_stay_in_order_with_the_resume_files() {
     let dir = tempfile::tempdir().unwrap();
     let store = store_in(dir.path());

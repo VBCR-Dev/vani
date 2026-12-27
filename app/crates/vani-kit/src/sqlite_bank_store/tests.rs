@@ -29,7 +29,6 @@ fn schema_creation_and_empty_read() {
 }
 
 #[test]
-#[ignore = "needs bank_validator"]
 fn automatic_migration_from_bank_json() {
     let dir = tempfile::tempdir().unwrap();
     let row = Answer {
@@ -44,7 +43,6 @@ fn automatic_migration_from_bank_json() {
 }
 
 #[test]
-#[ignore = "needs classifier"]
 fn granular_patch_upsert_and_delete() {
     let (_dir, store) = temp_mirror();
     let secret = Answer { labels: vec!["ssn".to_owned()], ..answer("secret_ssn", "000-00-0000") };
@@ -58,7 +56,6 @@ fn granular_patch_upsert_and_delete() {
 
 /// Keys and values are bound, never written into the SQL.
 #[test]
-#[ignore = "needs classifier"]
 fn read_loads_every_answer_row() {
     let (_dir, store) = temp_mirror();
     let keys = ["a_key", "b_key", "it's_key", "c_key", "x'); DROP TABLE answers;--", "役職 名"];
@@ -107,7 +104,6 @@ fn resync_skips_a_counter_past_the_largest() {
 }
 
 #[test]
-#[ignore = "needs classifier"]
 fn patch_skips_a_counter_past_the_largest_and_a_later_patch_saves() {
     let (_dir, store) = temp_mirror();
     let kept = counted("kept row", "kept-row", 1, 0);
@@ -124,7 +120,6 @@ fn patch_skips_a_counter_past_the_largest_and_a_later_patch_saves() {
 }
 
 #[test]
-#[ignore = "needs bank_validator"]
 fn put_is_a_compare_and_swap() {
     let (_dir, store) = temp_mirror();
     let bank = |key: &str| bank_json(&[answer_json(key, json!({}))]);

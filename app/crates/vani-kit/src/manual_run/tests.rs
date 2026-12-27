@@ -599,7 +599,6 @@ fn launcher(vani: &Path, state_dir: &str, decision_key: Option<&str>) -> ManualR
 }
 
 #[test]
-#[ignore = "needs distribution_channel"]
 fn refusals_before_anything_starts() {
     let state = tempfile::tempdir().unwrap();
     let state = state.path().to_str().unwrap();
@@ -681,7 +680,6 @@ mod launched {
     }
 
     #[test]
-    #[ignore = "needs distribution_channel, drafting and vani_process"]
     fn writes_the_log_and_reports_the_exit() {
         let fake =
             Fake::new("echo 'vani: first' >&2; echo 'vani: another vani holds it' >&2; exit 1");
@@ -713,7 +711,6 @@ mod launched {
     }
 
     #[test]
-    #[ignore = "needs distribution_channel and drafting"]
     fn a_missing_vani_is_refused_and_leaves_no_log() {
         let fake = Fake::new("");
         std::fs::remove_file(fake.dir.path().join("vani")).unwrap();
@@ -724,7 +721,6 @@ mod launched {
 
     /// Each run replaces the log; a log path that is a symlink is refused.
     #[test]
-    #[ignore = "needs distribution_channel, drafting and vani_process"]
     fn log_is_truncated_and_never_follows_a_symlink() {
         let fake = Fake::new("exit 0");
         let log = fake.log();
@@ -749,7 +745,6 @@ mod launched {
 
     /// Stop sends SIGTERM to the job this app started, which ends it.
     #[test]
-    #[ignore = "needs distribution_channel, drafting and vani_process"]
     fn stop_ends_the_job() {
         let fake = Fake::new(
             "trap 'echo \"vani: run cancelled\" >&2; exit 1' TERM; echo ready; while :; do sleep 0.1; done",
@@ -777,7 +772,6 @@ mod launched {
 
     /// Only the log's tail is read, and the line is bounded to one line.
     #[test]
-    #[ignore = "needs vani_process"]
     fn last_vani_line_is_bounded() {
         let dir = tempfile::tempdir().unwrap();
         let log = dir.path().join("manual.log");
@@ -800,7 +794,6 @@ mod launched {
 
     /// The launcher rotates just before the run opens its log, and only for a run that starts.
     #[test]
-    #[ignore = "needs distribution_channel, drafting and vani_process"]
     fn starting_a_run_keeps_the_previous_runs_log() {
         let fake = Fake::new("echo 'vani: this run'");
         let log = fake.log();
@@ -819,7 +812,6 @@ mod launched {
     }
 
     #[test]
-    #[ignore = "needs distribution_channel"]
     fn a_refused_run_does_not_rotate() {
         let fake = Fake::new("");
         let log = fake.log();
@@ -837,7 +829,6 @@ mod launched {
     /// The launcher tells vani where the run's output goes, and a vani that
     /// ignores the variable still runs.
     #[test]
-    #[ignore = "needs distribution_channel, drafting and vani_process"]
     fn the_launcher_names_the_log_to_vani() {
         let fake = Fake::new("echo \"vani: log is $VANI_RUN_LOG\"");
         fake.start(&Options::default(), None).unwrap();

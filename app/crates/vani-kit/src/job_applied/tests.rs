@@ -341,7 +341,6 @@ fn the_agent_checks_what_it_is_asked_even_when_the_caller_did() {
 // MARK: the client over vani
 
 #[test]
-#[ignore = "needs vani_process"]
 fn a_find_only_finds_and_a_mark_sets_applied() {
     let fake = fake_jobs(FOUND_REPLY, MARKED_REPLY, 0);
     let c = fake.client();
@@ -366,7 +365,6 @@ fn a_find_only_finds_and_a_mark_sets_applied() {
 }
 
 #[test]
-#[ignore = "needs vani_process"]
 fn vanis_failures_are_reported_and_timeouts_are_bounded() {
     let refused = fake_jobs(
         r#"{"error":"jobs: read the ledger: no such file"}"#,
@@ -391,7 +389,6 @@ fn vanis_failures_are_reported_and_timeouts_are_bounded() {
 // MARK: the ops
 
 #[test]
-#[ignore = "needs native_protocol"]
 fn the_ops_answer_from_the_jobs_backend() {
     let backend = Fixed::new(Ok(FOUND_REPLY));
     let ask = |req: Value| ask(req, Some(backend.clone()));
@@ -431,7 +428,6 @@ fn the_ops_answer_from_the_jobs_backend() {
 }
 
 #[test]
-#[ignore = "needs native_protocol"]
 fn failures_are_coded_and_no_backend_is_unsupported() {
     for req in [
         json!({"op": "jobFind", "url": PAGE}),
@@ -448,7 +444,6 @@ fn failures_are_coded_and_no_backend_is_unsupported() {
 /// Safari's ops go through the agent as its Jobs backend. An agent alone is not used when there is no
 /// backend, and with both the backend is the one asked.
 #[test]
-#[ignore = "needs native_protocol"]
 fn a_jobs_backend_wins_and_an_agent_alone_is_unsupported() {
     let dir = tempfile::tempdir().unwrap();
     let store = BankStore::new(dir.path(), 512 * 1024, Duration::from_secs(5));
@@ -468,7 +463,6 @@ fn a_jobs_backend_wins_and_an_agent_alone_is_unsupported() {
 }
 
 #[test]
-#[ignore = "needs agent"]
 fn an_unreachable_agent_fails_the_jobs_ops_quickly() {
     let client = XPCAgentClient::new("com.example.no-such-service");
     let started = Instant::now();

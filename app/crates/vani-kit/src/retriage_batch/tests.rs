@@ -163,7 +163,6 @@ fn arguments_are_exact() {
 }
 
 #[test]
-#[ignore = "needs demo_mode"]
 fn bad_keys_are_never_passed() {
     let f = fake(&[PLAN], &[], false, 0);
     let too_many = vec!["k".to_owned(); RetriageBatchClient::MAX_KEYS + 1];
@@ -175,7 +174,6 @@ fn bad_keys_are_never_passed() {
 }
 
 #[test]
-#[ignore = "needs demo_mode"]
 fn the_run_ceiling_scales_with_the_batch_and_is_bounded() {
     let runner = DraftRunner::new("/nonexistent/vani", DraftRunnerOptions::default());
     let c = RetriageBatchClient::new(runner, Duration::from_secs(90), Duration::from_secs(5));
@@ -255,7 +253,6 @@ impl Fake {
 }
 
 #[test]
-#[ignore = "needs vani_process and drafting"]
 fn a_plan_asks_with_no_key_and_only_about_the_roles_named() {
     let f = fake(&[PLAN], &[], false, 0);
     let all = keys(&["gh:a:1", "gh:a:2", "gh:a:3", "gh:a:4", "gh:a:5"]);
@@ -276,7 +273,6 @@ fn a_plan_asks_with_no_key_and_only_about_the_roles_named() {
 /// The events reach the caller while vani is still running: the fake prints the start and one item, then waits for a
 /// file this test writes only after it has seen them.
 #[test]
-#[ignore = "needs vani_process and drafting"]
 fn a_run_streams_its_events_before_it_ends() {
     let done = r#"{"event":"done","summary":{"kept":2,"failed":0,"not_asked":0,"skipped":0,"changed":2,"usd":0.008}}"#;
     let f = fake(&[r#"{"event":"start","model":"m","total":2}"#, &item("gh:a:1")], &[&item("gh:a:2"), done], true, 0);
@@ -298,7 +294,6 @@ fn a_run_streams_its_events_before_it_ends() {
 }
 
 #[test]
-#[ignore = "needs vani_process and drafting"]
 fn an_item_for_a_key_not_asked_is_dropped() {
     let f = fake(&[&item("gh:other:1"), &item("gh:a:1"), "garbage", DONE], &[], false, 0);
     let seen = Arc::new(Mutex::new(Vec::new()));
@@ -313,7 +308,6 @@ fn an_item_for_a_key_not_asked_is_dropped() {
 }
 
 #[test]
-#[ignore = "needs vani_process and drafting"]
 fn a_batch_that_stopped_itself_still_reports_its_summary() {
     let done = r#"{"event":"done","summary":{"kept":1,"failed":1,"not_asked":3,"stopped":"cap_reached","message":"cap"}}"#;
     let f = fake(&[r#"{"event":"start","total":5}"#, &item("gh:a:1"), done], &[], false, 1);
@@ -322,7 +316,6 @@ fn a_batch_that_stopped_itself_still_reports_its_summary() {
 }
 
 #[test]
-#[ignore = "needs vani_process and drafting"]
 fn a_batch_without_a_summary_fails_with_vanis_code_or_no_reply() {
     let run = |lines: &[&str], status| fake(lines, &[], false, status).run(&["gh:a:1"]);
     assert_eq!(failure_of(run(&[r#"{"error":"another reading is being asked","code":"busy"}"#], 1)).code, "busy");
@@ -341,7 +334,6 @@ fn a_batch_without_a_summary_fails_with_vanis_code_or_no_reply() {
 /// vani --batch answers a stop with item lines and a done summary (jobsretriagebatch.go), not one object. A stream with
 /// no summary, or whose last line was torn, is a plain cancel.
 #[test]
-#[ignore = "needs vani_process and drafting"]
 fn a_stopped_batch_keeps_its_summary_only_when_the_stream_is_whole() {
     let start = r#"{"event":"start","total":3}"#;
     for (reply, whole) in [(format!("{DONE}\n"), true), (DONE.to_owned(), false), (format!("{start}\n"), false)] {

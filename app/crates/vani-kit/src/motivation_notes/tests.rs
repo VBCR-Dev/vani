@@ -16,7 +16,6 @@ fn a_reply_without_the_note_or_its_cap_is_refused() {
 }
 
 #[test]
-#[ignore = "needs vani_process"]
 fn a_load_reads_the_config_drafting_uses() {
     let vani = recording(r#"{"motivation_notes":"I care about safe AI.","max_bytes":2048}"#, 0);
     let settings = DraftSettings { vani_config: "/tmp/vani-test/config.json".into(), ..Default::default() };
@@ -28,7 +27,6 @@ fn a_load_reads_the_config_drafting_uses() {
 }
 
 #[test]
-#[ignore = "needs vani_process"]
 fn a_save_sends_the_note_on_stdin_never_as_an_argument() {
     let vani = recording(r#"{"motivation_notes":"New note","max_bytes":2048}"#, 0);
     let note = "New note --set; $(echo injected)";
@@ -39,7 +37,6 @@ fn a_save_sends_the_note_on_stdin_never_as_an_argument() {
 }
 
 #[test]
-#[ignore = "needs vani_process"]
 fn vanis_refusal_and_an_old_vani_are_named() {
     let refused = recording(
         r#"{"motivation_notes":"","max_bytes":2048,"error":"motivation_notes is 3000 bytes after whitespace collapse, max 2048"}"#,

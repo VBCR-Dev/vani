@@ -246,7 +246,6 @@ esac
     }
 
     #[test]
-    #[ignore = "needs drafting, vani_process, bank_validator, job_applied, resume_store, demo_mode, distribution_channel"]
     fn a_build_then_a_use_gives_the_stateless_reply_shape_with_the_key_and_version() {
         let bytes = pdf(0);
         let f = Fixture::new(Some(&bytes), 1);
@@ -268,7 +267,6 @@ esac
     }
 
     #[test]
-    #[ignore = "needs drafting, vani_process, bank_validator, job_applied, resume_store, demo_mode, distribution_channel"]
     fn a_soft_fit_and_a_base_fallback_are_usable() {
         let bytes = pdf(ResumeStore::MAX_BYTES);
         let f = Fixture::new(Some(&bytes), 4);
@@ -288,7 +286,6 @@ esac
     }
 
     #[test]
-    #[ignore = "needs drafting, vani_process, bank_validator, job_applied, demo_mode, distribution_channel"]
     fn use_is_never_asked_for_a_version_that_is_not_usable() {
         for (field, value, code) in
             [("fit", "failed", "fit"), ("eligibility", "stale", "stale"), ("eligibility", "unknown", "unchecked")]
@@ -306,7 +303,6 @@ esac
     }
 
     #[test]
-    #[ignore = "needs drafting, vani_process, bank_validator, job_applied, demo_mode, distribution_channel"]
     fn a_build_that_names_no_version_is_refused() {
         for version in [Value::Null, 0.into(), (-1).into(), 1.5.into(), "1".into(), true.into()] {
             let f = Fixture::new(None, 1);
@@ -319,7 +315,6 @@ esac
     }
 
     #[test]
-    #[ignore = "needs drafting, vani_process, bank_validator, job_applied, demo_mode, distribution_channel"]
     fn vanis_refusals_pass_through_naming_the_version_a_use_concerns() {
         for code in ["busy", "no_model", "kb_changed", "unknown_key", "bad_request", "timeout"] {
             let f = Fixture::new(None, 1);
@@ -340,7 +335,6 @@ esac
     }
 
     #[test]
-    #[ignore = "needs drafting, vani_process, job_applied, demo_mode, distribution_channel"]
     fn vani_saying_nothing_useful_is_a_provider_error_not_a_pass() {
         let f = Fixture::new(None, 1);
         install_script(&f.vani(), "#!/bin/sh\necho 'not json'\nexit 3\n");
@@ -352,7 +346,6 @@ esac
     }
 
     #[test]
-    #[ignore = "needs drafting, vani_process, bank_validator, job_applied, resume_store, demo_mode, distribution_channel"]
     fn an_unreadable_use_reply_is_refused() {
         let bytes = pdf(0);
         let f = Fixture::new(Some(&bytes), 1);
@@ -375,7 +368,6 @@ esac
     }
 
     #[test]
-    #[ignore = "needs drafting, job_applied, demo_mode, distribution_channel"]
     fn the_request_is_a_posting_key_and_nothing_else() {
         let f = Fixture::new(None, 1);
         f.install(None, None);
@@ -402,7 +394,6 @@ esac
     }
 
     #[test]
-    #[ignore = "needs drafting, vani_process, model_switch, bank_validator, job_applied, resume_store, demo_mode, distribution_channel"]
     fn the_model_key_is_for_the_build_only_never_the_use() {
         let bytes = pdf(0);
         let f = Fixture::new(Some(&bytes), 1);
@@ -430,7 +421,6 @@ esac
     }
 
     #[test]
-    #[ignore = "needs drafting, vani_process, contacts, bank_validator, job_applied, resume_store, demo_mode, distribution_channel"]
     fn the_build_gets_jarvis_and_a_broken_one_refuses_it() {
         use crate::contacts::{JarvisLocation, JarvisLocationState};
         let bytes = pdf(0);

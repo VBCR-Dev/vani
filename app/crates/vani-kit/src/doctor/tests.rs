@@ -211,7 +211,6 @@ fn failed(outcome: DoctorRunOutcome) -> (RetriageFailure, Option<DoctorReply>) {
 }
 
 #[test]
-#[ignore = "needs vani_process and drafting"]
 fn the_estimate_sends_no_key_and_asks_a_dry_run() {
     let f = fake(DRY, 0, "", 0);
     let RetriageOutcome::Success(plan) = f.client(10).plan(None) else { panic!("no plan") };
@@ -226,7 +225,6 @@ fn the_estimate_sends_no_key_and_asks_a_dry_run() {
 }
 
 #[test]
-#[ignore = "needs vani_process and drafting"]
 fn the_run_passes_the_budget_and_the_seed_it_was_priced_with() {
     let f = fake(&golden(), 0, "", 0);
     let DoctorRunOutcome::Finished(r) = f.run(1.75, Some("2026-W46")) else { panic!("not finished") };
@@ -248,7 +246,6 @@ fn the_run_passes_the_budget_and_the_seed_it_was_priced_with() {
 }
 
 #[test]
-#[ignore = "needs vani_process and drafting"]
 fn an_account_refusal_on_stderr_is_named_and_a_warning_is_not_one() {
     let f = fake("", 1, "anthropic-account: account org500 is not allowed to use this workspace\n", 0);
     let (failure, reply) = failed(f.run(1.0, None));
@@ -259,7 +256,6 @@ fn an_account_refusal_on_stderr_is_named_and_a_warning_is_not_one() {
 }
 
 #[test]
-#[ignore = "needs demo_mode"]
 fn a_budget_out_of_range_starts_nothing() {
     let f = fake(DRY, 0, "", 0);
     for budget in [0.0, -1.0, 20.01, f64::NAN, f64::INFINITY] {
@@ -270,7 +266,6 @@ fn a_budget_out_of_range_starts_nothing() {
 }
 
 #[test]
-#[ignore = "needs vani_process and drafting"]
 fn stopping_a_run_is_not_a_failure_and_outliving_its_bound_is() {
     let f = fake(DRY, 0, "", 30);
     let cancel = Arc::new(CancelFlag::new());
@@ -286,7 +281,6 @@ fn stopping_a_run_is_not_a_failure_and_outliving_its_bound_is() {
 }
 
 #[test]
-#[ignore = "needs vani_process and drafting"]
 fn last_reads_the_newest_report_or_none() {
     let f = fake("{}", 0, "", 0);
     let last = || match f.client(10).last(None) {
@@ -310,7 +304,6 @@ fn last_reads_the_newest_report_or_none() {
 
 #[cfg(unix)]
 #[test]
-#[ignore = "needs vani_process and drafting"]
 fn the_real_vanis_plan_and_newest_report_decode() {
     let Some((_world, vani, config_path, state_dir)) = crate::schedule_agent::tests::demo() else { return };
     let options = DraftRunnerOptions { config_path, state_dir, ..Default::default() };

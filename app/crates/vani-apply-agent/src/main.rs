@@ -5,13 +5,13 @@
 //! `vani` binary bundled beside it with the paths and workspace the app saved, and reads the Anthropic key from the
 //! login Keychain per job, as the Chrome host does. Nothing is logged but job counts.
 
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
+use vani_kit::preferences::Preferences;
 use vani_kit::agent::{self, AgentDataReply, AgentJobs, AgentJobsResult, AgentXPC};
 use vani_kit::diagnostic_bundle::DiagnosticBundleClient;
 use vani_kit::draft_settings::DraftSettings;
@@ -103,10 +103,7 @@ impl Service {
 
     /// The app's saved "keep the model loaded" setting: `None` when it was never set, or cannot be read.
     fn similar_resident(&self) -> Option<Value> {
-        let file = std::fs::File::open(self.store.join("preferences.json")).ok()?;
-        let mut text = Vec::new();
-        file.take(1 << 20).read_to_end(&mut text).ok()?;
-        serde_json::from_slice::<Value>(&text).ok()?.get(SimilarResident::DEFAULTS_KEY).cloned()
+        Preferences::in_store(&self.store).value(SimilarResident::DEFAULTS_KEY)
     }
 }
 

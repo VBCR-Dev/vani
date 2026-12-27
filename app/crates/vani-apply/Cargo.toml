@@ -6,6 +6,10 @@ edition.workspace = true
 license-file.workspace = true
 publish.workspace = true
 
+[features]
+# Lets a debug build be driven and photographed (GPUI_KIT_DRIVER); app/scripts/shot.sh uses it. Never shipped.
+driver = ["gpui-kit/driver"]
+
 [dependencies]
 vani-kit.workspace = true
 gpui-kit.workspace = true

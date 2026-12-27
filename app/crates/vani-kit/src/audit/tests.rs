@@ -242,7 +242,6 @@ fn only_vanis_own_words_mean_already_answered() {
 // MARK: against a stand-in vani
 
 #[test]
-#[ignore = "needs vani_process"]
 fn a_draw_is_fetched_blind_and_a_bad_quota_never_reaches_vani() {
     let f = fake(Replies { draw: DRAW, ..Default::default() });
     let d = f.client().draw(&AuditOverlays::default()).expect("a draw");
@@ -253,7 +252,6 @@ fn a_draw_is_fetched_blind_and_a_bad_quota_never_reaches_vani() {
 }
 
 #[test]
-#[ignore = "needs vani_process"]
 fn a_draw_with_a_bad_pick_or_too_many_picks_is_refused_whole() {
     let draw = |picks: &str| format!(r#"{{"seed":"s","blind":true,"picks":[{picks}]}}"#);
     let picks = |n: usize| {
@@ -268,7 +266,6 @@ fn a_draw_with_a_bad_pick_or_too_many_picks_is_refused_whole() {
 }
 
 #[test]
-#[ignore = "needs vani_process"]
 fn an_answer_is_written_through_vani_and_a_failed_one_surfaces_its_reason() {
     let reply = r#"{"key":"gh:acme:1","verdict":"yes","stratum":"manual","p_select":1}"#;
     let f = fake(Replies { answer: reply, ..Default::default() });
@@ -302,7 +299,6 @@ fn an_answer_is_written_through_vani_and_a_failed_one_surfaces_its_reason() {
 }
 
 #[test]
-#[ignore = "needs vani_process and jobs"]
 fn the_card_comes_from_the_jobs_row_contract_and_shows_no_reading() {
     let f = fake(Replies { show: SHOW, ..Default::default() });
     let p = pick("gh:acme:1", "decile:10", 0.25);
@@ -320,7 +316,6 @@ fn the_card_comes_from_the_jobs_row_contract_and_shows_no_reading() {
 
 #[cfg(unix)]
 #[test]
-#[ignore = "needs vani_process and jobs"]
 fn the_real_vanis_draw_card_and_answer_decode() {
     let Some((_world, vani, config_path, state_dir)) = crate::schedule_agent::tests::demo() else { return };
     let client = AuditClient::new(JobsClient::new(vani, JobsClientOptions { config_path, state_dir, ..Default::default() }));

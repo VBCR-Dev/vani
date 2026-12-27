@@ -101,6 +101,31 @@ parks a worker in `OP_NEXT` until the window has a request line, runs it on the 
 - **A demo build** is told by its bundle id on macOS and by an executable named `vani-apply-demo` elsewhere.
 - **Agent socket framing** off macOS: a little-endian `u32` length and one JSON object, 1 MiB at most, each way.
 
+## The window
+
+`vani-apply/src` mirrors `Sources/VaniApply`: one module per Swift file, same type names. `lib.rs` declares them
+all; a view that is not ported yet is a stub that says so on screen.
+
+- **Models are entities.** Each `@Observable` model is a struct held in an `Entity<T>`; a change ends in
+  `cx.notify()`, and a view that shows a model observes it. The app-wide ones (`AppModel`, `JobsModel`,
+  `PipelineModel`, `AuditModel`, `DoctorModel`, `ExclusionsModel`, `FeedbackCoordinator`) are reached through one
+  `AppModels` global (`cx.global::<AppModels>()`), as the Swift views reach them through the environment.
+- **Nothing blocks the UI thread.** A kit call that starts `vani`, reads a file or asks the key store runs on
+  `cx.background_executor()`; its result is applied only if it is still the one wanted (the Swift models'
+  generation checks are kept).
+- **Views hold only view state.** Text shown, enabled rules and wording come from the model or the kit, as in
+  Swift, so they can be tested without a window.
+- **Look**: gpui-component widgets, coloured by `vani_chrome::SemanticTone`; nothing hard-codes a colour. Icons are
+  the bundled Lucide set. Layout follows the Swift view: same sections, order, labels and empty states. Both themes,
+  and a window from 820x520 up. Long lists are virtual.
+- **Accessibility** is part of the port: a role and label on every control, keyboard reach and a visible focus, and
+  every id the Swift view gives as `accessibilityIdentifier` or a demo id is the GPUI element id.
+- **Untrusted text** (postings, page labels, model output) is shown as plain text: no Markdown, no HTML, no links
+  that open by themselves. A link opens through `external::open`, which takes http and https only.
+- **Shortcuts** use `secondary-` (Cmd on a Mac, Ctrl elsewhere), and a label shows the system's own form.
+- **Tests** are `#[gpui_kit::test]` with `gpui_kit::test`: the Swift model tests against fakes, and each view
+  opened, read and clicked. `app/scripts/shot.sh` runs the real app on the demo state and takes pictures.
+
 ## Tests
 
 `src/foo.rs` has its tests in `src/foo/tests.rs` (`#[cfg(test)] mod tests;`). Port the assertions of the Swift

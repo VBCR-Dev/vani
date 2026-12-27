@@ -33,7 +33,6 @@ fn the_hop_outlasts_what_the_agent_may_take() {
 }
 
 #[test]
-#[ignore = "needs agent"]
 fn an_agent_that_does_not_answer_is_a_check_that_did_not_run() {
     let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let budgets = seen.clone();
@@ -84,7 +83,6 @@ fn a_request_is_checked_and_stripped() {
 }
 
 #[test]
-#[ignore = "needs demo_mode, bank_store"]
 fn the_agent_answers_for_an_absent_or_broken_jarvis_without_a_runner() {
     let dir = temp_dir();
     let ask = |request: &[u8]| {
@@ -110,7 +108,6 @@ fn the_agent_answers_for_an_absent_or_broken_jarvis_without_a_runner() {
 }
 
 #[test]
-#[ignore = "needs demo_mode, vani_process"]
 fn a_contacts_reply_says_whose_failure_it_was() {
     let dir = temp_dir();
     let jarvis = JarvisLocation::new(dir.path().join("jarvis").display().to_string(), dir.path().display().to_string(), "");
@@ -159,7 +156,6 @@ fn a_demo_has_no_jarvis() {
 }
 
 #[test]
-#[ignore = "needs bank_store"]
 fn a_jarvis_is_absent_configured_or_broken_and_never_silently_dropped() {
     let dir = temp_dir();
     let place = |name: &str| dir.path().join(name).display().to_string();

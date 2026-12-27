@@ -197,7 +197,6 @@ fn empty_store_reads_revision_zero() {
 }
 
 #[test]
-#[ignore = "needs bank_validator"]
 fn compare_and_swap() {
     let (_dir, store) = temp_store();
     assert_eq!(store.put(0, &plain(&["aa"])).unwrap(), stored(1, 0));
@@ -210,7 +209,6 @@ fn compare_and_swap() {
 }
 
 #[test]
-#[ignore = "needs bank_validator"]
 fn invalid_put_changes_nothing() {
     let (_dir, store) = temp_store();
     store.put(0, &plain(&["aa"])).unwrap();
@@ -219,7 +217,6 @@ fn invalid_put_changes_nothing() {
 }
 
 #[test]
-#[ignore = "needs bank_validator"]
 fn secret_answers_never_reach_disk() {
     let (dir, store) = temp_store();
     let bank = bank_json(&[answer_json("passport number", json!({ "value": ["X1234567"] }))]);
@@ -229,7 +226,6 @@ fn secret_answers_never_reach_disk() {
 
 #[cfg(unix)]
 #[test]
-#[ignore = "needs bank_validator"]
 fn files_are_private() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path().join("apply");
@@ -254,7 +250,6 @@ fn the_log_the_lock_and_the_folder_are_private() {
 }
 
 #[test]
-#[ignore = "needs bank_validator"]
 fn corrupt_bank_is_reported_and_left_alone() {
     let dir = tempfile::tempdir().unwrap();
     let text = r#"{"rev":3,"bank":{"version":9}}"#;
@@ -284,7 +279,6 @@ fn a_bank_that_is_not_json_is_moved_aside_whole() {
 }
 
 #[test]
-#[ignore = "needs bank_validator"]
 fn quarantine_leaves_a_good_bank_alone() {
     let (_dir, store) = temp_store();
     store.put(0, &plain(&["aa"])).unwrap();
@@ -293,7 +287,6 @@ fn quarantine_leaves_a_good_bank_alone() {
 }
 
 #[test]
-#[ignore = "needs bank_validator"]
 fn update_validates_and_bumps_revision() {
     let (_dir, store) = temp_store();
     let add = |a: Answer| {
@@ -322,7 +315,6 @@ fn a_change_that_fails_writes_nothing() {
 /// the production five-second wait. What the test asserts is that conflicts lose no update, not how long a
 /// starved writer may wait (lock_wait_is_bounded_and_takes_a_released_lock owns that).
 #[test]
-#[ignore = "needs bank_validator"]
 fn concurrent_writers_lose_nothing() {
     const WRITERS: i64 = 16;
     let dir = tempfile::tempdir().unwrap();
@@ -448,7 +440,6 @@ fn readers_share_the_lock() {
 }
 
 #[test]
-#[ignore = "needs bank_validator"]
 fn durable_bank_writing_preserves_mode_and_leaves_no_temp_file() {
     let (dir, store) = temp_store();
     let bank = bank_json(&[answer_json("test_key", json!({ "value": ["val"] }))]);
@@ -465,7 +456,6 @@ fn durable_bank_writing_preserves_mode_and_leaves_no_temp_file() {
 /// bank.json is the source of truth: a put whose SQLite mirror write was refused must not
 /// make the next patch discard that put's rows.
 #[test]
-#[ignore = "needs bank_validator"]
 fn patch_after_missed_mirror_keeps_earlier_puts() {
     let (dir, store) = temp_store();
     assert_eq!(store.put(0, &plain(&["aa"])).unwrap(), stored(1, 0));
@@ -485,7 +475,6 @@ fn patch_after_missed_mirror_keeps_earlier_puts() {
 
 /// Without a usable SQLite file a capture still lands, secrets are still dropped, and a stale base still conflicts.
 #[test]
-#[ignore = "needs bank_validator"]
 fn patch_works_without_sqlite() {
     let dir = tempfile::tempdir().unwrap();
     // A directory where the database file belongs: SQLite cannot open it.
@@ -508,7 +497,6 @@ fn patch_works_without_sqlite() {
 }
 
 #[test]
-#[ignore = "needs bank_validator"]
 fn patch_conflict_on_stale_base_rev_with_sqlite() {
     let (_dir, store) = temp_store();
     store.put(0, &plain(&["aa"])).unwrap();
@@ -519,7 +507,6 @@ fn patch_conflict_on_stale_base_rev_with_sqlite() {
 
 /// A patch that would make bank.json unreadable is refused, not written.
 #[test]
-#[ignore = "needs bank_validator"]
 fn patch_refuses_rows_the_bank_cannot_hold() {
     let (_dir, store) = temp_store();
     store.put(0, &plain(&["aa"])).unwrap();
@@ -529,7 +516,6 @@ fn patch_refuses_rows_the_bank_cannot_hold() {
 
 /// Five steps of +1 from zero, the way a capture increments. Not a walk to the ceiling.
 #[test]
-#[ignore = "needs bank_validator"]
 fn natural_increment_stays_small() {
     let (_dir, store) = temp_store();
     for n in 1..=5 {
@@ -543,7 +529,6 @@ fn natural_increment_stays_small() {
 /// A hand-edited bank.json can already hold 2147483648. The mirror skips that row and notes a fixed
 /// line. The file keeps the huge number until a later ordinary edit.
 #[test]
-#[ignore = "needs bank_validator"]
 fn hand_edited_counter_is_read_and_the_mirror_skips_it() {
     let dir = tempfile::tempdir().unwrap();
     let huge = "2147483648";
@@ -582,7 +567,6 @@ fn hand_edited_counter_is_read_and_the_mirror_skips_it() {
 }
 
 #[test]
-#[ignore = "needs bank_validator"]
 fn replace_with_backup_saves_single_backup_and_restores() {
     let (dir, store) = temp_store();
     store.put_bank(0, &bank_of([answer("first name", "Ada")])).unwrap();
@@ -617,7 +601,6 @@ fn replace_with_backup_saves_single_backup_and_restores() {
 }
 
 #[test]
-#[ignore = "needs bank_validator"]
 fn replace_with_backup_detects_revision_conflict() {
     let (_dir, store) = temp_store();
     store.put(0, &plain(&["first name"])).unwrap();
@@ -802,7 +785,6 @@ mod links {
     }
 
     #[test]
-    #[ignore = "needs bank_validator"]
     fn a_link_to_a_small_bank_still_reads_and_migrates() {
         let temp = tempfile::tempdir().unwrap();
         let dir = unicode_dir(&temp);
@@ -968,7 +950,6 @@ fn counters(bank: &Bank, key: &str) -> (i64, i64) {
 }
 
 #[test]
-#[ignore = "needs bank_validator"]
 fn a_put_keeps_the_largest_counter_and_zeroes_one_past_it_with_no_note() {
     let (dir, store) = temp_store();
     let bank = bank_json(&[
@@ -986,7 +967,6 @@ fn a_put_keeps_the_largest_counter_and_zeroes_one_past_it_with_no_note() {
 }
 
 #[test]
-#[ignore = "needs bank_validator"]
 fn one_field_overflow_skips_the_whole_row_and_keeps_the_sibling() {
     let (dir, store, notes) =
         open_handwritten(&[("wide row", "wide", "1", "2147483648"), ("kept role", "kept", "4", "5")], 3);
@@ -1010,7 +990,6 @@ fn one_field_overflow_skips_the_whole_row_and_keeps_the_sibling() {
 }
 
 #[test]
-#[ignore = "needs bank_validator"]
 fn non_numbers_become_zero_and_are_not_mirror_overflow() {
     let rows = [
         ("neg row", "v", "-1", "2", (0, 2)),
@@ -1035,7 +1014,6 @@ fn non_numbers_become_zero_and_are_not_mirror_overflow() {
 }
 
 #[test]
-#[ignore = "needs bank_validator"]
 fn very_large_finite_numbers_are_skipped_without_noting_digits() {
     let (dir, store, notes) = open_handwritten(
         &[
@@ -1058,7 +1036,6 @@ fn very_large_finite_numbers_are_skipped_without_noting_digits() {
 }
 
 #[test]
-#[ignore = "needs bank_validator"]
 fn a_dedup_sum_past_the_largest_counter_stays_at_it_in_the_store() {
     use crate::dedup::{DedupMergePlan, merge};
     for (left, right) in [(MAX, MAX), (1, MAX)] {
@@ -1077,7 +1054,6 @@ fn a_dedup_sum_past_the_largest_counter_stays_at_it_in_the_store() {
 }
 
 #[test]
-#[ignore = "needs bank_validator"]
 fn an_empty_answers_object_migrates_its_revision_and_notes_nothing() {
     let (dir, store, notes) = open_handwritten(&[], 1);
     assert_eq!(notes, "");
@@ -1097,7 +1073,6 @@ fn seeded() -> (TempDir, BankStore, PathBuf) {
 const BUMPED: &str = r#"{"bank":{},"rev":2}"#;
 
 #[test]
-#[ignore = "needs bank_validator"]
 fn the_stamp_is_stable_until_the_bank_is_written() {
     let (_dir, store) = temp_store();
     let capture = |on: bool| {
@@ -1167,7 +1142,6 @@ fn a_missing_bank_stamps_as_nothing_and_so_does_a_removed_one() {
 /// A store directory reached through a symlink stamps the real file.
 #[cfg(unix)]
 #[test]
-#[ignore = "needs bank_validator"]
 fn a_linked_store_directory_stamps_the_real_file() {
     let (dir, direct, _) = seeded();
     let other = tempfile::tempdir().unwrap();
@@ -1179,7 +1153,6 @@ fn a_linked_store_directory_stamps_the_real_file() {
 // DataLifecycleTests
 
 #[test]
-#[ignore = "needs bank_validator"]
 fn clear_bank_keeps_settings_bumps_the_revision_and_drops_the_backup() {
     let (_dir, store) = temp_store();
     let mut bank = plain(&["aa", "bb"]);
@@ -1228,7 +1201,6 @@ fn export_activity_is_rotated_then_current_and_fails_on_an_unreadable_log() {
 
 #[cfg(unix)]
 #[test]
-#[ignore = "needs bank_validator"]
 fn clear_bank_reports_a_pre_import_backup_it_could_not_remove() {
     let (_dir, store) = temp_store();
     store.put(0, &plain(&["aa"])).unwrap();
@@ -1250,7 +1222,6 @@ fn clear_bank_reports_a_pre_import_backup_it_could_not_remove() {
 
 #[cfg(unix)]
 #[test]
-#[ignore = "needs bank_validator"]
 fn restore_reports_a_pre_import_backup_it_could_not_remove() {
     let (_dir, store) = temp_store();
     store.put(0, &plain(&["aa"])).unwrap();
@@ -1289,8 +1260,8 @@ fn unique_names_do_not_repeat() {
 
 /// A private copy of the demo's store, or None, said loudly, where there is no demo to read.
 pub(crate) fn demo_store() -> Option<TempDir> {
-    let Some(demo) = std::env::var_os("VANI_DEMO_STATE") else {
-        eprintln!("SKIPPED, not passed: VANI_DEMO_STATE names no seeded demo folder");
+    let Some(demo) = std::env::var_os("VANI_TEST_DEMO") else {
+        eprintln!("SKIPPED, not passed: VANI_TEST_DEMO names no seeded demo folder");
         return None;
     };
     let copy = tempfile::tempdir().unwrap();
@@ -1304,7 +1275,6 @@ pub(crate) fn demo_store() -> Option<TempDir> {
 }
 
 #[test]
-#[ignore = "needs bank_validator"]
 fn the_seeded_demo_bank_reads_writes_and_mirrors() {
     let Some(dir) = demo_store() else { return };
     let store = store_at(dir.path());

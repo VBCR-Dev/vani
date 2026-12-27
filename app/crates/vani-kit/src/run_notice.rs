@@ -9,18 +9,15 @@
 //! record of which key it already posted. A notice of a version this app does
 //! not read is refused loudly, never guessed at.
 
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Write};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use serde_json::{Map, Value};
 use time::OffsetDateTime;
 
 use crate::notifier_lock::NotifierLock;
 use crate::pipeline::{PipelineStatus, PipelineStatusLastRun};
+use crate::preferences::Preferences;
 use crate::wire::{WireError, WireObject, WireStruct, wire_struct};
 
 /// The `notice` object in `last_run` (cmd/vani/runnotice.go: noticeFacet).
@@ -153,10 +150,9 @@ pub trait AnnouncedRuns: Send + Sync {
     fn set_last_announced(&self, key: Option<&str>);
 }
 
-/// `AnnouncedRuns` in the preferences file: a JSON object whose `lastAnnouncedRun` is the key. The
-/// other settings in it are kept.
+/// `AnnouncedRuns` kept in the app's preferences.
 pub struct DefaultsAnnouncedRuns {
-    file: PathBuf,
+    preferences: Preferences,
     /// What was set but could not be saved, so a full disk announces a run once and not at every read.
     unsaved: Mutex<Option<Option<String>>>,
 }
@@ -164,79 +160,26 @@ pub struct DefaultsAnnouncedRuns {
 impl DefaultsAnnouncedRuns {
     pub(crate) const KEY: &'static str = "lastAnnouncedRun";
 
-    /// A larger file is no settings file.
-    const MAX_BYTES: u64 = 1 << 20;
-
     pub fn new(file: PathBuf) -> Self {
         Self {
-            file,
+            preferences: Preferences::new(file),
             unsaved: Mutex::new(None),
         }
-    }
-
-    /// The settings; an absent or unreadable file has none.
-    fn load(&self) -> Map<String, Value> {
-        // Never a link, nor a pipe, whose open would wait for a writer.
-        if !fs::symlink_metadata(&self.file).is_ok_and(|m| m.is_file()) {
-            return Map::new();
-        }
-        let mut json = Vec::new();
-        let read =
-            File::open(&self.file).and_then(|f| f.take(Self::MAX_BYTES + 1).read_to_end(&mut json));
-        if read.is_err() || json.len() as u64 > Self::MAX_BYTES {
-            return Map::new();
-        }
-        serde_json::from_slice(&json).unwrap_or_default()
-    }
-
-    /// Replaces the file by rename, owner-only from the start.
-    fn save(&self, settings: &Map<String, Value>) -> io::Result<()> {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let mut name = self.file.file_name().unwrap_or_default().to_owned();
-        name.push(format!(
-            ".{}-{}.tmp",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        let temp = self.file.with_file_name(name);
-        let mut options = OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        let written = options
-            .open(&temp)
-            .and_then(|mut f| {
-                f.write_all(&serde_json::to_vec(settings)?)?;
-                f.sync_all()
-            })
-            .and_then(|()| fs::rename(&temp, &self.file));
-        if written.is_err() {
-            let _ = fs::remove_file(&temp);
-        }
-        written
     }
 }
 
 impl AnnouncedRuns for DefaultsAnnouncedRuns {
     fn last_announced(&self) -> Option<String> {
         let unsaved = self.unsaved.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(key) = unsaved.as_ref() {
-            return key.clone();
+        match unsaved.as_ref() {
+            Some(key) => key.clone(),
+            None => self.preferences.string(Self::KEY),
         }
-        self.load()
-            .get(Self::KEY)
-            .and_then(Value::as_str)
-            .map(str::to_owned)
     }
 
     fn set_last_announced(&self, key: Option<&str>) {
         let mut unsaved = self.unsaved.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut settings = self.load();
-        match key {
-            Some(key) => settings.insert(Self::KEY.to_owned(), key.into()),
-            None => settings.shift_remove(Self::KEY),
-        };
-        *unsaved = match self.save(&settings) {
+        *unsaved = match self.preferences.set(Self::KEY, key.map(Into::into)) {
             Ok(()) => None,
             Err(_) => Some(key.map(str::to_owned)),
         };

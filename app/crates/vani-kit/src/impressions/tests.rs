@@ -110,7 +110,6 @@ fn nothing_shown_starts_nothing() {
 }
 
 #[test]
-#[ignore = "needs vani_process"]
 fn an_unreported_slate_is_an_error_never_a_silent_pass() {
     let options = ImpressionsOptions::default();
     let keys = strings(&["gh:a:1"]);
