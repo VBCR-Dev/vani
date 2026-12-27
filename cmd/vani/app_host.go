@@ -49,6 +49,7 @@ const (
 	opAppEnd            = 0x5641_0003
 	opAppSelfTestPanic  = 0x5641_7001
 	opAppSelfTestClient = 0x5641_7002
+	opAppSelfTestPipe   = 0x5641_7003
 )
 
 const (

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -205,6 +206,35 @@ func TestAppHostEndsASessionItCannotServe(t *testing.T) {
 	}
 	if _, err := r.ask(good, req("1", "stats")); err != nil {
 		t.Error(err)
+	}
+}
+
+// A child of the window that goes away while its stdin is written is an error
+// there, not a SIGPIPE that ends the app; and no child inherits that.
+func TestAppHostOutlivesAChildThatStopsReading(t *testing.T) {
+	h, err := openAppEngine()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { h.Close() })
+	run := func(script string) string {
+		ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+		defer cancel()
+		out, err := appCall(gusset.ContextWithOpcode(ctx, opAppSelfTestPipe), h, []byte(script), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(out)
+	}
+	if got := run("exec 0<&-; sleep 1; exit 7"); got != "7" {
+		t.Errorf("exit %s, want 7", got)
+	}
+	const raise = "kill -PIPE $$; exit 7"
+	if got := run(raise); got != "13" { // the signal's number
+		t.Errorf("a child of the window ignores SIGPIPE: exit %s", got)
+	}
+	if err := exec.Command("/bin/sh", "-c", raise).Run(); err == nil || err.Error() != "signal: broken pipe" {
+		t.Errorf("a child of the host ignores SIGPIPE: %v", err)
 	}
 }
 

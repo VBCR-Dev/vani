@@ -25,6 +25,8 @@ const OP_END: u32 = 0x5641_0003;
 const OP_SELF_TEST_PANIC: u32 = 0x5641_7001;
 /// Plays the window for the Go tests: see [`SelfTest`].
 const OP_SELF_TEST_CLIENT: u32 = 0x5641_7002;
+/// Feeds a child process that reads nothing, for the Go tests: see [`self_test_pipe`].
+const OP_SELF_TEST_PIPE: u32 = 0x5641_7003;
 
 /// `exitCrash` in `cmd/vani/main.go`.
 const EXIT_CRASH: i32 = 70;
@@ -119,6 +121,36 @@ fn self_test_client(_: &JobContext, input: &[u8]) -> Reply {
     Ok(answers)
 }
 
+/// Runs the shell script `input` with more on its stdin than a pipe holds, as the app runs a child, and gives its
+/// status (JSON: the exit code, or the number of the signal that ended it). gusset blocks SIGPIPE on its workers and
+/// the window's threads do not, so this runs on a thread that does not either.
+fn self_test_pipe(_: &JobContext, input: &[u8]) -> Reply {
+    let script = String::from_utf8(input.to_vec()).map_err(|e| e.to_string())?;
+    let run = move || {
+        // SAFETY: a local signal set, and the mask of this thread only.
+        unsafe {
+            let mut set: libc::sigset_t = std::mem::zeroed();
+            libc::sigemptyset(&mut set);
+            libc::sigaddset(&mut set, libc::SIGPIPE);
+            libc::pthread_sigmask(libc::SIG_UNBLOCK, &set, std::ptr::null_mut());
+        }
+        vani_kit::vani_process::run(
+            std::path::Path::new("/bin/sh"),
+            &["-c", &script],
+            &Default::default(),
+            Some(&vec![0; 1 << 20]),
+            Duration::from_secs(20),
+            1 << 10,
+            None,
+            None,
+        )
+    };
+    let out = std::thread::spawn(run)
+        .join()
+        .map_err(|_| "the run panicked")?;
+    Ok(serde_json::json!(out.status).to_string().into_bytes())
+}
+
 fn register() -> Result<(), String> {
     register_engine(OP_ACCEPT, accept)?;
     register_engine(OP_NEXT, next)?;
@@ -127,19 +159,27 @@ fn register() -> Result<(), String> {
     register_engine(OP_SELF_TEST_PANIC, |_: &JobContext, _: &[u8]| -> Reply {
         panic!("self-test panic")
     })?;
-    register_engine(OP_SELF_TEST_CLIENT, self_test_client)
+    register_engine(OP_SELF_TEST_CLIENT, self_test_client)?;
+    register_engine(OP_SELF_TEST_PIPE, self_test_pipe)
 }
 
-/// Registers the opcodes, once in a process, and installs a new bridge. Call before the first submission.
+/// Registers the opcodes and ignores SIGPIPE, once in a process, and installs a new bridge. Call before the first submission.
 /// Returns 0, or 1 when an opcode was taken.
 #[unsafe(no_mangle)]
 pub extern "C" fn vani_app_init() -> i32 {
     static REGISTER: Once = Once::new();
     static REGISTERED: AtomicBool = AtomicBool::new(false);
     let done = catch_unwind(|| {
-        REGISTER.call_once(|| match register() {
-            Ok(()) => REGISTERED.store(true, Ordering::SeqCst),
-            Err(e) => eprintln!("vani: app: {e}"),
+        REGISTER.call_once(|| {
+            // A write to a child that is gone must fail with EPIPE. Rust's own `main` sees to that, but Go is the
+            // host here, and on Linux its handler ends the process when a thread that is not Go's gets SIGPIPE.
+            // Children still start with the default: std and Go's os/exec both restore it.
+            // SAFETY: sets a disposition; no handler is installed.
+            unsafe { libc::signal(libc::SIGPIPE, libc::SIG_IGN) };
+            match register() {
+                Ok(()) => REGISTERED.store(true, Ordering::SeqCst),
+                Err(e) => eprintln!("vani: app: {e}"),
+            }
         });
         bridge::install(Bridge::new());
         REGISTERED.load(Ordering::SeqCst)
