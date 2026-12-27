@@ -1,5 +1,6 @@
 #if !MAC_APP_STORE
 import AppKit
+import os
 import ScreenCaptureKit
 
 /// The ScreenCaptureKit backend: the window server's own picture of this app's windows.
@@ -20,6 +21,13 @@ final class DemoScreenCapture {
     private var display: SCDisplay?
     private var shown = CGRect.null, named: Set<CGWindowID> = []
     private var updating = false
+    /// When the filter was last renewed because nothing came.
+    private var renewed = 0.0
+
+    /// Seconds without a word from the stream before its filter is renewed. A window that does not change is reported as
+    /// idle at the frame rate, so this is many reports missed; less than half the recorder's patience, so that the
+    /// pictures are back before it runs out.
+    private static let silence = 0.2
 
     init(writer: DemoMovieWriter, canvas: DemoCanvas, fps: Int) {
         self.canvas = canvas
@@ -46,29 +54,33 @@ final class DemoScreenCapture {
     }
 
     /// Keeps the source rectangle on the window when it moves, is resized, or something opens beyond its edge, and the
-    /// filter on what belongs to it.
+    /// filter on what belongs to it. On macOS 26 the stream went silent for good when windows named in its filter closed
+    /// (2026-12-27), so a silent one gets a filter that names only what is there now.
     func follow(_ window: NSWindow) {
         guard let stream, let display, !updating else { return }
         let content = DemoScene.content(of: window), numbers = Self.numbers(of: window)
-        let more = !numbers.isSubset(of: named)
-        guard content != shown || more else { return }
+        let more = !numbers.isSubset(of: named), now = CACurrentMediaTime(), heard = sink.heard.withLock { $0 }
+        let silent = heard > 0 && now - max(heard, renewed) > Self.silence
+        guard content != shown || more || silent else { return }
         guard DemoStage.global(window.frame).intersects(display.frame) else {
             return sink.writer.fail(.captureStopped("the window moved to another display"))
         }
         updating = true
         shown = content
-        named.formUnion(numbers)
+        if silent { named = numbers } else { named.formUnion(numbers) }
         let config = Self.configuration(content, on: display, canvas: canvas)
         pace(config)
         let sink = sink
         Task {
             do {
-                if more { try await stream.updateContentFilter(Self.filter(for: window).0) }
+                if more || silent { try await stream.updateContentFilter(Self.filter(for: window).0) }
                 try await stream.updateConfiguration(config)
             } catch where sink.ended.value > 0 { // stopped meanwhile, which is why it failed
+            } catch where silent { // the window may be gone from sight; the writer ends a take that stays without pictures
             } catch {
                 sink.writer.fail(.captureStopped(error.localizedDescription))
             }
+            if silent { renewed = CACurrentMediaTime() }
             updating = false
         }
     }
@@ -142,6 +154,8 @@ final class DemoScreenCapture {
         let writer: DemoMovieWriter
         let queue = DispatchQueue(label: "dev.vbcr.vani.demo.screen", qos: .userInitiated)
         let ended = DemoCounter()
+        /// When the stream last sent a picture or said that nothing had changed; 0 before the first.
+        let heard = OSAllocatedUnfairLock(initialState: 0.0)
 
         init(_ writer: DemoMovieWriter) { self.writer = writer }
 
@@ -153,8 +167,10 @@ final class DemoScreenCapture {
             case .complete, .started:
                 guard let picture = sample.imageBuffer else { return }
                 DemoSceneRenderer.tag(picture)
+                heard.withLock { $0 = CACurrentMediaTime() }
                 writer.offer(picture)
             case .idle:
+                heard.withLock { $0 = CACurrentMediaTime() }
                 writer.offerUnchanged()
             default: // blank, suspended, stopped: no picture, so the frame counts as dropped
                 break

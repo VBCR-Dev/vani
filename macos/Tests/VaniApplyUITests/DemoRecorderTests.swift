@@ -661,13 +661,13 @@ final class DemoRecorderTests: XCTestCase {
         stranger.orderFrontRegardless()
         w.addChildWindow(child, ordered: .above)
         child.addChildWindow(grandchild, ordered: .above)
-        // The window server's pictures come late on a busy virtual Mac: 900 ms after a window closed it was still in them.
-        try await Task.sleep(for: .seconds(2))
+        try await Task.sleep(for: .milliseconds(900))
         child.removeChildWindow(grandchild)
         grandchild.orderOut(nil)
         w.removeChildWindow(child)
         child.orderOut(nil)
-        try await Task.sleep(for: .seconds(4))
+        // macOS 26 sent nothing more once windows named in the filter had closed, until the filter was renewed.
+        try await Task.sleep(for: .seconds(2))
         let result: DemoRecordingResult = try await r.stop()
         XCTAssertEqual(result.backend, .screenCaptureKit)
         XCTAssertFalse(result.blank)
@@ -701,7 +701,7 @@ final class DemoRecorderTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(20))
         }
         w.setFrame(CGRect(x: 100, y: 100, width: 640, height: 100), display: true)
-        try await Task.sleep(for: .seconds(4))
+        try await Task.sleep(for: .milliseconds(1200))
         let result: DemoRecordingResult = try await r.stop()
         let movie = try await read(result.url, at: [CGPoint(x: 0.5, y: 0.5), CGPoint(x: 0.03, y: 0.5), CGPoint(x: 0.5, y: 0.05), CGPoint(x: 0.5, y: 0.95)])
         try check(result, movie, fps: 30)
@@ -794,9 +794,9 @@ final class DemoRecorderTests: XCTestCase {
     }
 
     /// A take that was good for a second and then blank had the right length, no drops, and passed. For a window that is
-    /// gone from sight the window server sends blank pictures or, seen on a virtual Mac, none: either must end the take.
+    /// gone from sight the window server sends blank pictures or, seen on macOS 26, none: either must end the take.
     func testAPictureThatGoesBlankEndsTheTake() async throws {
-        let r = try screenRecorder(patience: 2), w = hiddenWindow(Self.red, CGRect(x: 100, y: 100, width: 320, height: 200))
+        let r = try screenRecorder(patience: 0.5), w = hiddenWindow(Self.red, CGRect(x: 100, y: 100, width: 320, height: 200))
         w.orderFrontRegardless()
         try await r.start(window: w, options: DemoRecordingOptions(url: url()))
         try await Task.sleep(for: .seconds(1))
@@ -828,7 +828,7 @@ final class DemoRecorderTests: XCTestCase {
     /// Stage Manager's strip and another Space: AppKit still says the window is where it was.
     func testAWindowTheServerShowsElsewhereEndsTheTake() async throws {
         let gone = DemoCounter(), why = "the window is shown 124x132 at 15,673"
-        let r = try screenRecorder(patience: 2, misplaced: { _, _ in gone.value > 0 ? why : nil })
+        let r = try screenRecorder(patience: 0.5, misplaced: { _, _ in gone.value > 0 ? why : nil })
         let w = hiddenWindow(Self.red, CGRect(x: 100, y: 100, width: 320, height: 200))
         w.orderFrontRegardless()
         try await r.start(window: w, options: DemoRecordingOptions(url: url()))
