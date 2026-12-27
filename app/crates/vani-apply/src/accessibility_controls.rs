@@ -178,8 +178,10 @@ impl RenderOnce for AccessibleIconButton {
         let tint = self.tint.unwrap_or(cx.theme().muted_foreground);
         Button::new(self.id)
             .map(|b| if self.bordered { b.outline() } else { b.ghost() })
-            .with_size(px(self.hit_target))
-            .icon(self.icon.with_size(px(16.)).text_color(if self.disabled { tint.opacity(0.45) } else { tint }))
+            // A button draws its icon at three quarters of its size, whatever the icon's own.
+            .with_size(px(16. / 0.75))
+            .size(px(self.hit_target))
+            .icon(self.icon.text_color(if self.disabled { tint.opacity(0.45) } else { tint }))
             .tooltip(self.help.unwrap_or_else(|| self.label.clone()))
             .accessibility_label(self.label)
             .disabled(self.disabled)
@@ -672,13 +674,16 @@ impl ParentElement for AccessibleSectionCard {
 impl RenderOnce for AccessibleSectionCard {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let title_id = SharedString::from(format!("{}.title", self.id));
+        // In a narrow card what follows the title goes under it, instead of squeezing it.
         let header = h_flex()
             .w_full()
-            .gap_2()
+            .flex_wrap()
+            .gap_x_2()
             .justify_between()
             .child(
                 h_flex()
                     .min_w_0()
+                    .max_w_full()
                     .gap_1p5()
                     .when_some(self.title_tint, |this, tint| this.text_color(tint))
                     .children(self.icon.map(|icon| icon.with_size(px(16.)).flex_shrink_0()))
@@ -688,7 +693,8 @@ impl RenderOnce for AccessibleSectionCard {
                 this.child(
                     h_flex()
                         .gap_2()
-                        .flex_shrink_0()
+                        .min_w_0()
+                        .max_w_full()
                         .children(self.caption.map(|c| Label::new(c).font_caption().text_secondary(cx)))
                         .children(self.trailing),
                 )
