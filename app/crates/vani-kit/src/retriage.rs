@@ -20,13 +20,17 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 use time::OffsetDateTime;
+use unicode_segmentation::UnicodeSegmentation;
 
-use crate::drafting::DraftRunner;
-use crate::jobs::{Job, JobsClient};
-use crate::vani_process::CancelFlag;
+use crate::agent::is_control;
+use crate::drafting::{DraftReply, DraftRunner, DraftRunnerInvocation, DraftRunnerInvokeOptions, refusal};
+use crate::job_list_presentation::JobScore;
+use crate::jobs::{Job, JobsClient, formatted};
+use crate::vani_process::{self, CancelFlag, VaniProcessOutcome};
 use crate::wire::{WireError, read_object};
 
 // MARK: RetriageWords
@@ -415,6 +419,14 @@ impl RetriageFailure {
     pub fn new(code: impl Into<String>, message: impl Into<String>) -> RetriageFailure {
         RetriageFailure { code: code.into(), message: message.into(), cost: None }
     }
+
+    /// The runner's refusal: `vani` was not started, or could not be.
+    pub(crate) fn not_started(reply: DraftReply) -> RetriageFailure {
+        RetriageFailure::new(
+            reply.code.as_deref().unwrap_or("provider"),
+            reply.error.as_deref().unwrap_or("vani could not be started"),
+        )
+    }
 }
 
 impl fmt::Display for RetriageFailure {
@@ -503,28 +515,122 @@ impl RetriageClient {
 
     /// A key vani could not have issued, or one that would read as a flag, is never passed.
     pub(crate) fn refuse(key: &str) -> Option<RetriageFailure> {
-        let _ = key;
-        todo!()
+        let usable = !key.is_empty()
+            && key.len() <= Self::MAX_KEY_BYTES
+            && !key.starts_with('-')
+            && !key.chars().any(is_control);
+        (!usable).then(|| RetriageFailure::new("bad_request", "this posting's key is not one Vani issued"))
     }
 
     /// What it would cost. Asks nothing and spends nothing. Blocks: call it off the main thread.
     pub fn estimate(&self, key: &str, cancellation: Option<Arc<CancelFlag>>) -> RetriageOutcome<RetriageDryRun> {
-        let _ = (key, cancellation);
-        todo!()
+        self.perform(key, RetriageClientMode::Estimate, cancellation)
     }
 
     /// Ask Sonnet and store its reading. Spends. Blocks for up to `run_timeout`: call it off the main
     /// thread. `cancellation` stops the child cleanly and returns `Cancelled`.
     pub fn run(&self, key: &str, cancellation: Option<Arc<CancelFlag>>) -> RetriageOutcome<RetriageResult> {
-        let _ = (key, cancellation);
-        todo!()
+        self.perform(key, RetriageClientMode::Run, cancellation)
     }
 
     /// Forget the stored reading. Spends nothing.
     pub fn clear(&self, key: &str, cancellation: Option<Arc<CancelFlag>>) -> RetriageOutcome<RetriageCleared> {
-        let _ = (key, cancellation);
-        todo!()
+        self.perform(key, RetriageClientMode::Clear, cancellation)
     }
+
+    fn perform<T: DeserializeOwned + RetriageKeyed>(
+        &self,
+        key: &str,
+        mode: RetriageClientMode,
+        cancellation: Option<Arc<CancelFlag>>,
+    ) -> RetriageOutcome<T> {
+        if let Some(refusal) = Self::refuse(key) {
+            return RetriageOutcome::Failure(refusal);
+        }
+        let run = mode == RetriageClientMode::Run;
+        let options = DraftRunnerInvokeOptions {
+            timeout: Some(if run { self.run_timeout } else { self.quick_timeout }),
+            uses_model: run,
+            max_output_bytes: Self::MAX_REPLY_BYTES,
+            extra_environment: no_keychain(),
+            cancellation,
+            keep_cancelled_output: run.then(|| Arc::new(DraftRunner::single_cancelled_object) as _),
+            ..Default::default()
+        };
+        match self.runner.invoke(&Self::arguments(key, mode), options) {
+            DraftRunnerInvocation::Failure(reply) if reply.code.as_deref() == Some("cancelled") => {
+                RetriageOutcome::Cancelled
+            }
+            DraftRunnerInvocation::Failure(reply) => RetriageOutcome::Failure(RetriageFailure::not_started(reply)),
+            DraftRunnerInvocation::Output(out) => Self::decode(&out, key, run),
+        }
+    }
+
+    /// vani's reply, whatever its exit status: its `{"error","code"}` object when it wrote one (the code
+    /// and the cost are what the owner is shown), else the success shape.
+    fn decode<T: DeserializeOwned + RetriageKeyed>(
+        out: &VaniProcessOutcome,
+        key: &str,
+        used_key: bool,
+    ) -> RetriageOutcome<T> {
+        if out.truncated {
+            let message = format!("vani's reply was larger than {} KB", Self::MAX_REPLY_BYTES >> 10);
+            return RetriageOutcome::Failure(RetriageFailure::new("too_large", message));
+        }
+        let failure = serde_json::from_slice::<Failure>(&out.stdout).ok();
+        if let Some(Failure { error: Some(message), code, cost }) = &failure {
+            let code = code.as_deref().filter(|c| !c.is_empty()).unwrap_or("unknown");
+            // vani ended itself on the SIGTERM this app sent: the owner's own stop, not an error,
+            // unless a paid answer had already come back.
+            if code == "cancelled" {
+                return RetriageOutcome::stopped(Some(message.clone()), cost.clone());
+            }
+            return RetriageOutcome::Failure(RetriageFailure {
+                code: code.to_string(),
+                message: message.clone(),
+                cost: cost.clone(),
+            });
+        }
+        if out.status == Some(0) {
+            return match serde_json::from_slice::<T>(&out.stdout) {
+                Ok(value) if value.key().is_some_and(|named| named != key) => RetriageOutcome::Failure(
+                    RetriageFailure::new("unreadable_reply", "vani answered for a different posting"),
+                ),
+                Ok(value) => RetriageOutcome::Success(value),
+                // A paid call whose reply this app cannot read still names what it cost.
+                Err(_) => RetriageOutcome::Failure(RetriageFailure {
+                    cost: failure.and_then(|f| f.cost),
+                    ..RetriageFailure::new("unreadable_reply", "vani sent a reply this app cannot read")
+                }),
+            };
+        }
+        if let Some(refusal) = refusal(&out.stderr).filter(|_| used_key) {
+            return RetriageOutcome::Failure(RetriageFailure::new("account", refusal));
+        }
+        let too_old = "this vani has no re-triage command; rebuild the app";
+        let message = vani_process::no_reply("vani jobs retriage", out, "without a reply", Some(too_old));
+        RetriageOutcome::Failure(RetriageFailure::new(vani_process::code(out), message))
+    }
+}
+
+/// vani's failure reply, each field alone: a paid call's cost survives an error of the wrong type.
+struct Failure {
+    error: Option<String>,
+    code: Option<String>,
+    cost: Option<RetriageCost>,
+}
+
+impl<'de> Deserialize<'de> for Failure {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        read_object(deserializer, |f| {
+            Ok(Failure { error: f.lenient("error"), code: f.lenient("code"), cost: f.lenient("cost") })
+        })
+    }
+}
+
+/// What every `vani` this app starts for a reading is told: the app is the one reader of keys.
+pub(crate) fn no_keychain() -> BTreeMap<String, String> {
+    BTreeMap::from([("VANI_NO_KEYCHAIN".to_string(), "1".to_string())])
 }
 
 // MARK: What is shown
@@ -596,25 +702,85 @@ pub struct RetriageErrorText {
 /// Why the action is unavailable for `job`, or `None` when it is offered. `busy`: another re-triage
 /// (this posting's or another's) is running.
 pub fn blocked_reason(job: &Job, busy: bool) -> Option<String> {
-    let _ = (job, busy);
-    todo!()
+    if job.is_untriaged() {
+        return Some(UNTRIAGED_REASON.to_string());
+    }
+    busy.then(|| "Another re-triage is running. Wait for it to finish, or cancel it.".to_string())
+}
+
+/// "1 input token", "1,800 input tokens".
+fn count(n: i64, noun: &str) -> String {
+    format!("{} {noun}{}", formatted(n), if n == 1 { "" } else { "s" })
 }
 
 /// "$0.005", "$0.016", "$18.75", "$20", "<$0.001".
 pub fn money(v: f64) -> String {
-    let _ = v;
-    todo!()
+    if !v.is_finite() || v <= 0.0 {
+        return "$0".to_string();
+    }
+    if v < 0.001 {
+        return "<$0.001".to_string();
+    }
+    if v < 1.0 {
+        let s = format!("{v:.3}");
+        return if s == "1.000" { "$1".to_string() } else { format!("${s}") };
+    }
+    let cents = (v * 100.0).round() / 100.0;
+    if cents == cents.round() { format!("${cents:.0}") } else { format!("${cents:.2}") }
 }
 
 pub fn confirmation(dry: &RetriageDryRun) -> RetriageConfirmation {
-    let _ = dry;
-    todo!()
+    let e = &dry.estimate;
+    let mut parts = vec![cost_clause(e)];
+    parts.extend(e.input_tokens.map(|n| count(n, "input token")));
+    parts.push(cap_text(e));
+    let blocked_reason = if dry.store_full {
+        Some(STORE_FULL_REASON.to_string())
+    } else if e.cap_reached {
+        Some(format!(
+            "Today's daily language-model cap is already spent (decide.daily_usd.llm in Vani's config), so {} cannot be asked until it resets.",
+            display_model(dry.model.as_deref())
+        ))
+    } else if e.typical_usd.is_none() && e.max_usd.is_none() {
+        Some("Vani did not say what this would cost, so it cannot be confirmed.".to_string())
+    } else {
+        None
+    };
+    let replaces = "A manual reading already exists for this posting. Asking again replaces it.";
+    RetriageConfirmation {
+        cost_text: parts.join(" · "),
+        sent_text: sent_line(dry.model.as_deref()),
+        price_source: e.price_source.clone(),
+        can_confirm: blocked_reason.is_none(),
+        blocked_reason,
+        replaces_text: dry.manual_triage.is_some().then(|| replaces.to_string()),
+    }
+}
+
+/// "About $0.005 typically, at most $0.016", or what of it vani reported.
+pub(crate) fn cost_clause(e: &RetriageEstimate) -> String {
+    match (e.typical_usd, e.max_usd) {
+        (Some(typical), Some(max)) => format!("About {} typically, at most {}", money(typical), money(max)),
+        (None, Some(max)) => format!("At most {}", money(max)),
+        (Some(typical), None) => format!("About {} typically", money(typical)),
+        (None, None) => "Vani did not estimate the cost".to_string(),
+    }
 }
 
 /// The cap clause: spent, how much is left, or that the spend could not be read.
 pub(crate) fn cap_text(e: &RetriageEstimate) -> String {
-    let _ = e;
-    todo!()
+    if e.cap_reached {
+        return match e.daily_cap_usd {
+            Some(cap) => format!("the daily cap of {} is spent", money(cap)),
+            None => "the daily cap is spent".to_string(),
+        };
+    }
+    match (e.daily_cap_usd, e.remaining_usd) {
+        (Some(cap), Some(remaining)) => format!("daily cap {}, {} left", money(cap), money(remaining)),
+        (Some(cap), None) => format!("daily cap {}, today's spend could not be read", money(cap)),
+        (None, Some(remaining)) => format!("{} left today", money(remaining)),
+        (None, None) => "the daily cap was not reported, and today's spend could not be read".to_string(),
+    }
 }
 
 /// "Manual triage · 2 minutes ago" (or "<model> (manual) · 2 minutes ago"); without a time, the name alone.
@@ -628,38 +794,95 @@ pub fn header(at: Option<OffsetDateTime>, model: Option<&str>, now: OffsetDateTi
 
 /// "just now" within five seconds, else the largest whole unit: "2 minutes ago", "in 3 days".
 pub fn relative(at: OffsetDateTime, now: OffsetDateTime) -> String {
-    let _ = (at, now);
-    todo!()
+    if (now - at).abs() < Duration::from_secs(5) {
+        return "just now".to_string();
+    }
+    let (from, to) = if at <= now { (at, now) } else { (now, at) };
+    let seconds = (to - from).whole_seconds();
+    let months = whole_months(from, to);
+    let (n, unit) = match () {
+        _ if months >= 12 => (months / 12, "year"),
+        _ if months >= 1 => (months, "month"),
+        _ if seconds >= 7 * 86_400 => (seconds / (7 * 86_400), "week"),
+        _ if seconds >= 86_400 => (seconds / 86_400, "day"),
+        _ if seconds >= 3_600 => (seconds / 3_600, "hour"),
+        _ if seconds >= 60 => (seconds / 60, "minute"),
+        _ => (seconds, "second"),
+    };
+    let amount = count(n, unit);
+    if at <= now { format!("{amount} ago") } else { format!("in {amount}") }
+}
+
+/// The calendar months between two times, whole ones only.
+fn whole_months(from: OffsetDateTime, to: OffsetDateTime) -> i64 {
+    let to = to.to_offset(from.offset());
+    let months = |t: OffsetDateTime| i64::from(t.year()) * 12 + i64::from(u8::from(t.month()));
+    let partial = (to.day(), to.time()) < (from.day(), from.time());
+    months(to) - months(from) - i64::from(partial)
+}
+
+fn words(value: Option<&str>) -> String {
+    match value.filter(|v| !v.is_empty() && *v != "none") {
+        Some(value) => crate::labels::label(value),
+        None => "no reading".to_string(),
+    }
 }
 
 /// One row per slot, before and after, in the slots' own order. An absent reading is "no reading".
 pub fn diff_rows(before: Option<&RetriageRanking>, after: &RetriageRanking) -> Vec<RetriageDiffRow> {
-    let _ = (before, after);
-    todo!()
+    RetriageSlot::ALL_CASES
+        .into_iter()
+        .map(|slot| {
+            let b = before.and_then(|r| r.slots.get(&slot)).and_then(RetriageReading::usable_value);
+            let a = after.slots.get(&slot).and_then(RetriageReading::usable_value);
+            RetriageDiffRow { slot, before: words(b), after: words(a), changed: b != a }
+        })
+        .collect()
 }
 
 /// The four values of a stored reading, in the slots' order; a slot it lacks reads "no reading".
 pub fn value_rows(m: &ManualTriage) -> Vec<RetriageValueRow> {
-    let _ = m;
-    todo!()
+    RetriageSlot::ALL_CASES.into_iter().map(|slot| RetriageValueRow { slot, value: words(m.value(slot)) }).collect()
 }
 
 /// "Relevance 71 → 74", "Relevance 74 (unchanged)", "Relevance 74" with no before; `None` with no number.
 pub fn score_line(title: &str, before: Option<f64>, after: Option<f64>) -> Option<String> {
-    let _ = (title, before, after);
-    todo!()
+    let a = JobScore::display(after)?;
+    Some(match JobScore::display(before) {
+        None => format!("{title} {a}"),
+        Some(b) if b == a => format!("{title} {a} (unchanged)"),
+        Some(b) => format!("{title} {b} → {a}"),
+    })
 }
 
 /// What the refreshed list did, from the numbers the order rests on.
 pub fn order_note(before: Option<&RetriageRanking>, after: &RetriageRanking) -> String {
-    let _ = (before, after);
-    todo!()
+    let old_priority = JobScore::display(before.and_then(|b| b.priority));
+    let new_priority = JobScore::display(after.priority);
+    let old_relevance = JobScore::display(before.and_then(|b| b.relevance));
+    let differs = |b: Option<i64>, a: Option<i64>| b.is_some() && a.is_some() && b != a;
+    let note = if differs(old_priority, new_priority) || differs(old_relevance, JobScore::display(after.relevance)) {
+        "The list has been re-sorted."
+    } else if new_priority.is_some() && old_priority.is_some() {
+        "The list has been refreshed; its order did not change."
+    } else {
+        "The list has been refreshed."
+    };
+    note.to_string()
 }
 
 /// "Charged $0.007 · 1,790 input and 212 output tokens", from what vani reported.
 pub fn cost_summary(cost: Option<&RetriageCost>) -> Option<String> {
-    let _ = cost;
-    todo!()
+    let cost = cost?;
+    let mut parts = Vec::new();
+    parts.extend(cost.usd.map(|usd| format!("Charged {}", money(usd))));
+    match (cost.input_tokens, cost.output_tokens) {
+        (Some(i), Some(o)) => parts.push(format!("{} input and {}", formatted(i), count(o, "output token"))),
+        (Some(i), None) => parts.push(count(i, "input token")),
+        (None, Some(o)) => parts.push(count(o, "output token")),
+        (None, None) => {}
+    }
+    (!parts.is_empty()).then(|| parts.join(" · "))
 }
 
 /// Shown under a stored reading that no longer applies; `None` for a current one.
@@ -686,20 +909,101 @@ pub fn rule_notes(status: Option<&str>) -> Vec<&'static str> {
 
 /// Plain words for a failure; `None` for a `cancelled` that cost nothing (the owner stopped it).
 pub fn error_text(failure: &RetriageFailure, model: Option<&str>) -> Option<RetriageErrorText> {
-    let _ = (failure, model);
-    todo!()
+    let detail = clipped(&failure.message, 240);
+    let inline_model = display_model(model);
+    let leading_model = sentence_model(model);
+    let (message, can_retry) = match failure.code.as_str() {
+        "cancelled" => {
+            if !failure.cost.as_ref().is_some_and(RetriageCost::was_charged) {
+                return None;
+            }
+            (format!("Stopped after {inline_model} answered."), false)
+        }
+        "bad_request" => (format!("Vani did not accept the request: {detail}"), false),
+        "unknown_key" => ("Vani no longer has this posting in its ledger. Refresh the list.".to_string(), false),
+        "text_gone" => (
+            format!("The posting's text was cleared after the role closed, so there is nothing to send to {inline_model}."),
+            false,
+        ),
+        "untriaged" => {
+            ("No run has triaged this posting yet. Let a run read it first, then re-triage it.".to_string(), false)
+        }
+        "no_llm" => (
+            "No language-model provider is configured. Set llm.provider in Vani's config, then try again.".to_string(),
+            false,
+        ),
+        "no_key" => ("No API key is available. Add it in Settings, then try again.".to_string(), false),
+        "cap_reached" => (
+            "Today's daily language-model cap is spent (decide.daily_usd.llm in Vani's config). Try again tomorrow."
+                .to_string(),
+            false,
+        ),
+        "provider" => (
+            format!("{leading_model} could not be reached, or did not answer in time. Nothing was saved."),
+            true,
+        ),
+        "timeout" => (
+            format!(
+                "{leading_model} did not answer within {} s. Nothing was saved.",
+                RetriageClient::RUN_TIMEOUT.as_secs()
+            ),
+            true,
+        ),
+        "refused" => (format!("{leading_model} declined to read this posting. Nothing was saved."), false),
+        "unsure" => (
+            format!("{leading_model} could not tell on at least one of the four readings, so nothing was saved."),
+            false,
+        ),
+        "unreadable" => (format!("{leading_model}'s reply could not be used. Nothing was saved."), true),
+        "busy" => ("Another re-triage is already running. Wait for it to finish, then try again.".to_string(), true),
+        // Asking again pays again when this attempt was paid for.
+        "store" => (
+            format!("Vani could not read or write its store of manual triage readings: {detail}"),
+            failure.cost.is_none(),
+        ),
+        "store_full" => (STORE_FULL_REASON.to_string(), false),
+        "config" => (format!("Vani's configuration cannot be used for this: {detail}"), false),
+        "account" => (
+            format!("anthropic-account could not start Vani with an Anthropic key: {detail}. Check the Anthropic account in Settings, or run `anthropic-account doctor`."),
+            false,
+        ),
+        "settings" => (format!("Vani Apply's settings could not be read: {detail}"), false),
+        "keychain" | "too_large" | "no_reply" | "unreadable_reply" => (detail, true),
+        code if detail.is_empty() => (format!("Re-triage failed ({}).", clipped(code, 40)), false),
+        _ => (detail, false),
+    };
+    Some(RetriageErrorText { message, cost_note: failed_cost_note(failure, model), can_retry })
 }
 
 /// "The triage model was asked and charged $0.007 but the reply could not be used." for a paid call that came
 /// to nothing; `None` when no money was reported (or none was spent).
 pub(crate) fn failed_cost_note(failure: &RetriageFailure, model: Option<&str>) -> Option<String> {
-    let _ = (failure, model);
-    todo!()
+    if failure.code == "cancelled" {
+        return stopped_cost_note(failure.cost.as_ref(), model);
+    }
+    let usd = failure.cost.as_ref()?.usd.filter(|usd| *usd > 0.0)?;
+    Some(format!("{} was asked and charged {} but the reply could not be used.", sentence_model(model), money(usd)))
 }
 
 /// "The triage model was asked and charged $0.007 before you stopped it."; with tokens and no price, the
 /// tokens; `None` when nothing was charged.
 pub(crate) fn stopped_cost_note(cost: Option<&RetriageCost>, model: Option<&str>) -> Option<String> {
-    let _ = (cost, model);
-    todo!()
+    let cost = cost.filter(|c| c.was_charged())?;
+    let leading_model = sentence_model(model);
+    if let Some(usd) = cost.usd.filter(|usd| *usd > 0.0) {
+        return Some(format!("{leading_model} was asked and charged {} before you stopped it.", money(usd)));
+    }
+    let tokens = cost_summary(Some(&RetriageCost { usd: None, ..cost.clone() })).unwrap_or_default();
+    Some(format!("{leading_model} was asked before you stopped it: {tokens}. Vani reported no price."))
 }
+
+fn clipped(s: &str, max: usize) -> String {
+    let trimmed = s.trim();
+    match trimmed.grapheme_indices(true).nth(max) {
+        Some((end, _)) => format!("{}…", &trimmed[..end]),
+        None => trimmed.to_string(),
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests;

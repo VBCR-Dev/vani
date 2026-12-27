@@ -1,5 +1,9 @@
 //! Ports `AgentLaunch.swift`.
 
+use unicode_segmentation::UnicodeSegmentation;
+
+use crate::agent::is_newline;
+
 /// Whether this launch of the app registers the shared login agent.
 ///
 /// The agent's launchd job is one per user, and the last copy of Vani Apply to
@@ -30,7 +34,39 @@ impl AgentLaunch {
     /// says why, so a mistyped rig launch is reported rather than looking like the
     /// owner's app.
     pub fn from(arguments: &[String]) -> (AgentLaunch, Option<String>) {
-        let _ = arguments;
-        todo!()
+        let args = arguments.get(1..).unwrap_or_default();
+        let cut = |text: &str, max: usize| {
+            let mut graphemes = text.grapheme_indices(true);
+            match graphemes.nth(max) {
+                Some((end, _)) => format!("{}…", &text[..end]),
+                None => text.to_owned(),
+            }
+        };
+        let argument = Self::ARGUMENT;
+        let Some(i) = args.iter().rposition(|a| a == argument) else {
+            // A near miss (-VaniApplyNoAgent=YES, -vaniapplynoagent) is a rig that meant it.
+            let miss = args.iter().find(|a| a.to_lowercase().starts_with(&argument.to_lowercase()));
+            let problem = miss.map(|miss| {
+                format!("\"{}\" is not {argument} YES. Registering the login agent.", cut(miss, 60))
+            });
+            return (AgentLaunch::Register, problem);
+        };
+        let Some(value) = args.get(i + 1).filter(|v| !v.starts_with('-')) else {
+            let problem = format!("{argument} has no value; give YES to leave the login agent alone. Registering it.");
+            return (AgentLaunch::Register, Some(problem));
+        };
+        // Spaces and tabs only: a value with a line break in it is not one this app was given on purpose.
+        let trimmed = value.trim_matches(|c: char| c == '\t' || (c.is_whitespace() && !is_newline(c)));
+        match trimmed.to_lowercase().as_str() {
+            "yes" | "true" | "1" => (AgentLaunch::LeaveAlone, None),
+            "no" | "false" | "0" => (AgentLaunch::Register, None),
+            _ => {
+                let problem = format!("{argument} \"{}\" is not YES or NO. Registering the login agent.", cut(value, 40));
+                (AgentLaunch::Register, Some(problem))
+            }
+        }
     }
 }
+
+#[cfg(test)]
+mod tests;

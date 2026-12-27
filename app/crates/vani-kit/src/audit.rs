@@ -11,10 +11,13 @@
 use std::collections::HashSet;
 use std::time::Duration;
 
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer};
+use unicode_segmentation::UnicodeSegmentation;
 
 use crate::bank_validator::BankError;
 use crate::jobs::{Job, JobsClient};
+use crate::vani_process;
 use crate::wire::read_object;
 
 /// The owner's answer to "would you apply to this": the same four values
@@ -233,8 +236,16 @@ impl AuditCard {
     /// its `row` (the versioned contract), else from the job's own fields (a
     /// vani that predates the row).
     pub fn new(job: &Job) -> AuditCard {
-        let _ = job;
-        todo!()
+        let row = job.row.as_ref();
+        let location = row.and_then(|r| r.location.clone()).or_else(|| job.location.clone());
+        let description = job.description.as_deref().map(str::trim).filter(|d| !d.is_empty());
+        AuditCard {
+            key: job.key.clone(),
+            title: row.map_or(&job.title, |r| &r.title).clone(),
+            company: row.map_or(&job.company, |r| &r.company).clone(),
+            location: location.filter(|l| !l.trim().is_empty()),
+            description: description.map(|d| d.graphemes(true).take(Self::MAX_DESCRIPTION).collect()),
+        }
     }
 }
 
@@ -339,29 +350,33 @@ impl AuditClient {
     /// This week's draw, with the model's readings left out of it (`--blind`)
     /// and the given overlay picks; with none given, vani's defaults.
     pub fn draw(&self, overlays: &AuditOverlays) -> anyhow::Result<AuditDraw> {
-        let _ = overlays;
-        todo!()
+        let draw: AuditDraw = self.call(&Self::draw_arguments(overlays)?, Self::draw_timeout(self.jobs.timeout))?;
+        if draw.picks.len() > Self::MAX_PICKS {
+            let message = format!("vani audit drew {} postings; this app shows at most {}", draw.picks.len(), Self::MAX_PICKS);
+            return Err(BankError::new(message, None).into());
+        }
+        for pick in &draw.picks {
+            Self::answer_arguments(pick, AuditVerdict::Skip, None)?; // a malformed pick fails here, not mid-session
+        }
+        Ok(draw)
     }
 
     /// The card for a pick, through `vani jobs show`.
     pub fn card(&self, pick: &AuditPick) -> anyhow::Result<AuditCard> {
-        let _ = pick;
-        todo!()
+        Ok(AuditCard::new(&self.jobs.show(&pick.key)?))
     }
 
     /// Writes the verdict as a would_apply label carrying the pick's stratum and
     /// p_select, with what kept a maybe or a no from a yes when given.
     pub fn answer(&self, pick: &AuditPick, verdict: AuditVerdict, reason: Option<AuditReason>) -> anyhow::Result<AuditAnswered> {
-        let _ = (pick, verdict, reason);
-        todo!()
+        self.call(&Self::answer_arguments(pick, verdict, reason)?, self.jobs.timeout)
     }
 
     /// One-tap "Would you apply?" on a posting the owner is looking at: vani takes the stratum
     /// and p_select from the posting's newest sampled impression, else records the label as manual.
     /// A maybe or a no may carry what kept it from a yes, as in the Audit tab.
     pub fn answer_shown(&self, key: &str, verdict: AuditVerdict, reason: Option<AuditReason>) -> anyhow::Result<AuditAnswered> {
-        let _ = (key, verdict, reason);
-        todo!()
+        self.call(&Self::shown_answer_arguments(key, verdict, reason)?, self.jobs.timeout)
     }
 
     /// vani refuses a second answer for a key with this phrase in its error.
@@ -375,15 +390,42 @@ impl AuditClient {
         verdict: AuditVerdict,
         reason: Option<AuditReason>,
     ) -> Result<Vec<String>, BankError> {
-        let _ = (key, verdict, reason);
-        todo!()
+        if !Self::usable(key, Self::MAX_KEY_BYTES) {
+            return Err(BankError::new("this posting has no usable key", None));
+        }
+        let mut args = ["audit", "answer", "--json", "--shown"].map(String::from).to_vec();
+        args.push(format!("--key={key}"));
+        args.push(format!("--verdict={}", verdict.raw_value()));
+        args.extend(Self::reason_argument(verdict, reason)?);
+        Ok(args)
     }
 
     /// `--soft-overlays` always, then each overlay the owner set, 0 included;
     /// one left `None` is not sent, so vani's default applies.
     pub(crate) fn draw_arguments(o: &AuditOverlays) -> Result<Vec<String>, BankError> {
-        let _ = o;
-        todo!()
+        let disagree = o.disagree.unwrap_or(Self::DEFAULT_DISAGREE);
+        let neighbours = o.neighbours.unwrap_or(Self::DEFAULT_NEIGHBOURS);
+        let engineering = o.engineering.unwrap_or(Self::DEFAULT_ENGINEERING);
+        let within = |what: &str, n: i64, max: i64| match (0..=max).contains(&n) {
+            true => Ok(()),
+            false => Err(BankError::new(format!("the {what} picks must be within 0 to {max}, got {n}"), None)),
+        };
+        within("disagreement", disagree, Self::MAX_DISAGREE)?;
+        within("yes-neighbour", neighbours, Self::MAX_NEIGHBOURS)?;
+        if disagree + neighbours > Self::MAX_DISAGREE {
+            let message = format!(
+                "the disagreement and yes-neighbour picks together must be at most {}, got {}",
+                Self::MAX_DISAGREE,
+                disagree + neighbours
+            );
+            return Err(BankError::new(message, None));
+        }
+        within("engineering", engineering, Self::MAX_ENGINEERING)?;
+        let mut args = ["audit", "--json", "--blind", "--soft-overlays"].map(String::from).to_vec();
+        args.extend(o.disagree.map(|n| format!("--disagree={n}")));
+        args.extend(o.neighbours.map(|n| format!("--yes-neighbours={n}")));
+        args.extend(o.engineering.map(|n| format!("--engineering={n}")));
+        Ok(args)
     }
 
     /// `=` forms, so a key that begins with a dash can never be read as a flag.
@@ -393,12 +435,58 @@ impl AuditClient {
         verdict: AuditVerdict,
         reason: Option<AuditReason>,
     ) -> Result<Vec<String>, BankError> {
-        let _ = (pick, verdict, reason);
-        todo!()
+        if !Self::usable(&pick.key, Self::MAX_KEY_BYTES) {
+            return Err(BankError::new("an audit pick has no usable key", None));
+        }
+        let shown = || pick.key.graphemes(true).take(60).collect::<String>();
+        if !Self::usable(&pick.stratum, 128) {
+            return Err(BankError::new(format!("the audit pick {} has no usable stratum", shown()), None));
+        }
+        if !(pick.p_select > 0.0 && pick.p_select <= 1.0) {
+            let message = format!("the audit pick {} has an inclusion probability outside (0, 1]", shown());
+            return Err(BankError::new(message, None));
+        }
+        let mut args = ["audit", "answer", "--json"].map(String::from).to_vec();
+        args.push(format!("--key={}", pick.key));
+        args.push(format!("--verdict={}", verdict.raw_value()));
+        args.push(format!("--source={}", pick.stratum));
+        args.push(format!("--p-select={:?}", pick.p_select));
+        args.extend(Self::reason_argument(verdict, reason)?);
+        Ok(args)
     }
 
     /// The draw's timeout for a jobs client given `jobs`: never below `DRAW_TIMEOUT`.
     pub(crate) fn draw_timeout(jobs: Duration) -> Duration {
         jobs.max(Self::DRAW_TIMEOUT)
     }
+
+    /// Text vani can take as one argument: not empty, bounded, and with no NUL in it.
+    fn usable(text: &str, max_bytes: usize) -> bool {
+        !text.is_empty() && text.len() <= max_bytes && !text.contains('\0')
+    }
+
+    fn reason_argument(verdict: AuditVerdict, reason: Option<AuditReason>) -> Result<Option<String>, BankError> {
+        if reason.is_some() && !AuditReason::allowed(verdict) {
+            let message = format!("a reason goes with a maybe or a no, not with {}", verdict.title());
+            return Err(BankError::new(message, None));
+        }
+        Ok(reason.map(|r| format!("--reason={}", r.raw_value())))
+    }
+
+    fn call<T: DeserializeOwned + 'static>(&self, args: &[String], timeout: Duration) -> anyhow::Result<T> {
+        vani_process::call(
+            &self.jobs.vani_binary,
+            args,
+            self.jobs.config_path.as_deref(),
+            self.jobs.state_dir.as_deref(),
+            None,
+            timeout,
+            Self::MAX_OUTPUT_BYTES,
+            "this vani is too old for the Audit; rebuild the app",
+            None,
+        )
+    }
 }
+
+#[cfg(test)]
+mod tests;

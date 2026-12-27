@@ -19,10 +19,11 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer};
 use time::OffsetDateTime;
 
-use crate::drafting::DraftRunner;
-use crate::retriage::{RetriageFailure, RetriageOutcome};
+use crate::drafting::{DraftRunner, DraftRunnerInvocation, DraftRunnerInvokeOptions, refusal};
+use crate::retriage::{RetriageFailure, RetriageOutcome, no_keychain};
+use crate::retriage_batch::RetriageBatchClient;
+use crate::vani_process::{self, CancelFlag, VaniProcessOutcome};
 use crate::wire::{WireError, WireObject, read_object};
-use crate::vani_process::CancelFlag;
 
 type FieldResult<T> = Result<T, WireError>;
 
@@ -484,21 +485,112 @@ impl DoctorClient {
 
     /// What a review would send and its worst case. Spends nothing. Blocks.
     pub fn plan(&self, cancellation: Option<Arc<CancelFlag>>) -> RetriageOutcome<DoctorReply> {
-        let _ = cancellation;
-        todo!()
+        let args = Self::arguments(true, None, None);
+        match Self::read(self.invoke(&args, self.quick_timeout, false, cancellation)) {
+            Ok((reply, 0)) => RetriageOutcome::Success(reply),
+            Ok((reply, _)) => RetriageOutcome::Failure(Self::failure(&reply)),
+            Err(f) if f.code == "cancelled" => RetriageOutcome::Cancelled,
+            Err(f) => RetriageOutcome::Failure(f),
+        }
     }
 
     /// Ask the model. Spends at most `budget_usd` (vani refuses before sending when the worst case is
     /// over it, or over the daily llm cap's headroom). Blocks for up to `run_timeout`.
     pub fn run(&self, budget_usd: f64, seed: Option<&str>, cancellation: Option<Arc<CancelFlag>>) -> DoctorRunOutcome {
-        let _ = (budget_usd, seed, cancellation);
-        todo!()
+        if !(budget_usd > 0.0 && budget_usd <= Self::MAX_BUDGET_USD) {
+            let message = format!("the budget must be more than $0 and at most ${}", Self::MAX_BUDGET_USD as i64);
+            return DoctorRunOutcome::Failed { failure: RetriageFailure::new("bad_request", message), reply: None };
+        }
+        let args = Self::arguments(false, Some(budget_usd), seed);
+        match Self::read(self.invoke(&args, self.run_timeout, true, cancellation)) {
+            Ok((reply, 0)) => DoctorRunOutcome::Finished(reply),
+            Ok((reply, _)) => DoctorRunOutcome::Failed { failure: Self::failure(&reply), reply: Some(reply) },
+            Err(f) if f.code == "cancelled" => DoctorRunOutcome::Cancelled,
+            Err(failure) => DoctorRunOutcome::Failed { failure, reply: None },
+        }
     }
 
     /// The newest report written. Spends nothing. Blocks.
     pub fn last(&self, cancellation: Option<Arc<CancelFlag>>) -> RetriageOutcome<DoctorLast> {
-        let _ = cancellation;
-        todo!()
+        let args = ["doctor", "--last", "--json"].map(String::from);
+        let out = match self.invoke(&args, self.quick_timeout, false, cancellation) {
+            DraftRunnerInvocation::Failure(reply) if reply.code.as_deref() == Some("cancelled") => {
+                return RetriageOutcome::Cancelled;
+            }
+            DraftRunnerInvocation::Failure(reply) => return RetriageOutcome::Failure(RetriageFailure::not_started(reply)),
+            DraftRunnerInvocation::Output(out) => out,
+        };
+        if out.truncated {
+            return RetriageOutcome::Failure(Self::too_large());
+        }
+        if out.status == Some(0) && let Ok(last) = serde_json::from_slice(&out.stdout) {
+            return RetriageOutcome::Success(last);
+        }
+        RetriageOutcome::Failure(
+            RetriageBatchClient::failure(&out.stdout)
+                .unwrap_or_else(|| Self::no_reply(&out, "without the newest report")),
+        )
+    }
+
+    fn invoke(
+        &self,
+        args: &[String],
+        timeout: Duration,
+        uses_model: bool,
+        cancellation: Option<Arc<CancelFlag>>,
+    ) -> DraftRunnerInvocation {
+        let options = DraftRunnerInvokeOptions {
+            timeout: Some(timeout),
+            uses_model,
+            max_output_bytes: Self::MAX_REPLY_BYTES,
+            extra_environment: no_keychain(),
+            cancellation,
+            ..Default::default()
+        };
+        self.runner.invoke(args, options)
+    }
+
+    /// vani's reply and its exit status. The reply is read whole before any failure envelope, so a
+    /// partial review's report is kept.
+    fn read(invocation: DraftRunnerInvocation) -> Result<(DoctorReply, i32), RetriageFailure> {
+        let out = match invocation {
+            DraftRunnerInvocation::Failure(reply) => return Err(RetriageFailure::not_started(reply)),
+            DraftRunnerInvocation::Output(out) => out,
+        };
+        if out.truncated {
+            return Err(Self::too_large());
+        }
+        let status = out.status.unwrap_or(1);
+        if let Ok(mut reply) = serde_json::from_slice::<DoctorReply>(&out.stdout) {
+            if status != 0 && reply.error.is_none() && let Some(refusal) = refusal(&out.stderr) {
+                reply.error = Some(refusal);
+                reply.code = Some("account".to_string());
+            }
+            return Ok((reply, status));
+        }
+        if let Some(f) = RetriageBatchClient::failure(&out.stdout) {
+            return Err(f);
+        }
+        Err(match refusal(&out.stderr) {
+            Some(refusal) => RetriageFailure::new("account", refusal),
+            None => Self::no_reply(&out, "without a reply"),
+        })
+    }
+
+    fn failure(r: &DoctorReply) -> RetriageFailure {
+        RetriageFailure::new(
+            r.code.as_deref().unwrap_or("unknown"),
+            r.error.as_deref().unwrap_or("vani doctor failed without saying why"),
+        )
+    }
+
+    fn too_large() -> RetriageFailure {
+        RetriageFailure::new("too_large", "vani doctor's reply was larger than 8 MB")
+    }
+
+    fn no_reply(out: &VaniProcessOutcome, what: &str) -> RetriageFailure {
+        let too_old = "this vani has no doctor that answers the app; rebuild the app";
+        RetriageFailure::new(vani_process::code(out), vani_process::no_reply("vani doctor", out, what, Some(too_old)))
     }
 }
 
@@ -517,14 +609,19 @@ pub enum DoctorPresentationTone {
 /// The budget offered for a worst case: a quarter over it, rounded up to the next quarter dollar,
 /// and never under the worst case. `None` when even the worst case is over vani's ceiling.
 pub fn suggested_budget(worst_usd: f64) -> Option<f64> {
-    let _ = worst_usd;
-    todo!()
+    let ceiling = DoctorClient::MAX_BUDGET_USD;
+    if !(0.0..=ceiling).contains(&worst_usd) {
+        return None;
+    }
+    let padded = (worst_usd * 1.25 * 4.0).ceil() / 4.0;
+    let at_least = (worst_usd * 100.0).ceil() / 100.0;
+    Some(padded.max(at_least).max(0.25).min(ceiling))
 }
 
 /// Whether `budget` covers `worst_usd` as vani will check it (in cents, rounded as it is passed).
 pub fn covers(budget: f64, worst_usd: f64) -> bool {
-    let _ = (budget, worst_usd);
-    todo!()
+    let passed = (budget * 100.0).round() / 100.0;
+    passed > 0.0 && passed <= DoctorClient::MAX_BUDGET_USD && passed >= worst_usd
 }
 
 /// The verdict's label and tone; one this app does not know is shown as is.
@@ -594,24 +691,71 @@ pub fn ordered_drops(r: &DoctorReport) -> Vec<DoctorDropFinding> {
 /// One line for a report: what was judged and what was found. Counts only; never "all clear"
 /// for a part that did not judge everything.
 pub fn headline(r: &DoctorReport) -> String {
-    let _ = r;
-    todo!()
+    let mut parts = Vec::new();
+    if r.boards.asked > 0 {
+        let problem = DoctorPresentationTone::Problem;
+        let bad = r.board_findings.iter().filter(|f| board_verdict(&f.verdict).1 == problem).count();
+        parts.push(format!("{} of {} boards judged, {bad} failing", r.boards.answered, r.boards.asked));
+    }
+    if r.drops.asked > 0 {
+        let wrong = r.drop_findings.iter().filter(|f| f.verdict == "wrong_drop").count();
+        parts.push(format!("{} of {} drops judged, {wrong} wrong", r.drops.answered, r.drops.asked));
+    }
+    if parts.is_empty() { "Nothing was asked".to_string() } else { parts.join("; ") }
 }
 
 /// Why a report is not the whole answer, one line each. Empty means every part judged everything.
 pub fn gaps(r: &DoctorReport) -> Vec<String> {
-    let _ = r;
-    todo!()
+    let mut out = Vec::new();
+    for (name, part) in [("board", &r.boards), ("drop", &r.drops)] {
+        if let Some(error) = &part.error {
+            out.push(format!("The {name} review did not complete: {error}"));
+        } else if part.answered < part.asked {
+            out.push(format!(
+                "The {name} review judged {} of the {} it was sent; the rest are not examined.",
+                part.answered, part.asked
+            ));
+        }
+    }
+    out
 }
 
 /// What the owner should know before paying for a review, one line each.
 pub fn warnings(r: &DoctorReply) -> Vec<String> {
-    let _ = r;
-    todo!()
+    let mut out = Vec::new();
+    let problems = r.run_problems.len();
+    if problems > 0 {
+        let are = if problems == 1 { " is" } else { "s are" };
+        out.push(format!("{problems} run record{are} unreadable and left out."));
+    }
+    let unnamed = r.runs_with_unnamed_boards_and_no_log;
+    if unnamed > 0 {
+        let s = if unnamed == 1 { "" } else { "s" };
+        out.push(format!("{unnamed} run{s} left boards unnamed and had no whole log, so a board no run reached may be a reporting gap."));
+    }
+    let left = r.drops_left_out.values().fold(0i64, |sum, n| sum.saturating_add(*n));
+    if left > 0 {
+        let are = if left == 1 { " is" } else { "s are" };
+        out.push(format!("{left} dropped posting{are} never sampled (sponsorship drops and your own exclusions)."));
+    }
+    out
 }
 
 /// "$1.22", "$0.0123": two to four decimals.
 pub fn usd(v: f64) -> String {
-    let _ = v;
-    todo!()
+    if !v.is_finite() {
+        return if v.is_nan() { "$NaN".to_string() } else { format!("{}$∞", if v < 0.0 { "-" } else { "" }) };
+    }
+    let fixed = format!("{:.4}", v.abs());
+    let (whole, fraction) = fixed.split_once('.').unwrap_or((&fixed, "0000"));
+    let grouped: String = whole
+        .char_indices()
+        .flat_map(|(i, c)| (i > 0 && (whole.len() - i) % 3 == 0).then_some(',').into_iter().chain([c]))
+        .collect();
+    let kept = fraction.trim_end_matches('0').len().max(2);
+    let sign = if v < 0.0 && fixed.bytes().any(|b| matches!(b, b'1'..=b'9')) { "-" } else { "" };
+    format!("{sign}${grouped}.{}", &fraction[..kept])
 }
+
+#[cfg(test)]
+mod tests;

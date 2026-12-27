@@ -14,16 +14,25 @@
 //! the daemon (listing, scoring and the digest need no model); the daemon starts
 //! without the key and says so in daemon.json, which status and the Pipeline tab show.
 
+use std::collections::BTreeMap;
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, mpsc};
+use std::time::{Duration, Instant};
 
-use time::OffsetDateTime;
+use time::{OffsetDateTime, UtcOffset};
+use unicode_segmentation::UnicodeSegmentation;
 
-use crate::contacts::JarvisLocationState;
+use crate::agent::{self, BundleMemberMemberBytes, BundleMemberMemberRun, BundleMemberPlace, is_newline};
+use crate::contacts::{self, JarvisLocation, JarvisLocationState};
+use crate::demo_mode::DemoMode;
 use crate::draft_settings::DraftSettings;
-use crate::drafting::{DraftRunnerKeyOutcome, DraftRunnerKeySource, DraftRunnerLaunch, KeyLookup, KeychainItemMetadata};
-use crate::vani_process::LaunchedJob;
+use crate::drafting::{
+    DraftRunnerKeyOutcome, DraftRunnerKeySource, DraftRunnerLaunch, DraftRunnerPrepared, KeyLookup,
+    KeychainItemMetadata, has_adzuna_board,
+};
+use crate::model_switch::{ModelChoices, ModelSwitchClient};
+use crate::vani_process::{self, LaunchedJob};
 
 // MARK: ScheduleAgentConstants
 
@@ -90,8 +99,12 @@ impl RelaunchPolicy {
     /// The wait before the next start, given how long the daemon that just ended (or failed to
     /// start: 0) had been up.
     pub fn exited(&mut self, lifetime: Duration) -> Duration {
-        let _ = lifetime;
-        todo!()
+        if lifetime >= self.stable_after {
+            self.short_runs = 0;
+        }
+        let wait = self.base.saturating_mul(1 << self.short_runs.min(30)).min(self.cap);
+        self.short_runs = self.short_runs.saturating_add(1);
+        wait
     }
 }
 
@@ -120,7 +133,6 @@ pub enum ScheduleAgentBundleCopy {
 pub const PLIST_BYTE_CAP: usize = 64 * 1024;
 
 /// Keys the plist must not hold: no listener, no environment, nothing but the helper to run.
-#[allow(dead_code)]
 const FORBIDDEN_PLIST_KEYS: [&str; 10] = [
     "EnvironmentVariables",
     "MachServices",
@@ -139,8 +151,80 @@ const FORBIDDEN_PLIST_KEYS: [&str; 10] = [
 /// label and the helper path), with no listener and no environment, and the helper
 /// has to be an executable file in the bundle.
 pub fn inspect(bundle: &Path) -> ScheduleAgentBundleCopy {
-    let _ = bundle;
-    todo!()
+    inspect_with(bundle, plist_contents)
+}
+
+/// What the agent plist holds at its top.
+pub(crate) enum PlistContents {
+    NotAPropertyList,
+    NotADictionary,
+    /// Every key, with its value when that is a string.
+    Dictionary(BTreeMap<String, Option<String>>),
+}
+
+/// The bundle and its login items exist only on macOS, where a plist can be read.
+#[cfg(target_os = "macos")]
+fn plist_contents(data: &[u8]) -> PlistContents {
+    match plist::Value::from_reader(std::io::Cursor::new(data)) {
+        Err(_) => PlistContents::NotAPropertyList,
+        Ok(plist::Value::Dictionary(fields)) => PlistContents::Dictionary(
+            fields.into_iter().map(|(key, value)| (key, value.into_string())).collect(),
+        ),
+        Ok(_) => PlistContents::NotADictionary,
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn plist_contents(_data: &[u8]) -> PlistContents {
+    PlistContents::NotAPropertyList
+}
+
+/// `inspect` with the plist reader injected.
+pub(crate) fn inspect_with(bundle: &Path, read_plist: impl Fn(&[u8]) -> PlistContents) -> ScheduleAgentBundleCopy {
+    let refused = |sentence: &str| ScheduleAgentBundleCopy::Unusable(sentence.to_owned());
+    let plist = match agent::place(bundle, &format!("Contents/Library/LaunchAgents/{PLIST_NAME}")) {
+        BundleMemberPlace::Absent => return ScheduleAgentBundleCopy::Absent,
+        BundleMemberPlace::Outside => return refused("The schedule agent plist is outside this copy of the app."),
+        BundleMemberPlace::NotFile => return refused("The schedule agent plist is not a file."),
+        BundleMemberPlace::File(path) => path,
+    };
+    let data = match agent::read(&plist, bundle, PLIST_BYTE_CAP) {
+        BundleMemberMemberBytes::Data(data) => data,
+        BundleMemberMemberBytes::Oversized => return refused("The schedule agent plist is larger than 64 KiB."),
+        BundleMemberMemberBytes::Outside => {
+            return refused("The schedule agent plist is outside this copy of the app.");
+        }
+        BundleMemberMemberBytes::Unreadable => return refused("The schedule agent plist could not be read."),
+    };
+    if data.is_empty() {
+        return refused("The schedule agent plist is empty.");
+    }
+    let fields = match read_plist(&data) {
+        PlistContents::NotAPropertyList => return refused("The schedule agent plist is not a property list."),
+        PlistContents::NotADictionary => return refused("The schedule agent plist is not a dictionary."),
+        PlistContents::Dictionary(fields) => fields,
+    };
+    if let Some(key) = FORBIDDEN_PLIST_KEYS.into_iter().find(|key| fields.contains_key(*key)) {
+        return refused(&format!("The schedule agent plist contains {key}, so it was not registered."));
+    }
+    let text = |key: &str| fields.get(key).and_then(Option::as_deref);
+    if text("Label") != Some(LABEL) {
+        return refused("The schedule agent plist is not the schedule agent.");
+    }
+    let helper = format!("Contents/Helpers/{HELPER_NAME}");
+    if text("BundleProgram") != Some(&helper) {
+        return refused("The schedule agent plist does not name its helper.");
+    }
+    match agent::place(bundle, &helper) {
+        BundleMemberPlace::Absent => refused("The schedule agent helper is not in this copy of the app."),
+        BundleMemberPlace::Outside => refused("The schedule agent helper is outside this copy of the app."),
+        BundleMemberPlace::NotFile => refused("The schedule agent helper is not a file."),
+        BundleMemberPlace::File(helper) => match agent::executable(&helper, bundle) {
+            BundleMemberMemberRun::Yes => ScheduleAgentBundleCopy::Ready,
+            BundleMemberMemberRun::Outside => refused("The schedule agent helper is outside this copy of the app."),
+            BundleMemberMemberRun::No => refused("The schedule agent helper cannot be run."),
+        },
+    }
 }
 
 /// The config and state folder the app resolved: its saved settings, else Vani's own
@@ -153,8 +237,11 @@ pub struct ScheduleAgentPaths {
 }
 
 pub fn resolve(settings: &DraftSettings) -> ScheduleAgentPaths {
-    let _ = settings;
-    todo!()
+    let or = |saved: &str, default: fn() -> String| if saved.is_empty() { default() } else { saved.to_owned() };
+    ScheduleAgentPaths {
+        config_path: or(&settings.vani_config, vani_process::default_config_path),
+        state_dir: or(&settings.vani_state_dir, vani_process::default_state_dir),
+    }
 }
 
 /// `<state dir>/logs/vani.err.log`: where `vani launchd plist` sends a daemon's output, so
@@ -170,6 +257,31 @@ pub fn report_store_failure(path: &Path, log: &ScheduleLog) {
     log.write(STORE_FAILURE_LINE, path);
 }
 
+fn saved_settings(settings_dir: &Path) -> Result<DraftSettings, String> {
+    let settings = DraftSettings::load(settings_dir).map_err(|e| e.to_string())?;
+    settings.validated().map_err(|e| e.to_string())
+}
+
+fn jarvis(settings_dir: &Path) -> JarvisLocationState {
+    JarvisLocation::load(settings_dir, &vani_process::process_environment(), DemoMode::root())
+}
+
+/// `None` when `vani config models` does not answer.
+fn models(vani_binary: &Path, paths: &ScheduleAgentPaths) -> Option<ModelChoices> {
+    let config = Some(paths.config_path.clone());
+    let state = Some(paths.state_dir.clone());
+    ModelSwitchClient::new(vani_binary, config, state, ModelSwitchClient::TIMEOUT).load().ok()
+}
+
+fn jarvis_fingerprint(jarvis: &JarvisLocationState, contacts_copied: bool) -> String {
+    let marker = if contacts_copied { "1" } else { "0" };
+    match jarvis {
+        JarvisLocationState::Absent => format!("absent\t{marker}"),
+        JarvisLocationState::Configured(at) => format!("configured\t{marker}\t{}\t{}\t{}", at.binary, at.root, at.bank),
+        JarvisLocationState::Broken(reason) => format!("broken\t{marker}\t{reason}"),
+    }
+}
+
 /// Also the keys the config's providers need (the decision key's item and variable, the
 /// active llm provider, and whether the watchlist has an Adzuna board) and the canonical Jarvis
 /// state: a daemon holds the keys and `VANI_JARVIS_*` variables it was started with, with
@@ -182,15 +294,39 @@ pub(crate) fn fingerprint(
     jarvis: &JarvisLocationState,
     contacts_copied: bool,
 ) -> String {
-    let _ = (settings, paths, vani_binary, jarvis, contacts_copied);
-    todo!()
+    let models = vani_binary.and_then(|vani| models(vani, paths));
+    let route = models.as_ref().map_or_else(ModelSwitchClient::fallback_decision_key_route, |m| m.decision_key_route());
+    let llm = models.as_ref().map_or("", |m| m.llm.provider.as_str());
+    // A workflow moved to another provider needs that provider's key in the daemon too.
+    let mut workflow_keys: Vec<String> = models
+        .iter()
+        .flat_map(|m| &m.key_routes)
+        .map(|r| format!("{} {}", r.service, r.env_var))
+        .collect();
+    workflow_keys.sort();
+    // Adding the first Adzuna board must restart the daemon too: it is started holding the
+    // Adzuna variables only when the watchlist had such a board then.
+    let adzuna = if has_adzuna_board(Some(&paths.config_path)) { "adzuna" } else { "" };
+    [
+        paths.config_path.as_str(),
+        &paths.state_dir,
+        &settings.anthropic_account,
+        &format!("{} {}", route.service, route.env_var),
+        llm,
+        &workflow_keys.join(","),
+        adzuna,
+        &jarvis_fingerprint(jarvis, contacts_copied),
+    ]
+    .join("\n")
 }
 
 /// The fingerprint of the settings saved now; `None` when they cannot be read, so an edit in
 /// progress never stops a daemon that is running.
 pub fn current_fingerprint(settings_dir: &Path, vani_binary: Option<&Path>) -> Option<String> {
-    let _ = (settings_dir, vani_binary);
-    todo!()
+    let settings = saved_settings(settings_dir).ok()?;
+    let paths = resolve(&settings);
+    let copied = contacts::exists(settings_dir);
+    Some(fingerprint(&settings, &paths, vani_binary, &jarvis(settings_dir), copied))
 }
 
 /// The start of the daemon for the settings saved in `settings_dir`: `vani daemon` with the
@@ -206,22 +342,54 @@ pub fn attempt(
     keychain_timeout: Duration,
     decision_key: Option<KeyLookup>,
 ) -> ScheduleAttempt {
-    let _ = (settings_dir, vani_binary, keys, keychain_timeout, decision_key);
-    todo!()
+    let settings = match saved_settings(settings_dir) {
+        Ok(settings) => settings,
+        Err(why) => return ScheduleAttempt::CannotStart { why, log: None },
+    };
+    let paths = resolve(&settings);
+    let pinned = DraftSettings {
+        vani_config: paths.config_path.clone(),
+        vani_state_dir: paths.state_dir.clone(),
+        ..settings.clone()
+    };
+    let jarvis = jarvis(settings_dir);
+    let contacts_copied = contacts::exists(settings_dir);
+    let runner = pinned.runner(vani_binary, keys, keychain_timeout, decision_key, jarvis.clone());
+    let log = log_url(&paths.state_dir);
+    match runner.prepare(&["daemon".to_owned()], true, true) {
+        DraftRunnerPrepared::Refused(reply) => ScheduleAttempt::CannotStart {
+            why: reply.error.unwrap_or_else(|| "vani could not be started".to_owned()),
+            log: Some(log),
+        },
+        DraftRunnerPrepared::Launch(launch) => ScheduleAttempt::Start {
+            launch,
+            log,
+            fingerprint: fingerprint(&settings, &paths, Some(vani_binary), &jarvis, contacts_copied),
+        },
+    }
 }
 
 /// The Keychain item the configured decision provider's key is kept in, for the settings
 /// saved in `settings_dir`: OpenRouter's when they cannot be read, as a launch would then
 /// be refused anyway.
 pub fn decision_key_service(settings_dir: &Path, vani_binary: Option<&Path>) -> String {
-    let _ = (settings_dir, vani_binary);
-    todo!()
+    let configured = || {
+        let settings = saved_settings(settings_dir).ok()?;
+        Some(models(vani_binary?, &resolve(&settings))?.decision_key_route())
+    };
+    configured().unwrap_or_else(ModelSwitchClient::fallback_decision_key_route).service
 }
 
 /// What the log says about the key: a fixed phrase, never a value.
 pub fn describe(key: &DraftRunnerKeyOutcome) -> String {
-    let _ = key;
-    todo!()
+    match key {
+        DraftRunnerKeyOutcome::Present => "decision key read from the Keychain".to_owned(),
+        DraftRunnerKeyOutcome::NotRequested => "decision key not requested".to_owned(),
+        DraftRunnerKeyOutcome::NotFound => "no decision key in the Keychain (the item for the configured decision provider); the daemon runs with the model disabled".to_owned(),
+        DraftRunnerKeyOutcome::Failed(why) => {
+            format!("decision key not read ({why}); the daemon runs with the model disabled")
+        }
+    }
 }
 
 // MARK: ScheduleLog
@@ -241,23 +409,112 @@ impl ScheduleLog {
     }
 
     pub fn line(message: &str, at: OffsetDateTime) -> String {
-        let _ = (message, at);
-        todo!()
+        let one = message.split(is_newline).filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" ");
+        let bounded = match one.grapheme_indices(true).nth(Self::MAX_LINE_CHARACTERS) {
+            Some((end, _)) => format!("{}…", &one[..end]),
+            None => one,
+        };
+        let at = at.to_offset(UtcOffset::UTC);
+        format!(
+            "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z vani-schedule-agent: {bounded}\n",
+            at.year(),
+            u8::from(at.month()),
+            at.day(),
+            at.hour(),
+            at.minute(),
+            at.second()
+        )
     }
 
     /// Appends one line to `path` (created 0600; a symlink is refused). A log that cannot be
     /// written is reported on stderr, which launchd discards: the agent still runs.
     pub fn write(&self, message: &str, path: &Path) {
-        let _ = (message, path);
-        todo!()
+        let line = Self::line(message, OffsetDateTime::now_utc());
+        if let Err(error) = append(path, line.as_bytes()) {
+            let _ = writeln!(std::io::stderr(), "vani-schedule-agent: cannot write {}: {error}", path.display());
+        }
     }
 
     /// Moves a log larger than `max_bytes` aside. A long-lived daemon's own output is some KB a
     /// day; this keeps a crash loop from filling the disk.
     pub fn rotate_if_large(path: &Path, max_bytes: u64) {
-        let _ = (path, max_bytes);
-        todo!()
+        let large = path.symlink_metadata().is_ok_and(|m| m.is_file() && m.len() > max_bytes);
+        if large {
+            let mut aside = path.as_os_str().to_owned();
+            aside.push(".1");
+            let _ = std::fs::rename(path, aside);
+        }
     }
+}
+
+/// Appends to `path` (created 0600 in a 0700 folder), refusing a symlink there.
+fn append(path: &Path, line: &[u8]) -> std::io::Result<()> {
+    let mut folder = std::fs::DirBuilder::new();
+    folder.recursive(true);
+    let mut file = std::fs::OpenOptions::new();
+    file.append(true).create(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+        folder.mode(0o700);
+        file.mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC);
+    }
+    #[cfg(not(unix))]
+    if path.symlink_metadata().is_ok_and(|m| m.is_symlink()) {
+        return Err(std::io::Error::other("it is a symbolic link"));
+    }
+    if let Some(parent) = path.parent() {
+        folder.create(parent)?;
+    }
+    file.open(path)?.write_all(line)
+}
+
+// MARK: termination
+
+/// Sends one `()` for each SIGTERM or SIGINT, which from now on do not end this process. Once per process: a later
+/// call takes over from the first. Children are not affected: a caught signal is the default again in them.
+/// Elsewhere than on macOS and Linux nothing is sent, and the system ends the process as it does any other.
+pub fn on_termination(terminated: mpsc::Sender<()>) -> std::io::Result<()> {
+    #[cfg(not(unix))]
+    std::mem::forget(terminated); // a dropped sender would read as a stop
+    #[cfg(unix)]
+    {
+        use std::io::Read;
+        use std::os::fd::IntoRawFd;
+        use std::os::unix::net::UnixStream;
+        use std::sync::atomic::{AtomicI32, Ordering};
+
+        static WAKE: AtomicI32 = AtomicI32::new(-1);
+
+        // Only what a signal handler may do: one write to a socket that never blocks.
+        extern "C" fn wake(_: libc::c_int) {
+            let byte = 0u8;
+            // SAFETY: `write` is async-signal-safe and `byte` outlives the call; a descriptor of -1 is only an error.
+            unsafe { libc::write(WAKE.load(Ordering::Relaxed), std::ptr::from_ref(&byte).cast(), 1) };
+        }
+
+        let (mut reader, writer) = UnixStream::pair()?;
+        writer.set_nonblocking(true)?;
+        // Never closed: the handler may write to it until the process ends.
+        WAKE.store(writer.into_raw_fd(), Ordering::Relaxed);
+        std::thread::spawn(move || {
+            let mut byte = [0u8];
+            while reader.read_exact(&mut byte).is_ok() && terminated.send(()).is_ok() {}
+        });
+        for signal in [libc::SIGTERM, libc::SIGINT] {
+            // SAFETY: an all-zero `sigaction` is an empty mask with no flags; the handler is a plain C function.
+            let set = unsafe {
+                let mut action: libc::sigaction = std::mem::zeroed();
+                action.sa_sigaction = wake as extern "C" fn(libc::c_int) as libc::sighandler_t;
+                action.sa_flags = libc::SA_RESTART;
+                libc::sigaction(signal, &action, std::ptr::null_mut())
+            };
+            if set != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+        }
+    }
+    Ok(())
 }
 
 // MARK: ScheduleSupervisor
@@ -313,7 +570,6 @@ struct SupervisorState {
 /// One thread runs `run()`; `stop()` is safe from any other (a signal handler's thread). A stop
 /// SIGTERMs the running daemon at once, even while a watch check is in flight, then waits up to
 /// `stop_grace` and SIGKILLs it.
-#[allow(dead_code)]
 pub struct ScheduleSupervisor {
     attempt: Arc<dyn Fn() -> ScheduleAttempt + Send + Sync>,
     current_fingerprint: Arc<dyn Fn() -> Option<String> + Send + Sync>,
@@ -364,11 +620,11 @@ impl ScheduleSupervisor {
 
     /// How many times the daemon has been started (tests and the log).
     pub fn starts(&self) -> usize {
-        self.state.0.lock().unwrap_or_else(|e| e.into_inner()).starts
+        self.state().starts
     }
 
     pub fn is_stopped(&self) -> bool {
-        self.state.0.lock().unwrap_or_else(|e| e.into_inner()).stopped
+        self.state().stopped
     }
 
     /// Ends the daemon and makes `run()` return. Returns at once. The running child is SIGTERMed
@@ -376,18 +632,40 @@ impl ScheduleSupervisor {
     /// keep the daemon up. `run()` returns once the child is gone (within `stop_grace` plus a moment).
     /// Safe to call twice.
     pub fn stop(&self) {
-        todo!()
+        let job = {
+            let mut state = self.state();
+            state.stopped = true;
+            state.child.clone()
+        };
+        self.state.1.notify_all();
+        if let Some(job) = job {
+            job.stop();
+        }
     }
 
     /// SIGKILL the running child. The signal handler calls this when `run()` has not returned
     /// before its wait ends. Safe to call twice, and when no child is running.
     pub fn force_stop_child(&self) {
-        todo!()
+        let job = self.state().child.clone();
+        if let Some(job) = job {
+            job.force_stop();
+        }
     }
 
     /// Blocks, starting the daemon and starting it again, until `stop()`.
     pub fn run(&self) {
-        todo!()
+        while !self.is_stopped() {
+            let wait = match (self.attempt)() {
+                ScheduleAttempt::CannotStart { why, log } => self.not_started(&why, log.as_deref()),
+                ScheduleAttempt::Start { launch, log, fingerprint } => {
+                    if self.is_stopped() {
+                        return; // a stop that came during a Keychain wait starts nothing
+                    }
+                    self.supervise(&launch, &log, &fingerprint)
+                }
+            };
+            self.pause(wait);
+        }
     }
 
     /// Why the running daemon should be replaced, or `None`. Each check is bounded.
@@ -399,8 +677,189 @@ impl ScheduleSupervisor {
         key: &DraftRunnerKeyOutcome,
         started_from: &str,
         started_key: Option<&KeychainItemMetadata>,
-    ) -> Option<String> {
-        let _ = (key, started_from, started_key);
-        todo!()
+    ) -> Option<&'static str> {
+        self.evaluate_watch(key, started_from, started_key).reason
+    }
+
+    fn state(&self) -> MutexGuard<'_, SupervisorState> {
+        self.state.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Waits until `done` or `deadline`; whether it was `done`.
+    fn wait_until(&self, deadline: Instant, done: impl Fn(&SupervisorState) -> bool) -> bool {
+        let mut state = self.state();
+        while !done(&state) {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return false;
+            }
+            state = self.state.1.wait_timeout(state, left).unwrap_or_else(|e| e.into_inner()).0;
+        }
+        true
+    }
+
+    /// The wait before the next start, for a daemon that had been up `lifetime`.
+    fn next_wait(&self, lifetime: Duration) -> Duration {
+        self.policy.lock().unwrap_or_else(|e| e.into_inner()).exited(lifetime)
+    }
+
+    /// Logs a start that could not be made; returns how long to wait before the next.
+    fn not_started(&self, why: &str, log: Option<&Path>) -> Duration {
+        self.note(&format!("cannot start the daemon: {why}"), log);
+        let wait = self.next_wait(Duration::ZERO);
+        self.note(&format!("trying again in {} s", wait.as_secs()), log);
+        wait
+    }
+
+    /// One daemon, start to end; returns how long to wait before the next.
+    fn supervise(&self, launch: &DraftRunnerLaunch, log: &Path, fingerprint: &str) -> Duration {
+        let mut started_key = bound(&self.key_metadata, self.watch_bound).flatten();
+        if self.is_stopped() {
+            return Duration::ZERO;
+        }
+        ScheduleLog::rotate_if_large(log, ScheduleLog::MAX_BYTES);
+        self.note(&format!("starting vani daemon ({})", describe(&launch.decision_key)), Some(log));
+        {
+            let mut state = self.state();
+            state.child_exited = false;
+            state.child_status = 0;
+        }
+        let started = (self.clock)();
+        let shared = Arc::clone(&self.state);
+        let on_exit = Arc::new(move |status: i32| {
+            let mut state = shared.0.lock().unwrap_or_else(|e| e.into_inner());
+            state.child_exited = true;
+            state.child_status = status;
+            shared.1.notify_all();
+        });
+        let launched =
+            vani_process::launch(&launch.program, &launch.arguments, &launch.environment, log, true, on_exit);
+        let job = match launched {
+            Ok(job) => Arc::new(job),
+            Err(error) => return self.not_started(&error.to_string(), Some(log)),
+        };
+        // Visible to stop() before the watch loop, which drops the lock while it reads
+        // settings and the Keychain.
+        {
+            let mut state = self.state();
+            state.child = Some(Arc::clone(&job));
+            state.starts += 1;
+        }
+        let mut reason = None;
+        while reason.is_none() {
+            if self.wait_until(Instant::now() + self.watch_interval, |s| s.child_exited || s.stopped) {
+                break;
+            }
+            let watch = self.evaluate_watch(&launch.decision_key, fingerprint, started_key.as_ref());
+            if watch.reason.is_none() && started_key.is_none() {
+                started_key = watch.observed_key;
+            }
+            reason = watch.reason;
+        }
+        if !self.state().child_exited {
+            // Signal before any log write: a stuck log must not leave the child running.
+            self.end(&job);
+            let why = match reason {
+                Some(reason) if !self.is_stopped() => format!("restarting the daemon: {reason}"),
+                _ => "stopping the daemon".to_owned(),
+            };
+            self.note(&why, Some(log));
+        }
+        let status = {
+            let mut state = self.state();
+            state.child = None;
+            state.child_status
+        };
+        let lived = Duration::try_from((self.clock)() - started).unwrap_or_default();
+        let ended = format!("daemon ended (status {status}) after {} s", lived.as_secs());
+        if self.is_stopped() {
+            self.note(&format!("{ended}; the agent is stopping"), Some(log));
+            return Duration::ZERO;
+        }
+        // Exit 75 is the daemon asking to be replaced so a schedule or DevPrism
+        // change applies. One restart, immediately, once it has actually been up.
+        // An instant 75 is the crash-loop backoff, or a bug would spin.
+        if status == CONFIG_RESTART_STATUS && lived >= CONFIG_RESTART_MIN_LIFE {
+            self.note(CONFIG_RESTART_NOTE, Some(log));
+            return Duration::ZERO;
+        }
+        let wait = self.next_wait(lived);
+        self.note(&format!("{ended}; starting it again in {} s", wait.as_secs()), Some(log));
+        wait
+    }
+
+    fn evaluate_watch(
+        &self,
+        key: &DraftRunnerKeyOutcome,
+        started_from: &str,
+        started_key: Option<&KeychainItemMetadata>,
+    ) -> Watch {
+        use KeychainItemMetadata::{Missing, Present};
+        let nothing = Watch { reason: None, observed_key: None };
+        match bound(&self.current_fingerprint, self.watch_bound) {
+            None => return nothing,
+            Some(Some(now)) if now != started_from => {
+                return Watch { reason: Some("the app's Vani settings changed"), observed_key: None };
+            }
+            Some(_) => {}
+        }
+        if self.is_stopped() {
+            return nothing;
+        }
+        let Some(now) = bound(&self.key_metadata, self.watch_bound).flatten() else { return nothing };
+        let reason = match now {
+            Present { .. } if *key == DraftRunnerKeyOutcome::NotFound => Some("the decision key is now in the Keychain"),
+            Present { .. } if started_key.is_some_and(|started| *started != now) => {
+                Some("the decision key changed in the Keychain")
+            }
+            Missing if *key == DraftRunnerKeyOutcome::Present || matches!(started_key, Some(Present { .. })) => {
+                Some("the decision key was removed from the Keychain")
+            }
+            _ => None,
+        };
+        Watch { reason, observed_key: Some(now) }
+    }
+
+    /// SIGTERM, then SIGKILL after `stop_grace`, then a moment to be reaped.
+    fn end(&self, job: &LaunchedJob) {
+        job.stop();
+        if !self.wait_until(Instant::now() + self.stop_grace, |s| s.child_exited) {
+            job.force_stop();
+            self.wait_until(Instant::now() + Duration::from_secs(2), |s| s.child_exited);
+        }
+    }
+
+    /// Waits `wait`, or until `stop()`.
+    fn pause(&self, wait: Duration) {
+        self.wait_until(Instant::now() + wait, |s| s.stopped);
+    }
+
+    fn note(&self, message: &str, log: Option<&Path>) {
+        self.log.write(message, log.unwrap_or(&self.fallback_log));
     }
 }
+
+/// One look at the settings and the key while a daemon runs.
+struct Watch {
+    /// Why the daemon should be replaced.
+    reason: Option<&'static str>,
+    observed_key: Option<KeychainItemMetadata>,
+}
+
+/// Runs `work` and waits up to `limit`: what it returned, or `None` when it did not return in time. That is
+/// not a change, and is not the `None` a missing settings file already returns. The work is abandoned, not
+/// cancelled, if it outlives the wait: the same pattern as `DraftRunner::bounded`.
+fn bound<T: Send + 'static>(work: &Arc<dyn Fn() -> T + Send + Sync>, limit: Duration) -> Option<T> {
+    let (done, result) = mpsc::channel();
+    let work = Arc::clone(work);
+    std::thread::Builder::new()
+        .name("vani-schedule-watch".to_owned())
+        .spawn(move || {
+            let _ = done.send(work());
+        })
+        .ok()?;
+    result.recv_timeout(limit).ok()
+}
+
+#[cfg(test)]
+pub(crate) mod tests;

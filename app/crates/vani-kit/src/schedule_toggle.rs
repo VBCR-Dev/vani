@@ -2,6 +2,9 @@
 
 use std::fmt;
 
+use crate::agent::sentence;
+use crate::agent_launch::AgentLaunch;
+use crate::drafting::OPEN_ROUTER_SERVICE;
 use crate::pipeline::PipelineStatusDaemon;
 use crate::schedule_agent::ScheduleAgentBundleCopy;
 
@@ -59,8 +62,109 @@ impl ScheduleToggle {
         left_alone: bool,
         copy: &ScheduleAgentBundleCopy,
     ) -> ScheduleToggle {
-        let _ = (registration, error, daemon, left_alone, copy);
-        todo!()
+        use ScheduleToggleRegistration::*;
+        let is_on = matches!(registration, Enabled | RequiresApproval);
+        let plain = |on: bool, headline: &str, detail: Option<String>| ScheduleToggle {
+            is_on: on,
+            is_enabled: true,
+            headline: headline.to_owned(),
+            detail,
+            tone: ScheduleToggleTone::Normal,
+            offers_login_items: false,
+            offers_repair: false,
+        };
+        if left_alone {
+            let detail = format!(
+                "This copy was launched with {} YES, so it never registers the schedule agent. Relaunch it without that argument.",
+                AgentLaunch::ARGUMENT
+            );
+            return ScheduleToggle { is_enabled: false, ..plain(is_on, "Left alone on purpose", Some(detail)) };
+        }
+        if let Some(error) = error.filter(|e| !e.is_empty()) {
+            return ScheduleToggle {
+                tone: ScheduleToggleTone::Problem,
+                offers_login_items: true,
+                ..plain(is_on, "Could not change the schedule agent", Some(sentence(error)))
+            };
+        }
+        // A file that must not be registered disables the switch only while the agent is off.
+        // An agent that is already on can still be turned off.
+        if let (ScheduleAgentBundleCopy::Unusable(why), NotFound | NotRegistered) = (copy, registration) {
+            return ScheduleToggle {
+                is_enabled: false,
+                tone: ScheduleToggleTone::Problem,
+                ..plain(false, "This copy of the app cannot register the schedule agent", Some(why.clone()))
+            };
+        }
+        // A never-registered agent and a bundle with no plist both come back `NotFound`.
+        // The inspected bundle is what tells them apart; the system record is not.
+        let registration = match (registration, copy) {
+            (NotFound, ScheduleAgentBundleCopy::Ready) => NotRegistered,
+            _ => registration,
+        };
+        match registration {
+            NotFound => ScheduleToggle {
+                is_enabled: false,
+                tone: ScheduleToggleTone::Problem,
+                ..plain(
+                    false,
+                    "This copy of the app has no schedule agent",
+                    Some("Rebuild it with macos/scripts/bundle.sh.".to_owned()),
+                )
+            },
+            RequiresApproval => ScheduleToggle {
+                tone: ScheduleToggleTone::Warning,
+                offers_login_items: true,
+                ..plain(
+                    true,
+                    "Waiting for your approval",
+                    Some("Allow Vani Apply in System Settings > General > Login Items & Extensions. Until then nothing fires the daily run.".to_owned()),
+                )
+            },
+            NotRegistered if daemon.is_some_and(|d| d.running) => plain(
+                false,
+                "Off here, but a daemon is running",
+                Some("A daemon started elsewhere (a shell, a launchd agent of your own) is keeping the schedule. Turning this on would start a second one, which the ledger lock refuses.".to_owned()),
+            ),
+            NotRegistered => plain(false, "Off", Some("Nothing fires the daily run unless you start it.".to_owned())),
+            Enabled => {
+                let Some(daemon) = daemon else {
+                    return plain(true, "On", Some("Checking whether the daemon is running…".to_owned()));
+                };
+                if !daemon.ok {
+                    return ScheduleToggle {
+                        tone: ScheduleToggleTone::Warning,
+                        ..plain(true, "On, but the daemon's state is unknown", daemon.reason.clone())
+                    };
+                }
+                if !daemon.running {
+                    let next = "If this app was just replaced, register again. Otherwise the daemon's log is logs/vani.err.log in Vani's state folder.";
+                    let detail = match &daemon.reason {
+                        Some(reason) => format!("{reason} {next}"),
+                        None => next.to_owned(),
+                    };
+                    return ScheduleToggle {
+                        tone: ScheduleToggleTone::Warning,
+                        offers_login_items: true,
+                        offers_repair: true,
+                        ..plain(true, "On, but no daemon has started yet", Some(detail))
+                    };
+                }
+                let pid = daemon.pid.map(|p| format!(" (pid {p})")).unwrap_or_default();
+                if let Some(model) = daemon.model.as_ref().filter(|m| !m.enabled) {
+                    let detail = format!(
+                        "{} Add it to the login Keychain (service {}); Settings can paste it there. A key that was missing is picked up by a restart the agent makes by itself; after a refused or unanswered Keychain read, turn this off and on.",
+                        model.reason.as_deref().unwrap_or("The decision key did not reach the daemon."),
+                        model.service.as_deref().unwrap_or(OPEN_ROUTER_SERVICE)
+                    );
+                    return ScheduleToggle {
+                        tone: ScheduleToggleTone::Warning,
+                        ..plain(true, &format!("Keeping the schedule, with the decision model off{pid}"), Some(detail))
+                    };
+                }
+                plain(true, &format!("Keeping the schedule{pid}"), None)
+            }
+        }
     }
 
     pub fn order(on: bool, repair: bool, status: ScheduleToggleRegistration) -> ScheduleToggleOrder {
@@ -121,7 +225,7 @@ impl ScheduleToggleFault {
                 _ => {}
             }
         }
-        ScheduleToggleFault::Message(crate::agent::sentence(description))
+        ScheduleToggleFault::Message(sentence(description))
     }
 
     pub fn text(&self) -> &str {
@@ -167,3 +271,6 @@ impl ScheduleToggleEpoch {
         token == self.current
     }
 }
+
+#[cfg(test)]
+mod tests;
