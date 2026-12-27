@@ -4,7 +4,7 @@ use gpui_kit::TestAppContext;
 use gpui_kit::test::TestWindowExt as _;
 
 use super::*;
-use crate::jobs_fixture::{eventually, script};
+use crate::jobs_fixture::{A, JobsFixture, eventually, script};
 use crate::test_app::{TestApp, act, shows, until_shown};
 
 /// The main window over a store folder that `fill` wrote.
@@ -137,6 +137,72 @@ async fn quitting_asks_before_it_drops_resume_edits(cx: &mut TestAppContext) {
     cx.update(|cx| StudioWindows::forget("fx:1", cx));
     assert!(cx.spawn(async move |mut cx| may_quit(&mut cx).await).await);
     assert!(!cx.has_pending_prompt());
+}
+
+/// A note typed for a role whose save works, or fails.
+async fn typed_note(app: &TestApp, jobs: &JobsFixture, saves: bool, cx: &mut TestAppContext) {
+    app.answer_from(jobs);
+    if saves {
+        jobs.set_write_reply(A, &serde_json::json!({ "note": "call Tuesday" }));
+    }
+    let model = app.models.jobs.clone();
+    model.update(cx, |m, cx| m.refresh(false, cx)).await;
+    model.update(cx, |m, cx| m.edit_note(A, "call Tuesday", cx));
+}
+
+/// The Dock's Quit, a logout and a restart ask AppKit's way, never through `quit`.
+#[gpui_kit::test]
+async fn a_quit_from_the_system_waits_for_the_question_and_the_notes(cx: &mut TestAppContext) {
+    let (app, _window) = main_window(|_| {}, cx).await;
+    let waits = |cx: &mut TestAppContext| cx.update(|cx| cx.default_global::<Windows>().system_waits);
+    let may_end = |cx: &mut TestAppContext| cx.update(|cx| cx.default_global::<Windows>().may_end);
+    assert_eq!(cx.update(should_terminate), TerminateReply::Now, "nothing unsaved");
+
+    cx.update(|cx| StudioWindows::register("fx:1", |_| Some("Alpha Labs".into()), cx));
+    assert_eq!(cx.update(should_terminate), TerminateReply::Later);
+    cx.run_until_parked();
+    assert!(waits(cx));
+    assert_eq!(cx.update(should_terminate), TerminateReply::Later, "asked twice, one question");
+    cx.simulate_prompt_answer("Keep Editing");
+    cx.run_until_parked();
+    assert!(!cx.has_pending_prompt() && !waits(cx) && !may_end(cx));
+
+    let jobs = JobsFixture::new();
+    typed_note(&app, &jobs, true, cx).await;
+    assert_eq!(cx.update(should_terminate), TerminateReply::Later);
+    cx.run_until_parked();
+    cx.simulate_prompt_answer("Quit and Discard");
+    eventually(cx, "the quit", |cx| cx.default_global::<Windows>().may_end).await;
+    assert_eq!(jobs.calls_to("jobs note").len(), 1, "the note was saved first");
+    assert!(!waits(cx));
+    assert_eq!(cx.update(should_terminate), TerminateReply::Now, "asked once");
+}
+
+#[gpui_kit::test]
+async fn a_quit_from_the_host_saves_the_notes_and_asks_nothing(cx: &mut TestAppContext) {
+    for saves in [true, false] {
+        let (app, _window) = main_window(|_| {}, cx).await;
+        cx.update(|cx| cx.default_global::<Windows>().may_end = false);
+        let jobs = JobsFixture::new();
+        typed_note(&app, &jobs, saves, cx).await;
+        cx.update(|cx| StudioWindows::register("fx:1", |_| Some("Alpha Labs".into()), cx));
+        let bridge = Bridge::new();
+        cx.update(|cx| quit_with_host(Arc::clone(&bridge), cx));
+        cx.run_until_parked();
+        assert!(jobs.calls_to("jobs note").is_empty(), "not asked yet");
+        bridge.request_quit();
+        eventually(cx, "the quit", |cx| cx.default_global::<Windows>().may_end).await;
+        assert_eq!(jobs.calls_to("jobs note").len(), 1);
+        assert_eq!(app.models.jobs.read_with(cx, |m, _| m.has_note_drafts()), !saves);
+        assert!(!cx.has_pending_prompt());
+    }
+}
+
+/// GPUI's delegate has no answer of its own, or ours would not be asked.
+#[cfg(target_os = "macos")]
+#[test]
+fn the_delegate_takes_the_question() {
+    assert!(app_kit::prepare());
 }
 
 #[test]
