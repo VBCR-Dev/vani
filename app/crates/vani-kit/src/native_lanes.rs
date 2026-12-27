@@ -31,10 +31,11 @@
 // Every request gets exactly one reply.
 
 use std::collections::HashMap;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
-use std::sync::mpsc::Sender;
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::sync::mpsc::{self, SendError, Sender};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value};
 
@@ -87,18 +88,84 @@ pub type ReplyQueue = Arc<dyn Fn(Box<dyn FnOnce() + Send>) + Send + Sync>;
 /// reply is delivered at most once.
 pub type AsyncOpen = Arc<dyn Fn(&Path, Box<dyn FnOnce(bool) + Send>) + Send + Sync>;
 
-/// One lane: a thread that runs what it is sent in order, ending when the lanes are dropped.
-#[allow(dead_code)]
+/// One lane: what runs its work, and how much it holds.
 struct Queue {
-    work: Sender<Work>,
+    runs: Runs,
     limit: usize,
     max_wait: Option<Duration>,
     /// Running plus waiting.
     held: Mutex<usize>,
 }
 
+enum Runs {
+    /// On the submitting thread, one at a time and in the order they came (store).
+    Inline(Turns),
+    /// On a thread that runs what it is sent in order, and ends when the lanes are dropped.
+    Thread(Sender<Work>),
+}
+
+impl Queue {
+    fn new(lane: NativeLanesLane, limit: usize, max_wait: Option<Duration>) -> Self {
+        let runs = if lane == NativeLanesLane::Store {
+            Runs::Inline(Turns::default())
+        } else {
+            let (work, waiting) = mpsc::channel::<Work>();
+            std::thread::spawn(move || waiting.into_iter().for_each(|work| work()));
+            Runs::Thread(work)
+        };
+        Self { runs, limit: limit.max(1), max_wait, held: Mutex::new(0) }
+    }
+
+    fn admit(&self) -> bool {
+        let mut held = locked(&self.held);
+        let admitted = *held < self.limit;
+        *held += usize::from(admitted);
+        admitted
+    }
+
+    fn leave(&self) {
+        *locked(&self.held) -= 1;
+    }
+}
+
+/// A lock taken in the order it was asked for, which `Mutex` does not promise.
+#[derive(Default)]
+struct Turns {
+    /// The next number to give out, and the one whose turn it is.
+    numbers: Mutex<(u64, u64)>,
+    moved: Condvar,
+}
+
+impl Turns {
+    /// `body` must not panic: the next turn would never come.
+    fn take<T>(&self, body: impl FnOnce() -> T) -> T {
+        let mut numbers = locked(&self.numbers);
+        let mine = numbers.0;
+        numbers.0 += 1;
+        let numbers = self.moved.wait_while(numbers, |n| n.1 != mine);
+        drop(numbers.unwrap_or_else(PoisonError::into_inner));
+        let out = body();
+        locked(&self.numbers).1 += 1;
+        self.moved.notify_all();
+        out
+    }
+}
+
+fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+type Reply = Box<dyn FnOnce(Map<String, Value>) + Send>;
+
+/// Sends a reply on `queue` when there is one, else here.
+fn deliver(queue: Option<&ReplyQueue>, reply: Reply, answer: Map<String, Value>) {
+    match queue {
+        Some(queue) => queue(Box::new(move || reply(answer))),
+        None => reply(answer),
+    }
+}
+
 /// See the notes at the top of this file.
-#[allow(dead_code)]
 pub struct NativeLanes {
     queues: HashMap<NativeLanesLane, Arc<Queue>>,
     prepare: Arc<dyn Fn(&Value) -> NativeProtocolHandleOutcome + Send + Sync>,
@@ -194,13 +261,23 @@ impl NativeLanes {
     /// returned on `Store`, the store lane releases immediately after the file lookup and temp copy
     /// finish, and `open_resume` runs asynchronously with its single reply delivered on `reply_queue`.
     pub fn from_prepare(
-        _limits: HashMap<NativeLanesLane, usize>,
-        _max_waits: HashMap<NativeLanesLane, Duration>,
-        _reply_queue: Option<ReplyQueue>,
-        _open_resume: Option<AsyncOpen>,
-        _prepare: Arc<dyn Fn(&Value) -> NativeProtocolHandleOutcome + Send + Sync>,
+        limits: HashMap<NativeLanesLane, usize>,
+        max_waits: HashMap<NativeLanesLane, Duration>,
+        reply_queue: Option<ReplyQueue>,
+        open_resume: Option<AsyncOpen>,
+        prepare: Arc<dyn Fn(&Value) -> NativeProtocolHandleOutcome + Send + Sync>,
     ) -> Self {
-        todo!()
+        let mut all_limits = Self::default_limits();
+        all_limits.extend(limits);
+        let mut all_waits = Self::default_max_waits();
+        all_waits.extend(max_waits);
+        let queues = all_limits
+            .into_iter()
+            .map(|(lane, limit)| {
+                (lane, Arc::new(Queue::new(lane, limit, all_waits.get(&lane).copied())))
+            })
+            .collect();
+        Self { queues, prepare, async_open: open_resume, reply_queue }
     }
 
     /// The reply to a request its lane had no room for.
@@ -224,10 +301,77 @@ impl NativeLanes {
     /// caller's thread before this returns; any other is answered later on `reply_queue` (or its lane's queue).
     pub fn submit(
         &self,
-        _request: Value,
-        _reply: impl FnOnce(Map<String, Value>) + Send + 'static,
+        request: Value,
+        reply: impl FnOnce(Map<String, Value>) + Send + 'static,
     ) {
-        todo!()
+        let lane = Self::lane(&request);
+        let Some(q) = self.queues.get(&lane) else {
+            return reply(Map::from_iter([("error".to_owned(), "no lane for this request".into())]));
+        };
+        if !q.admit() {
+            return reply(Self::busy(lane, q.limit));
+        }
+        match &q.runs {
+            Runs::Inline(turns) => {
+                let outcome = turns.take(|| answer(&self.prepare, &request));
+                q.leave();
+                finish(outcome, self.async_open.as_ref(), None, self.reply_queue.as_ref(), Box::new(reply));
+            }
+            Runs::Thread(work) => {
+                let admitted = Instant::now();
+                let held = Arc::clone(q);
+                let prepare = Arc::clone(&self.prepare);
+                let (open, queue) = (self.async_open.clone(), self.reply_queue.clone());
+                let run: Work = Box::new(move || {
+                    let waited = admitted.elapsed();
+                    let outcome = if held.max_wait.is_some_and(|most| waited > most) {
+                        NativeProtocolHandleOutcome::Reply(Self::stale(lane, waited))
+                    } else {
+                        answer(&prepare, &request)
+                    };
+                    held.leave();
+                    finish(outcome, open.as_ref(), queue.as_ref(), queue.as_ref(), Box::new(reply));
+                });
+                // A lane whose thread is gone (a reply panicked on it) still answers, here.
+                if let Err(SendError(run)) = work.send(run) {
+                    run();
+                }
+            }
+        }
+    }
+}
+
+/// `prepare`'s outcome. A request whose handler panics is refused like any other, so it still gets its one
+/// reply, and the lane goes on to the next.
+fn answer(
+    prepare: &Arc<dyn Fn(&Value) -> NativeProtocolHandleOutcome + Send + Sync>,
+    request: &Value,
+) -> NativeProtocolHandleOutcome {
+    catch_unwind(AssertUnwindSafe(|| prepare(request))).unwrap_or_else(|_| {
+        let error = Value::from("Vani Apply could not answer this request");
+        NativeProtocolHandleOutcome::Reply(Map::from_iter([("error".to_owned(), error)]))
+    })
+}
+
+/// Sends an outcome's one reply: on `queue`, or on `opened_queue` when the file was opened first.
+fn finish(
+    outcome: NativeProtocolHandleOutcome,
+    open: Option<&AsyncOpen>,
+    queue: Option<&ReplyQueue>,
+    opened_queue: Option<&ReplyQueue>,
+    reply: Reply,
+) {
+    match (outcome, open) {
+        (NativeProtocolHandleOutcome::Reply(answer), _) => deliver(queue, reply, answer),
+        (NativeProtocolHandleOutcome::DeferredOpen(prepared), None) => {
+            deliver(queue, reply, prepared.failure_reply());
+        }
+        (NativeProtocolHandleOutcome::DeferredOpen(prepared), Some(open)) => {
+            let queue = opened_queue.cloned();
+            let url = prepared.url.clone();
+            let done = move |opened| deliver(queue.as_ref(), reply, prepared.reply(opened));
+            open(&url, Box::new(done));
+        }
     }
 }
 
@@ -237,3 +381,6 @@ fn busy_reply(error: String) -> Map<String, Value> {
         ("code".to_owned(), Value::from("busy")),
     ])
 }
+
+#[cfg(test)]
+mod tests;
