@@ -12,7 +12,7 @@ async fn a_notice_from_another_thread_is_posted_once_under_its_run(cx: &mut Test
     });
     let notice = RunNotice {
         title: "Vani found 2 roles".into(),
-        body: "<b>not markup</b>".into(),
+        body: "<b>R&D</b>".into(),
         thread_id: "2026-12-27".into(),
         key: "run-1".into(),
         finished_at: time::OffsetDateTime::UNIX_EPOCH,
@@ -21,7 +21,8 @@ async fn a_notice_from_another_thread_is_posted_once_under_its_run(cx: &mut Test
     cx.run_until_parked();
     let shown = cx.shown_system_notifications();
     assert_eq!(shown.len(), 1);
-    assert_eq!((shown[0].tag.as_ref(), shown[0].body.as_ref()), ("run-1", "<b>not markup</b>"));
+    let plain = if cfg!(any(target_os = "macos", windows)) { "<b>R&D</b>" } else { "&lt;b&gt;R&amp;D&lt;/b&gt;" };
+    assert_eq!((shown[0].tag.as_ref(), shown[0].body.as_ref()), ("run-1", plain));
 }
 
 #[gpui_kit::test]
