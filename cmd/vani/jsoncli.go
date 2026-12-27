@@ -76,6 +76,7 @@ var jsonLeaves = []jsonLeaf{
 	{"watchlist discover", jsonFlag, ""},
 	{"logos refresh", jsonFlag, ""},
 	{"daemon", jsonNone, "runs the scheduler in the foreground until stopped; read it with status --json and runs show --json"},
+	{"app", jsonNone, "opens the desktop app"},
 	{"run-once", jsonFlag, ""},
 	{"run-request", jsonFlag, ""},
 	{"digest", jsonFlag, ""},

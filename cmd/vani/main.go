@@ -114,6 +114,7 @@ commands:
   logos refresh [--force]    fetch the icons of boards with a domain now (the daily run does it
                              too); --force refetches cached and recently failed ones
   daemon                     run the scheduler in the foreground
+  app                        open the desktop app (only in a vani built by app/scripts/build.sh)
   run-once [--json] [--advance N] [--workers N] [--board ATS:TOKEN]... [--list-only] [--no-digest] [--us-first]
                              run the pipeline once and write the digest; the flags change this
                              run only: cap the advance phase at N postings, run up to N triage
@@ -730,6 +731,8 @@ func (e *env) dispatch(args []string) error {
 		cmdErr = e.cmdLogos(args[1:])
 	case "daemon":
 		cmdErr = e.cmdDaemon(args[1:])
+	case "app":
+		cmdErr = e.cmdApp(args[1:])
 	case "run-once":
 		cmdErr = e.cmdRunOnce(args[1:])
 	case "run-request":

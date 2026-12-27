@@ -1,0 +1,38 @@
+[package]
+name = "vani-app-engine"
+description = "The one Rust archive `vani app` links: gusset and the desktop app (PORTING.md, \"Go and Rust in one process\")."
+version = "0.1.0"
+edition = "2024"
+license-file = "../../LICENSE"
+publish = false
+
+# Not a member of ../Cargo.toml: gusset refuses Windows, which the app's workspace builds for.
+[workspace]
+
+[lib]
+# cgo links -lgusset, so the archive must be libgusset.a.
+name = "gusset"
+crate-type = ["staticlib"]
+
+[dependencies]
+# The commit scripts/deps.lock pins, which is also the Go half; scripts/build.sh refuses a difference.
+gusset_core = { package = "gusset", git = "https://github.com/bharathvbcr/gusset", rev = "f288266e41884a666def8abe0d12aecbe34ab2c1" }
+# No tessl feature yet: cargo resolves an optional dependency even when it is off, and tessl's manifest names
+# ../ojas by path, which scripts/deps.lock does not pin. It also names another gusset commit, and `links` allows one.
+vani-apply = { path = "../crates/vani-apply" }
+vani-kit = { path = "../crates/vani-kit" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+libc = "0.2"
+
+# gusset catches panics and its build refuses `abort`.
+[profile.release]
+panic = "unwind"
+
+[profile.dev]
+panic = "unwind"
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+opt-level = 1
