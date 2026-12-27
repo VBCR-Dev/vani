@@ -82,6 +82,8 @@ parks a worker in `OP_NEXT` until the window has a request line, runs it on the 
 `vani jobs serve`, and hands each response line back with `OP_ANSWER`. The lines are serve's NDJSON, unchanged.
 
 - `vani_kit::bridge` holds the queues and knows nothing of gusset; `app/engine` registers the opcodes on it.
+- `vani_app_init` ignores SIGPIPE for the process, as Rust's own `main` does: writing to a child that is gone is
+  an error, not the end of the app.
 - `JobsServeClient` starts its serve through a `ServeLauncher`: a child process, or the bridge.
 - What spends, what must be killable and what needs a key stays a child process with a built environment:
   runs, the daemon, drafts, retriage, résumé work. The binding never carries a key.
