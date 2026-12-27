@@ -80,6 +80,21 @@ if [ -f "$SETTINGS" ]; then
   mv "$SETTINGS.new" "$SETTINGS"
 fi
 mkdir -p -m 700 "$COPY/home" "$COPY/run"
+# The demo's own settings name its config and state by their full path, and win over VANI_CONFIG: without this the app
+# would read and write the original.
+if [ -f "$COPY/store/draft-settings.json" ]; then
+  python3 - "$COPY/store/draft-settings.json" "$(cd "$DEMO" && pwd)" "$COPY" <<'PY'
+import json, sys
+path, demo, copy = sys.argv[1:]
+with open(path) as f:
+    settings = json.load(f)
+for key, value in settings.items():
+    if isinstance(value, str) and (value == demo or value.startswith(demo + "/")):
+        settings[key] = copy + value[len(demo):]
+with open(path, "w") as f:
+    json.dump(settings, f)
+PY
+fi
 
 # Xvfb picks a free display and writes its number once it takes connections.
 mkfifo "$COPY/display"
