@@ -426,7 +426,11 @@ pub fn setup_items(i: &HomeOverviewSetupInputs) -> Vec<HomeOverviewSetupItem> {
 
     let (detail, state) = match i.browsers {
         HomeOverviewBrowserLink::Connected => ("Connected", Done),
-        HomeOverviewBrowserLink::NotConnected => ("Not connected to Safari or Chrome", Todo),
+        // Safari is on a Mac only.
+        HomeOverviewBrowserLink::NotConnected if cfg!(target_os = "macos") => {
+            ("Not connected to Safari or Chrome", Todo)
+        }
+        HomeOverviewBrowserLink::NotConnected => ("Not connected to Chrome", Todo),
         HomeOverviewBrowserLink::Unknown => ("Safari's state could not be read", Unknown),
     };
     add(
