@@ -310,7 +310,8 @@ final class DemoDispatcherTests: XCTestCase {
     func testOverlay() async throws {
         let w = window()
         app.mainWindow = w
-        let r = await code("caption", ["text": .string("Hi"), "duration_ms": .number(400)])
+        // No duration, so it stays however long the checks below take.
+        let r = await code("caption", ["text": .string("Hi")])
         XCTAssertNil(r)
         let panel = try XCTUnwrap(demo.overlay.window)
         XCTAssertTrue(panel.parent === w)
@@ -320,7 +321,10 @@ final class DemoDispatcherTests: XCTestCase {
         XCTAssertTrue(panel.isAccessibilityHidden())
         XCTAssertEqual(demo.overlay.local(NSRect(x: w.frame.minX + 10, y: w.frame.maxY - 30, width: 5, height: 20)), CGRect(x: 10, y: 10, width: 5, height: 20))
         XCTAssertEqual(demo.overlay.model.caption, .init(text: "Hi", title: false))
-        try await Task.sleep(for: .milliseconds(500))
+        let timed = await code("caption", ["text": .string("Bye"), "duration_ms": .number(400)])
+        XCTAssertNil(timed)
+        let deadline = Date().addingTimeInterval(10)
+        while demo.overlay.model.caption != nil, Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
         XCTAssertNil(demo.overlay.model.caption, "it leaves by itself")
         demo.overlay.model.pointer = .zero
         _ = await call("clear")

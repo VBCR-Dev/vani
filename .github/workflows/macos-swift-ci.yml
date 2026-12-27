@@ -89,6 +89,26 @@ jobs:
           grep -H -B 5 -A 5 -E 'error:|failed \(|XCTAssert|Fatal error:' tmp/test-runs/latest/swift*.log || true
           tail -n 40 tmp/test-runs/latest/swift*.log || true
 
+      # A test process that dies on a signal says only its number in the log. macOS writes the crash report a little
+      # later, so one is waited for, for at most a minute, and only when the log names a signal.
+      - name: Save the crash report
+        if: failure()
+        run: |
+          grep -qs 'unexpected signal code' tmp/test-runs/latest/swift*.log || exit 0
+          reports="$HOME/Library/Logs/DiagnosticReports"
+          mkdir -p tmp/crash-reports
+          for _ in $(seq 1 12); do
+            find "$reports" -maxdepth 1 -name 'xctest*.ips' -mmin -60 -exec cp {} tmp/crash-reports/ \; 2>/dev/null || true
+            [ -z "$(ls tmp/crash-reports)" ] || break
+            sleep 5
+          done
+          if [ -z "$(ls tmp/crash-reports)" ]; then
+            echo "::warning::the test process crashed, but macOS wrote no crash report within a minute"
+            ls -la "$reports" || true
+            exit 0
+          fi
+          node scripts/crash-report.mjs tmp/crash-reports/*.ips
+
       - name: Upload Swift failure logs
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -97,5 +117,6 @@ jobs:
           path: |
             tmp/test-runs/latest/swift*.log
             tmp/test-runs/latest/swift-skips.txt
+            tmp/crash-reports/*.ips
           if-no-files-found: ignore
           retention-days: 14

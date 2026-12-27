@@ -31,8 +31,8 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
-      - name: Verify path filter self-tests
-        run: node --test scripts/ci-gate-paths.test.mjs
+      - name: Verify the self-tests of the CI scripts
+        run: node --test scripts/ci-gate-paths.test.mjs scripts/crash-report.test.mjs
 
       - name: Evaluate changed paths
         id: filter
