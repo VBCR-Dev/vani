@@ -70,6 +70,18 @@ impl TestApp {
     }
 }
 
+impl TestApp {
+    /// Puts a `vani` in place whose `jobs` answers are the fixture's, and whose `status --json` is `status.json`
+    /// beside it, or a failure while there is none.
+    pub fn answer_from(&self, jobs: &crate::jobs_fixture::JobsFixture) {
+        let script = "#!/bin/sh\nd=$(dirname \"$0\")\nif [ \"$1\" = status ]; then\n    \
+                      [ -f \"$d/status.json\" ] && exec cat \"$d/status.json\"\n    \
+                      echo 'vani: status: timed out reading the ledger' >&2; exit 1\nfi\n";
+        let rest = format!("exec '{}' \"$@\"\n", jobs.vani().display());
+        crate::jobs_fixture::script(&self.path("vani"), &format!("{script}{rest}"));
+    }
+}
+
 /// Runs `f` in the window, then draws it again with what `f` changed.
 pub(crate) fn act<R>(
     window: AnyWindowHandle,
@@ -87,6 +99,18 @@ pub(crate) fn act<R>(
 pub(crate) fn shows(window: AnyWindowHandle, id: &'static str, cx: &mut TestAppContext) -> bool {
     use gpui_kit::test::TestWindowExt as _;
     cx.update_window(window, |_, window, _| window.try_find(id).is_some_and(|e| e.visible())).unwrap()
+}
+
+/// Every text and control name drawn now, scrolled out of sight or not, a line each, in no order to rely on.
+pub(crate) fn screen_text(window: AnyWindowHandle, cx: &mut TestAppContext) -> String {
+    use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let texts =
+            window.elements().into_iter().flat_map(|e| [e.label().map(str::to_owned), e.value().map(str::to_owned)]);
+        texts.flatten().collect::<Vec<_>>().join("\n")
+    })
+    .unwrap()
 }
 
 /// Waits until the element is on the screen.
