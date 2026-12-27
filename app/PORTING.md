@@ -126,6 +126,37 @@ all; a view that is not ported yet is a stub that says so on screen.
 - **Tests** are `#[gpui_kit::test]` with `gpui_kit::test`: the Swift model tests against fakes, and each view
   opened, read and clicked. `app/scripts/shot.sh` runs the real app on the demo state and takes pictures.
 
+### Shared pieces
+
+What a pane calls, one line each; the doc comment of each has the rest. A pane is `XView::new(window, cx)`, made anew
+each time it is shown, inside `vani_chrome::PaneScroll` (or its own virtual list).
+
+- **A sheet**: `impl responsive_layout::Sheet for MySheet` with an `AdaptiveModalSheet::new(id, title, self, cx)` in
+  `render`, then `open_sheet(&entity, window, cx)`; `close_sheet(cx.entity_id(), window, cx)` from its own Save. With
+  an `error_slot`, a failed edit shows in the sheet.
+- **A question before what cannot be undone**: `feedback.update(cx, |f, cx| f.confirm(title, message, label, action,
+  cx))`, with `feedback` from `AppModels` and `action` a `model_work::Action`.
+- **An undo**: `f.show_undo(message, undo, cx)` after the change is made.
+- **An error**: `app.update(cx, |app, cx| app.set_action_error(message, cx))` for a line, `f.present_error(error, title,
+  retry, on_dismiss, cx)` for a `UserFacingError` with Retry, `InlineErrorBanner` for one that belongs in the pane.
+  `set_notice` says what is not an error, `f.announce_status` what only a screen reader needs.
+- **A kit call in the background**: in a model or a view, `model_work::run(cx, async move |this, cx| ..)` with
+  `let work = cx.update(|cx| model_work::blocking(cx, move || ..)); work.await` in it. Dropping the `Completion` does
+  not stop the work.
+- **Another pane**: `vani_apply_app::show_pane(Pane::Jobs, cx)`; a Resume Studio window: `open_studio(key, cx)`.
+- **Out of the app**: `external::{open, open_file, reveal, save_path, open_one_file}`. None opens anything in a demo.
+- **Controls** (`accessibility_controls`): `AccessibleIconButton`, `AccessibleCopyButton`, `AccessibleSpinner`,
+  `InlineLoadingStatus`, `accessible_busy_button`, `AccessibleLabeledField`, `Disclosure`, `AccessibleSectionCard`,
+  `AccessibleSelectionChip`, `AccessibleStatusBadge`, `ReorderControlPair`, `heading`. Text of its own is
+  `Label::new(..).id(..)`: without an id it is not in the accessibility tree.
+- **Layout and look**: `responsive_layout::{wrap_layout, AdaptiveMetricGrid, ScaledAnalyticsCard}`;
+  `vani_chrome::{TextStyles, Chrome, SemanticTone, status, metric_value, one_line, divider}`: `.font_caption()`,
+  `.text_secondary(cx)`, `.card_style(cx)`, `.semantic_surface(tone, bordered, cx)`.
+- **Keys**: `window_key_monitor::bind_key("secondary-f", Action, Some("KeyContext"), cx)` and `shortcut_text` for its
+  label (`KeyBinding::new` refuses `secondary-`); `WindowKeyDownMonitor` for keys that yield to text and sheets.
+- **Tests**: `test_app::TestApp::new(cx).await` has the models over a temporary store and opens windows; `act` runs one
+  step and draws. An own element is found by its id only with `.test_support()` (`gpui_kit::base::TestSupportExt`).
+
 ## Tests
 
 `src/foo.rs` has its tests in `src/foo/tests.rs` (`#[cfg(test)] mod tests;`). Port the assertions of the Swift

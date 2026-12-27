@@ -60,7 +60,7 @@ pub fn local_date_time(at: OffsetDateTime) -> String {
 
 /// This computer's offset from UTC at `at`; UTC when the system cannot say.
 #[cfg(unix)]
-fn local_offset(at: OffsetDateTime) -> UtcOffset {
+pub fn local_offset(at: OffsetDateTime) -> UtcOffset {
     // `time` refuses to answer in a process with threads, which the app always is.
     let seconds: libc::time_t = at.unix_timestamp();
     let mut parts = std::mem::MaybeUninit::<libc::tm>::uninit();
@@ -78,7 +78,7 @@ fn local_offset(at: OffsetDateTime) -> UtcOffset {
 }
 
 #[cfg(not(unix))]
-fn local_offset(at: OffsetDateTime) -> UtcOffset {
+pub fn local_offset(at: OffsetDateTime) -> UtcOffset {
     UtcOffset::local_offset_at(at).unwrap_or(UtcOffset::UTC)
 }
 

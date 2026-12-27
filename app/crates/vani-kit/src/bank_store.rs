@@ -742,7 +742,7 @@ pub(crate) fn with_file_lock<T>(
 
 /// Write data beside dest (mode 0600), fsync it, rename it over dest, and fsync the parent directory,
 /// so a reader never sees half a file and crashes cannot lose the rename.
-pub(crate) fn atomic_write(data: &[u8], dest: &Path, what: &str) -> Result<(), BankError> {
+pub fn atomic_write(data: &[u8], dest: &Path, what: &str) -> Result<(), BankError> {
     let failed = |verb: &str, rest: &str, e: &std::io::Error| {
         BankError::new(format!("cannot {verb} {what}{rest}: {}", os_message(e)), None)
     };

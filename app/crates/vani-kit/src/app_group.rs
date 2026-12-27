@@ -180,7 +180,7 @@ pub(crate) fn make_private_directory(path: &Path) -> io::Result<()> {
 }
 
 /// The user's home folder (`NSHomeDirectory()`), the one the paths above and `vani`'s are under.
-pub(crate) fn home_directory() -> PathBuf {
+pub fn home_directory() -> PathBuf {
     // Not $HOME on the Mac: a sandboxed app's home is its container.
     #[cfg(target_os = "macos")]
     {
