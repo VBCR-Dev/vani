@@ -62,6 +62,11 @@ fn one_per_folder(paths: &[PathBuf]) -> Vec<&PathBuf> {
 /// Where the owner wants `name` saved, or nothing when they cancelled. A panel that did not open is an alert, not
 /// a cancel.
 pub fn save_path(name: &str, cx: &mut App) -> Completion<Option<PathBuf>> {
+    save_path_in(&home_directory(), name, cx)
+}
+
+/// `save_path` with the panel opened in `folder`.
+pub fn save_path_in(folder: &Path, name: &str, cx: &mut App) -> Completion<Option<PathBuf>> {
     if let Some(demo) = demo_mode::root() {
         return Completion::ready(match demo.export_file(name) {
             Ok(path) => {
@@ -74,7 +79,7 @@ pub fn save_path(name: &str, cx: &mut App) -> Completion<Option<PathBuf>> {
             }
         });
     }
-    let answer = cx.prompt_for_new_path(&home_directory(), Some(name));
+    let answer = cx.prompt_for_new_path(folder, Some(name));
     run_app(cx, async move |cx| {
         let answer = answer.await;
         // A panel that is gone without an answer was not answered: the same as Cancel.
