@@ -20,13 +20,16 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 use time::OffsetDateTime;
+use unicode_properties::{GeneralCategory, UnicodeGeneralCategory};
 
-use crate::drafting::DraftRunner;
+use crate::drafting::{self, DraftRunner, DraftRunnerInvocation, DraftRunnerInvokeOptions};
 use crate::resume_studio_replies::{ResumeCoverage, ResumeCurrentSet, ResumeDiff, ResumeGaps, ResumeRedraft};
-use crate::vani_process::CancelFlag;
+use crate::resume_versions::{instruction_problem, names_problem};
+use crate::vani_process::{self, CancelFlag, VaniProcessOutcome};
 use crate::wire::{WireError, WireObject, WireStruct, wire_struct};
 
 wire_struct!(ResumeCost);
@@ -42,6 +45,8 @@ wire_struct!(ResumeRendered);
 wire_struct!(ResumeKeyword);
 wire_struct!(ResumeShown);
 wire_struct!(ResumeUsed);
+wire_struct!(ErrorReply);
+wire_struct!(Named);
 
 // MARK: - Replies
 
@@ -113,7 +118,9 @@ impl Serialize for ResumeJSON {
         match self {
             Self::Null => s.serialize_unit(),
             Self::Bool(v) => s.serialize_bool(*v),
-            Self::Number(v) if !v.is_finite() => Err(serde::ser::Error::custom("a number that is not finite is not JSON")),
+            Self::Number(v) if !v.is_finite() => {
+                Err(serde::ser::Error::custom("a number that is not finite is not JSON"))
+            }
             // A whole number is written without a fraction, as Swift writes it.
             Self::Number(v) if v.fract() == 0.0 && v.abs() < 9_007_199_254_740_992.0 => s.serialize_i64(*v as i64),
             Self::Number(v) => s.serialize_f64(*v),
@@ -166,7 +173,12 @@ pub struct ResumeChecks {
 }
 
 impl ResumeChecks {
-    pub fn new(eligibility: impl Into<String>, lint: impl Into<String>, fit: impl Into<String>, figures: impl Into<String>) -> Self {
+    pub fn new(
+        eligibility: impl Into<String>,
+        lint: impl Into<String>,
+        fit: impl Into<String>,
+        figures: impl Into<String>,
+    ) -> Self {
         Self { eligibility: eligibility.into(), lint: lint.into(), fit: fit.into(), figures: figures.into() }
     }
 }
@@ -177,7 +189,12 @@ impl WireStruct for ResumeChecks {
             let s: String = c.required(key)?;
             if s.is_empty() { Err(WireError::refused("a check state is empty")) } else { Ok(s) }
         };
-        Ok(Self { eligibility: state("eligibility")?, lint: state("lint")?, fit: state("fit")?, figures: state("figures")? })
+        Ok(Self {
+            eligibility: state("eligibility")?,
+            lint: state("lint")?,
+            fit: state("fit")?,
+            figures: state("figures")?,
+        })
     }
 }
 
@@ -218,7 +235,17 @@ pub struct ResumeEligibility {
 impl ResumeEligibility {
     /// "2 reworded, 1 gone, 1 with a figure no longer verified": the ids' counts, no text. None when no bullet is named.
     pub fn summary(&self) -> Option<String> {
-        todo!()
+        let parts: Vec<String> = [
+            (self.reworded.len(), "reworded"),
+            (self.gone.len(), "gone"),
+            (self.ineligible.len(), "no longer eligible"),
+            (self.unverified.len(), "with a figure no longer verified"),
+        ]
+        .into_iter()
+        .filter(|(n, _)| *n > 0)
+        .map(|(n, what)| format!("{n} {what}"))
+        .collect();
+        (!parts.is_empty()).then(|| parts.join(", "))
     }
 
     pub fn stale_ids(&self) -> Vec<String> {
@@ -400,7 +427,14 @@ pub struct ResumeEstimate {
 }
 
 impl ResumeEstimate {
-    pub fn new(turns: i64, input_tokens: i64, max_output_tokens: i64, max_usd: f64, price_source: Option<String>, cap_reached: bool) -> Self {
+    pub fn new(
+        turns: i64,
+        input_tokens: i64,
+        max_output_tokens: i64,
+        max_usd: f64,
+        price_source: Option<String>,
+        cap_reached: bool,
+    ) -> Self {
         Self { turns, input_tokens, max_output_tokens, max_usd, price_source, cap_reached }
     }
 }
@@ -416,7 +450,8 @@ impl WireStruct for ResumeEstimate {
             price_source: c.lenient("price_source"),
             cap_reached: c.lenient("cap_reached").unwrap_or(false),
         };
-        if e.turns >= 1 && e.input_tokens >= 0 && e.max_output_tokens >= 0 && e.max_usd.is_finite() && e.max_usd >= 0.0 {
+        if e.turns >= 1 && e.input_tokens >= 0 && e.max_output_tokens >= 0 && e.max_usd.is_finite() && e.max_usd >= 0.0
+        {
             Ok(e)
         } else {
             Err(WireError::refused("max_usd: the estimate is not a cost"))
@@ -580,7 +615,13 @@ pub struct ResumeUsed {
 }
 
 impl ResumeUsed {
-    pub fn new(key: impl Into<String>, version: i64, pdf_path: impl Into<String>, name: impl Into<String>, pdf_sha256: impl Into<String>) -> Self {
+    pub fn new(
+        key: impl Into<String>,
+        version: i64,
+        pdf_path: impl Into<String>,
+        name: impl Into<String>,
+        pdf_sha256: impl Into<String>,
+    ) -> Self {
         Self { key: key.into(), version, pdf_path: pdf_path.into(), name: name.into(), pdf_sha256: pdf_sha256.into() }
     }
 }
@@ -702,6 +743,42 @@ pub(crate) struct ResumeStudioClientCall {
     pub(crate) input: Option<Vec<u8>>,
 }
 
+impl ResumeStudioClientCall {
+    /// `jobs resume VERB --json FLAGS KEY [vN]`, with the small reply cap and no stdin.
+    fn new(
+        verb: &str,
+        flags: &[&str],
+        more_flags: Vec<String>,
+        key: &str,
+        version: Option<i64>,
+        timeout: Duration,
+        uses_model: bool,
+    ) -> Self {
+        let mut arguments: Vec<String> =
+            ["jobs", "resume", verb, "--json"].iter().chain(flags).map(|s| (*s).to_owned()).collect();
+        arguments.extend(more_flags);
+        arguments.push(key.to_owned());
+        arguments.extend(version.map(ResumeStudioClient::version_argument));
+        Self { arguments, timeout, uses_model, max_bytes: ResumeStudioClient::MAX_REPLY_BYTES, input: None }
+    }
+}
+
+/// A failure with only a code and its words.
+fn failure(code: impl Into<String>, message: impl Into<String>) -> ResumeFailure {
+    ResumeFailure::new(code, message, None, false, None)
+}
+
+/// A reply that decoded but does not answer what was asked is unreadable, not a success.
+fn checked<T>(outcome: ResumeOutcome<T>, problem: impl FnOnce(&T) -> Option<String>) -> ResumeOutcome<T> {
+    match outcome {
+        ResumeOutcome::Success(value) => match problem(&value) {
+            Some(why) => ResumeOutcome::Failure(failure("unreadable_reply", why)),
+            None => ResumeOutcome::Success(value),
+        },
+        other => other,
+    }
+}
+
 /// Runs `vani jobs resume` for one posting through the draft runner, so a key reaches the child
 /// exactly as it does for `vani draft` (through `anthropic-account` when the config names the
 /// anthropic provider; this app reads, holds and passes none).
@@ -737,61 +814,102 @@ impl ResumeStudioClient {
     }
 
     pub(crate) fn estimate_call(&self, key: &str, redraft: Option<&ResumeRedraft>) -> ResumeStudioClientCall {
-        todo!()
+        let flags = redraft.map(ResumeRedraft::arguments).unwrap_or_default();
+        ResumeStudioClientCall::new("build", &["--dry-run"], flags, key, None, self.timeouts.estimate, true)
     }
 
-    pub(crate) fn build_call(&self, key: &str, allow_base: bool, redraft: Option<&ResumeRedraft>) -> ResumeStudioClientCall {
-        todo!()
+    pub(crate) fn build_call(
+        &self,
+        key: &str,
+        allow_base: bool,
+        redraft: Option<&ResumeRedraft>,
+    ) -> ResumeStudioClientCall {
+        let mut flags: Vec<String> = Vec::new();
+        if allow_base {
+            flags.push("--allow-base".into());
+        }
+        flags.extend(redraft.map(ResumeRedraft::arguments).unwrap_or_default());
+        ResumeStudioClientCall::new("build", &[], flags, key, None, self.timeouts.build, true)
     }
 
     pub(crate) fn diff_call(&self, key: &str, from: i64, to: i64) -> ResumeStudioClientCall {
-        todo!()
+        let mut call = ResumeStudioClientCall::new("diff", &[], vec![], key, Some(from), self.timeouts.diff, false);
+        call.arguments.push(Self::version_argument(to));
+        call
     }
 
     pub(crate) fn current_call(&self, key: &str, version: i64) -> ResumeStudioClientCall {
-        todo!()
+        ResumeStudioClientCall::new("current", &[], vec![], key, Some(version), self.timeouts.current, false)
     }
 
     pub(crate) fn coverage_call(&self, key: &str, version: Option<i64>) -> ResumeStudioClientCall {
-        todo!()
+        ResumeStudioClientCall::new("coverage", &[], vec![], key, version, self.timeouts.coverage, false)
     }
 
     pub(crate) fn gaps_call(&self, key: &str, dry_run: bool) -> ResumeStudioClientCall {
-        todo!()
+        let flags: &[&str] = if dry_run { &["--dry-run"] } else { &[] };
+        ResumeStudioClientCall::new("gaps", flags, vec![], key, None, self.timeouts.gaps, false)
     }
 
     pub(crate) fn render_preview_call(&self, key: &str, edit: &[u8]) -> ResumeStudioClientCall {
-        todo!()
+        let mut call = ResumeStudioClientCall::new("render", &[], vec![], key, None, self.timeouts.render, false);
+        call.input = Some(edit.to_vec());
+        call
     }
 
     pub(crate) fn render_fit_call(&self, key: &str, edit: &[u8], from: Option<i64>) -> ResumeStudioClientCall {
-        todo!()
+        let from = from.map(|n| vec!["--from".to_owned(), Self::version_argument(n)]).unwrap_or_default();
+        let mut call =
+            ResumeStudioClientCall::new("render", &["--fit"], from, key, None, self.timeouts.render_fit, false);
+        call.input = Some(edit.to_vec());
+        call
     }
 
     pub(crate) fn show_call(&self, key: &str, version: Option<i64>, check: bool) -> ResumeStudioClientCall {
-        todo!()
+        let (flags, timeout): (&[&str], _) =
+            if check { (&[], self.timeouts.show) } else { (&["--no-check"], self.timeouts.show_stored) };
+        let mut call = ResumeStudioClientCall::new("show", flags, vec![], key, version, timeout, false);
+        call.max_bytes = Self::MAX_SHOW_BYTES;
+        call
     }
 
     pub(crate) fn use_call(&self, key: &str, version: i64) -> ResumeStudioClientCall {
-        todo!()
+        ResumeStudioClientCall::new("use", &[], vec![], key, Some(version), self.timeouts.r#use, false)
     }
 
     pub(crate) fn revalidate_call(&self, key: &str, version: i64) -> ResumeStudioClientCall {
-        todo!()
+        ResumeStudioClientCall::new("revalidate", &[], vec![], key, Some(version), self.timeouts.revalidate, false)
     }
 
     /// A key vani could not have issued, or one that would read as a flag, is never passed; nor is a
     /// version that is not `v1` to `v9999`.
     pub(crate) fn refuse_key(key: &str, version: Option<i64>) -> Option<ResumeFailure> {
-        todo!()
+        let control = |c: char| matches!(c.general_category(), GeneralCategory::Control | GeneralCategory::Format);
+        if key.is_empty() || key.len() > Self::MAX_KEY_BYTES || key.starts_with('-') || key.chars().any(control) {
+            return Some(failure("bad_request", "this posting's key is not one Vani issued"));
+        }
+        match version {
+            Some(v) if !(1..=9999).contains(&v) => {
+                Some(failure("bad_request", format!("v{v} is not a version (v1 to v9999)")))
+            }
+            _ => None,
+        }
     }
 
     // MARK: Verbs
 
     /// What a build would cost at most, and whether Opus can run. Asks no model and spends nothing.
     /// Blocks: call it off the main thread.
-    pub fn estimate(&self, key: &str, redraft: Option<&ResumeRedraft>, cancellation: Option<&Arc<CancelFlag>>) -> ResumeOutcome<ResumeDryRun> {
-        todo!()
+    pub fn estimate(
+        &self,
+        key: &str,
+        redraft: Option<&ResumeRedraft>,
+        cancellation: Option<&Arc<CancelFlag>>,
+    ) -> ResumeOutcome<ResumeDryRun> {
+        if let Some(refusal) = redraft.and_then(|r| Self::refuse_redraft(r, key)) {
+            return ResumeOutcome::Failure(refusal);
+        }
+        self.perform(key, self.estimate_call(key, redraft), cancellation)
     }
 
     /// Build a tailored version with Opus and save it. Spends. Blocks for up to 375 s. With
@@ -806,31 +924,82 @@ impl ResumeStudioClient {
         redraft: Option<&ResumeRedraft>,
         cancellation: Option<&Arc<CancelFlag>>,
     ) -> ResumeOutcome<ResumeSaved> {
-        todo!()
+        if let Some(redraft) = redraft {
+            if let Some(refusal) = Self::refuse_redraft(redraft, key) {
+                return ResumeOutcome::Failure(refusal);
+            }
+            if allow_base && redraft.keeps() {
+                return ResumeOutcome::Failure(failure(
+                    "config",
+                    "a scope or a lock cannot be combined with the base fallback: the base selection would not keep what was kept",
+                ));
+            }
+        }
+        self.perform(key, self.build_call(key, allow_base, redraft), cancellation)
     }
 
     /// What differs between two stored versions (`to` against `from`). Stored files only: no rkb, no model.
-    pub fn diff(&self, key: &str, from: i64, to: i64, cancellation: Option<&Arc<CancelFlag>>) -> ResumeOutcome<ResumeDiff> {
-        todo!()
+    pub fn diff(
+        &self,
+        key: &str,
+        from: i64,
+        to: i64,
+        cancellation: Option<&Arc<CancelFlag>>,
+    ) -> ResumeOutcome<ResumeDiff> {
+        if let Some(refusal) = Self::refuse_key(key, Some(from)).or_else(|| Self::refuse_key(key, Some(to))) {
+            return ResumeOutcome::Failure(refusal);
+        }
+        checked(self.perform(key, self.diff_call(key, from, to), cancellation), |d: &ResumeDiff| {
+            let answers = d.from.version == from && d.to.version == to && d.same == d.lists_are_empty();
+            (!answers).then(|| format!("vani's comparison does not describe v{from} and v{to}, or contradicts itself"))
+        })
     }
 
     /// Make a stored version the current one: what the Studio shows and the next redraft starts from. Nothing
     /// is deleted and the version in use does not change.
-    pub fn make_current(&self, key: &str, version: i64, cancellation: Option<&Arc<CancelFlag>>) -> ResumeOutcome<ResumeCurrentSet> {
-        todo!()
+    pub fn make_current(
+        &self,
+        key: &str,
+        version: i64,
+        cancellation: Option<&Arc<CancelFlag>>,
+    ) -> ResumeOutcome<ResumeCurrentSet> {
+        if let Some(refusal) = Self::refuse_key(key, Some(version)) {
+            return ResumeOutcome::Failure(refusal);
+        }
+        checked(self.perform(key, self.current_call(key, version), cancellation), |r: &ResumeCurrentSet| {
+            (r.version != version).then(|| format!("vani answered for v{}, not v{version}", r.version))
+        })
     }
 
     /// Which of the posting's keywords a version's bullets cover (the job's base selection when `version` is
     /// none and it has none). Reads the pool once; no model, nothing spent.
-    pub fn coverage(&self, key: &str, version: Option<i64>, cancellation: Option<&Arc<CancelFlag>>) -> ResumeOutcome<ResumeCoverage> {
-        todo!()
+    pub fn coverage(
+        &self,
+        key: &str,
+        version: Option<i64>,
+        cancellation: Option<&Arc<CancelFlag>>,
+    ) -> ResumeOutcome<ResumeCoverage> {
+        if let Some(refusal) = Self::refuse_key(key, version) {
+            return ResumeOutcome::Failure(refusal);
+        }
+        checked(self.perform(key, self.coverage_call(key, version), cancellation), |r: &ResumeCoverage| {
+            version.filter(|v| r.version != Some(*v)).map(|v| format!("vani measured another version than v{v}"))
+        })
     }
 
     /// Hand the terms no eligible bullet covers to the career session. `dry_run` says which terms and writes
     /// nothing; without it a line is appended to the hand-off file. A real write that comes back as a dry run
     /// (or the reverse) is refused as unreadable: one must never pass for the other.
     pub fn gaps(&self, key: &str, dry_run: bool, cancellation: Option<&Arc<CancelFlag>>) -> ResumeOutcome<ResumeGaps> {
-        todo!()
+        checked(self.perform(key, self.gaps_call(key, dry_run), cancellation), |r: &ResumeGaps| {
+            let why = match (dry_run, r.dry_run) {
+                (true, false) => "vani's reply is not a dry run",
+                (false, true) => "vani's reply says it was a dry run",
+                (true, true) if r.written => "vani's dry run says it wrote",
+                _ => return None,
+            };
+            Some(why.into())
+        })
     }
 
     /// What Go certainly refuses, refused here so nothing odd is put in an argument list: an instruction over
@@ -838,42 +1007,188 @@ impl ResumeStudioClient {
     /// characters or not one printable line, more than 16 locks, and a version outside v1 to v9999. Whether a
     /// name means a section or entry is Go's to say (`bad_scope`), as is the phone and email screen.
     pub(crate) fn refuse_redraft(redraft: &ResumeRedraft, key: &str) -> Option<ResumeFailure> {
-        todo!()
+        if let Some(refusal) = Self::refuse_key(key, Some(redraft.from)) {
+            return Some(refusal);
+        }
+        if let Some(problem) = redraft.instruction.as_deref().and_then(instruction_problem) {
+            return Some(failure("bad_instruction", problem));
+        }
+        names_problem(redraft.scope.as_deref(), &redraft.lock).map(|problem| failure("bad_scope", problem))
     }
 
     /// Render the owner's edit (JSON, at most 64 KiB) without fitting it: a page to look at, nothing saved.
-    pub fn render_preview(&self, key: &str, edit: &[u8], cancellation: Option<&Arc<CancelFlag>>) -> ResumeOutcome<ResumeRendered> {
-        todo!()
+    pub fn render_preview(
+        &self,
+        key: &str,
+        edit: &[u8],
+        cancellation: Option<&Arc<CancelFlag>>,
+    ) -> ResumeOutcome<ResumeRendered> {
+        if let Some(refusal) = Self::refuse_edit(edit) {
+            return ResumeOutcome::Failure(refusal);
+        }
+        self.perform(key, self.render_preview_call(key, edit), cancellation)
     }
 
     /// Render the owner's edit, fit it in Chrome and save it as a version made from `from` (default the
     /// current one). No model, so nothing is spent.
-    pub fn render_fit(&self, key: &str, edit: &[u8], from: Option<i64>, cancellation: Option<&Arc<CancelFlag>>) -> ResumeOutcome<ResumeSaved> {
-        todo!()
+    pub fn render_fit(
+        &self,
+        key: &str,
+        edit: &[u8],
+        from: Option<i64>,
+        cancellation: Option<&Arc<CancelFlag>>,
+    ) -> ResumeOutcome<ResumeSaved> {
+        if let Some(refusal) = Self::refuse_edit(edit).or_else(|| Self::refuse_key(key, from)) {
+            return ResumeOutcome::Failure(refusal);
+        }
+        self.perform(key, self.render_fit_call(key, edit, from), cancellation)
     }
 
     /// Every version of the job's resume. `check` false reads the stored files only (no fresh
     /// eligibility, no pool).
-    pub fn show(&self, key: &str, version: Option<i64>, check: bool, cancellation: Option<&Arc<CancelFlag>>) -> ResumeOutcome<ResumeShown> {
-        todo!()
+    pub fn show(
+        &self,
+        key: &str,
+        version: Option<i64>,
+        check: bool,
+        cancellation: Option<&Arc<CancelFlag>>,
+    ) -> ResumeOutcome<ResumeShown> {
+        if let Some(refusal) = Self::refuse_key(key, version) {
+            return ResumeOutcome::Failure(refusal);
+        }
+        self.perform(key, self.show_call(key, version, check), cancellation)
     }
 
     /// Check version `version` afresh and bind it for applying; a stale or unchecked one is refused.
     pub fn r#use(&self, key: &str, version: i64, cancellation: Option<&Arc<CancelFlag>>) -> ResumeOutcome<ResumeUsed> {
-        todo!()
+        if let Some(refusal) = Self::refuse_key(key, Some(version)) {
+            return ResumeOutcome::Failure(refusal);
+        }
+        self.perform(key, self.use_call(key, version), cancellation)
     }
 
     /// Drop what went stale from `version`, rebuild it with fit and save a "revalidated" version. No model.
-    pub fn revalidate(&self, key: &str, version: i64, cancellation: Option<&Arc<CancelFlag>>) -> ResumeOutcome<ResumeSaved> {
-        todo!()
+    pub fn revalidate(
+        &self,
+        key: &str,
+        version: i64,
+        cancellation: Option<&Arc<CancelFlag>>,
+    ) -> ResumeOutcome<ResumeSaved> {
+        if let Some(refusal) = Self::refuse_key(key, Some(version)) {
+            return ResumeOutcome::Failure(refusal);
+        }
+        self.perform(key, self.revalidate_call(key, version), cancellation)
     }
 
     pub(crate) fn refuse_edit(edit: &[u8]) -> Option<ResumeFailure> {
-        todo!()
+        match edit.len() {
+            0 => Some(failure("bad_edit", "the edit is empty")),
+            n if n > Self::MAX_EDIT_BYTES => {
+                Some(failure("bad_edit", format!("the edit is over {} KiB", Self::MAX_EDIT_BYTES >> 10)))
+            }
+            _ => None,
+        }
+    }
+
+    // MARK: Running and decoding
+
+    fn perform<T: DeserializeOwned>(
+        &self,
+        key: &str,
+        call: ResumeStudioClientCall,
+        cancellation: Option<&Arc<CancelFlag>>,
+    ) -> ResumeOutcome<T> {
+        if let Some(refusal) = Self::refuse_key(key, None) {
+            return ResumeOutcome::Failure(refusal);
+        }
+        let options = DraftRunnerInvokeOptions {
+            input: call.input.clone(),
+            timeout: Some(call.timeout),
+            uses_model: call.uses_model,
+            max_output_bytes: call.max_bytes,
+            extra_environment: BTreeMap::from([("VANI_NO_KEYCHAIN".to_owned(), "1".to_owned())]),
+            cancellation: cancellation.cloned(),
+            keep_cancelled_output: Some(Arc::new(DraftRunner::single_cancelled_object)),
+            ..Default::default()
+        };
+        match self.runner.invoke(&call.arguments, options) {
+            DraftRunnerInvocation::Failure(reply) if reply.code.as_deref() == Some("cancelled") => {
+                ResumeOutcome::Cancelled
+            }
+            DraftRunnerInvocation::Failure(reply) => ResumeOutcome::Failure(failure(
+                reply.code.unwrap_or_else(|| "provider".into()),
+                reply.error.unwrap_or_else(|| "vani could not be started".into()),
+            )),
+            DraftRunnerInvocation::Output(out) => Self::decode(&out, key, &call),
+        }
+    }
+
+    /// vani's reply, whatever its exit status: its `{"error","code"}` object when it wrote one (the
+    /// code, the cost of a paid failure and the verdict on a version are what the owner is shown),
+    /// else the success shape.
+    fn decode<T: DeserializeOwned>(
+        out: &VaniProcessOutcome,
+        key: &str,
+        call: &ResumeStudioClientCall,
+    ) -> ResumeOutcome<T> {
+        if out.truncated {
+            return ResumeOutcome::Failure(failure(
+                "too_large",
+                format!("vani's reply was larger than {} KB", call.max_bytes >> 10),
+            ));
+        }
+        let reply: Option<Value> = serde_json::from_slice(&out.stdout).ok();
+        let error = reply.as_ref().and_then(|v| ErrorReply::deserialize(v).ok());
+        if let Some(ErrorReply { error: Some(message), code, cost, attempt_recorded, eligibility }) = error {
+            let code = code.filter(|c| !c.is_empty()).unwrap_or_else(|| "unknown".into());
+            // vani ended itself on the SIGTERM this app sent: the owner's own stop, not an error...
+            // unless model turns were paid for, which the owner is told (the attempt is on record).
+            if code == "cancelled" && !cost.as_ref().is_some_and(ResumeCost::was_charged) {
+                return ResumeOutcome::Cancelled;
+            }
+            return ResumeOutcome::Failure(ResumeFailure::new(code, message, cost, attempt_recorded, eligibility));
+        }
+        if out.status == Some(0) {
+            return match reply.as_ref().and_then(|v| T::deserialize(v).ok()) {
+                Some(value) => {
+                    let named = reply.as_ref().and_then(|v| Named::deserialize(v).ok()).and_then(|n| n.key);
+                    if named.is_some_and(|k| k != key) {
+                        return ResumeOutcome::Failure(failure(
+                            "unreadable_reply",
+                            "vani answered for a different posting",
+                        ));
+                    }
+                    ResumeOutcome::Success(value)
+                }
+                None => {
+                    // Money spent is never hidden by a reply this app cannot read.
+                    let cost = error.and_then(|e| e.cost);
+                    ResumeOutcome::Failure(ResumeFailure::new(
+                        "unreadable_reply",
+                        "vani sent a reply this app cannot read",
+                        cost,
+                        false,
+                        None,
+                    ))
+                }
+            };
+        }
+        if call.uses_model
+            && let Some(refusal) = drafting::refusal(&out.stderr)
+        {
+            return ResumeOutcome::Failure(failure("account", refusal));
+        }
+        ResumeOutcome::Failure(failure(
+            vani_process::code(out),
+            vani_process::no_reply(
+                "vani jobs resume",
+                out,
+                "without a reply",
+                Some("this vani has no resume command; rebuild the app"),
+            ),
+        ))
     }
 }
-
-// MARK: Running and decoding
 
 /// vani's `{"error","code"}` reply, whatever its exit status.
 struct ErrorReply {
@@ -906,3 +1221,6 @@ impl WireStruct for Named {
         Ok(Self { key: c.optional("key")? })
     }
 }
+
+#[cfg(test)]
+pub(crate) mod tests;

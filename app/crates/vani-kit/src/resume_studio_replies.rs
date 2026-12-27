@@ -16,6 +16,7 @@
 use serde::Serialize;
 use time::OffsetDateTime;
 
+use crate::resume_edit::same_ignoring_case;
 use crate::wire::{WireError, WireObject, WireStruct, wire_struct};
 
 wire_struct!(ResumeDiff);
@@ -64,7 +65,15 @@ impl ResumeRedraft {
 
     /// The flags, in the `--flag=value` form so a value that starts with a dash is never read as a flag.
     pub(crate) fn arguments(&self) -> Vec<String> {
-        todo!()
+        let mut out = vec![format!("--from=v{}", self.from)];
+        if let Some(scope) = self.scope.as_deref().filter(|s| !s.is_empty()) {
+            out.push(format!("--scope={scope}"));
+        }
+        out.extend(self.lock.iter().map(|l| format!("--lock={l}")));
+        if let Some(text) = self.trimmed_instruction() {
+            out.push(format!("--instruction={text}"));
+        }
+        out
     }
 }
 
@@ -132,7 +141,12 @@ pub struct ResumeDiffBulletAt {
 
 impl WireStruct for ResumeDiffBulletAt {
     fn from_wire(c: &WireObject) -> Result<Self, WireError> {
-        Ok(Self { id: c.required("id")?, section: c.required("section")?, entry: c.optional("entry")?, index: c.required("index")? })
+        Ok(Self {
+            id: c.required("id")?,
+            section: c.required("section")?,
+            entry: c.optional("entry")?,
+            index: c.required("index")?,
+        })
     }
 }
 
@@ -159,7 +173,11 @@ pub struct ResumeDiffBullets {
 
 impl WireStruct for ResumeDiffBullets {
     fn from_wire(c: &WireObject) -> Result<Self, WireError> {
-        Ok(Self { added: c.required_list("added")?, removed: c.required_list("removed")?, moved: c.required_list("moved")? })
+        Ok(Self {
+            added: c.required_list("added")?,
+            removed: c.required_list("removed")?,
+            moved: c.required_list("moved")?,
+        })
     }
 }
 
@@ -173,7 +191,12 @@ pub struct ResumeDiffOverride {
 
 impl WireStruct for ResumeDiffOverride {
     fn from_wire(c: &WireObject) -> Result<Self, WireError> {
-        Ok(Self { entry: c.required("entry")?, field: c.required("field")?, from: c.required("from")?, to: c.required("to")? })
+        Ok(Self {
+            entry: c.required("entry")?,
+            field: c.required("field")?,
+            from: c.required("from")?,
+            to: c.required("to")?,
+        })
     }
 }
 
@@ -362,7 +385,7 @@ impl ResumeCoverage {
 
     /// Missed terms a swap could fix: the bank has a bullet for them.
     pub fn swappable(&self) -> Vec<String> {
-        todo!()
+        self.miss.iter().filter(|m| !self.uncovered.iter().any(|u| same_ignoring_case(u, m))).cloned().collect()
     }
 }
 
@@ -399,3 +422,6 @@ impl WireStruct for ResumeGaps {
         })
     }
 }
+
+#[cfg(test)]
+mod tests;

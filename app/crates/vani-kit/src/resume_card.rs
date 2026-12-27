@@ -9,8 +9,8 @@ use serde::Serialize;
 
 use crate::jobs::Job;
 use crate::resume_studio::ResumeVersion;
+use crate::resume_studio_words::{self as words, ResumeCheckLevel, ResumeCheckWord, ResumeOffer};
 use crate::wire::{WireError, WireObject, WireStruct, wire_struct};
-use crate::resume_studio_words::{ResumeCheckWord, ResumeOffer};
 
 wire_struct!(ResumeSummary);
 
@@ -72,7 +72,12 @@ impl ResumeKnowledge {
     /// `detail` is the job as `jobs show` returned it, when it is this job's; `job` is what the pane was
     /// handed (the detail, or the list's row before it); `detail_failed` is that the detail read failed.
     pub fn of(detail: Option<&Job>, job: &Job, detail_failed: bool) -> Self {
-        todo!()
+        match (detail, job.resume()) {
+            (Some(detail), _) => Self::Known(detail.resume()),
+            (None, Some(carried)) => Self::Known(Some(carried)),
+            (None, None) if detail_failed => Self::Failed,
+            (None, None) => Self::Loading,
+        }
     }
 
     pub fn summary(&self) -> Option<&ResumeSummary> {
@@ -123,22 +128,117 @@ pub struct ResumeCard {
 }
 
 pub fn card(summary: Option<&ResumeSummary>) -> ResumeCard {
-    todo!()
+    let empty = |kind| ResumeCard {
+        kind,
+        headline: None,
+        eligibility: None,
+        fit: None,
+        source_text: None,
+        used_line: None,
+        r#use: ResumeUseAction::None,
+        versions: 0,
+        used_version: 0,
+        current_version: 0,
+    };
+    let Some(s) = summary else {
+        return empty(ResumeCardKind::None);
+    };
+    if let Some(error) = s.error.as_deref() {
+        let said = match error {
+            "unsupported" => {
+                "This job's saved resumes were written by a newer Vani than this one can read. Nothing was changed."
+            }
+            "unreadable" => {
+                "This job's saved resumes could not be read; the folder may be damaged. Nothing was changed. This is not the same as having none."
+            }
+            _ => {
+                "Vani's report of this job's saved resumes could not be read by this app. This is not the same as having none."
+            }
+        };
+        return empty(ResumeCardKind::Unreadable(said.into()));
+    }
+    if s.versions <= 0 && s.current <= 0 && s.used <= 0 {
+        return empty(ResumeCardKind::None);
+    }
+    let mut card = ResumeCard {
+        versions: s.versions,
+        used_version: s.used,
+        current_version: s.current,
+        ..empty(ResumeCardKind::Ready)
+    };
+    if s.current > 0 {
+        card.headline = Some(format!("v{} · {}", s.current, words::pages_phrase(s.pages)));
+        card.eligibility = Some(words::eligibility(s.eligibility.as_deref(), false));
+        card.fit = Some(words::fit(s.fit.as_deref()));
+        card.source_text = Some(words::source(s.source.as_deref()));
+    }
+    card.used_line = match (s.used, s.current) {
+        (0, _) => None,
+        (u, c) if u == c || c == 0 => Some(format!("v{u} is in use for this job.")),
+        (u, c) => Some(format!("v{u} is in use; v{c} is the current version.")),
+    };
+    card.r#use = use_action(s);
+    card
 }
 
 /// Whether the current version can be used, from what was recorded when it was built.
 pub fn use_action(s: &ResumeSummary) -> ResumeUseAction {
-    todo!()
+    let version = s.current;
+    if version <= 0 {
+        return ResumeUseAction::None;
+    }
+    if s.used == version {
+        return ResumeUseAction::InUse { version };
+    }
+    let blocked = |reason: String, offer| ResumeUseAction::Blocked { version, reason, offer };
+    let eligibility = words::eligibility(s.eligibility.as_deref(), false);
+    if eligibility.level != ResumeCheckLevel::Ok {
+        // Stale, not checked, or a state this app does not know: Revalidate re-checks it against the bank.
+        return blocked(eligibility.long, ResumeOffer::Revalidate);
+    }
+    let fit = words::fit(s.fit.as_deref());
+    if !matches!(fit.level, ResumeCheckLevel::Ok | ResumeCheckLevel::Caution) {
+        return blocked(fit.long, ResumeOffer::BuildAgain);
+    }
+    if s.pages <= 0 {
+        return blocked(
+            "This version was never fitted to pages, so it has no PDF to use.".into(),
+            ResumeOffer::BuildAgain,
+        );
+    }
+    ResumeUseAction::Available { version }
 }
 
 /// Whether a version just saved (a build or a revalidation) can be used, from the states it was saved with.
 /// Its `used` is whether it is the one in use now (false for a version just made).
 pub fn use_action_for_saved(v: &ResumeVersion, in_use: bool) -> ResumeUseAction {
-    todo!()
+    use_action(&ResumeSummary {
+        current: v.version,
+        used: if in_use { v.version } else { 0 },
+        versions: 1,
+        pages: v.pages,
+        fit: Some(v.checks.fit.clone()),
+        eligibility: Some(v.checks.eligibility.clone()),
+        source: Some(v.source.clone()),
+        error: None,
+    })
 }
 
 /// The Apply kit's step 2 line about the tailored resume; none when the job has none (the step then says
 /// only what the browsers' own copy says).
 pub fn apply_kit_line(summary: Option<&ResumeSummary>, browser_copy: bool) -> Option<String> {
-    todo!()
+    let s = summary.filter(|s| s.error.is_none())?;
+    match (s.used, s.current) {
+        (used, _) if used > 0 && browser_copy => {
+            Some(format!("Tailored resume v{used} is the one attached for this job."))
+        }
+        (used, _) if used > 0 => Some(format!(
+            "v{used} is marked in use, but the browsers have no saved copy of its PDF. Use it again to save one."
+        )),
+        (_, current) if current > 0 => Some(format!("A tailored resume (v{current}) is built but not in use yet.")),
+        _ => None,
+    }
 }
+
+#[cfg(test)]
+mod tests;
