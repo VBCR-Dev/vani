@@ -19,6 +19,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
+      app_ci: ${{ steps.filter.outputs.app_ci }}
       extension_ci: ${{ steps.filter.outputs.extension_ci }}
       fresh_install: ${{ steps.filter.outputs.fresh_install }}
       go_quality: ${{ steps.filter.outputs.go_quality }}
@@ -47,6 +48,11 @@ jobs:
 
   # Caller ids carry a call- prefix: a skipped caller reports success under its own id, which must never
   # match the name of a check that used to be required (fresh-install, macos-swift-ci, ...).
+  call-app-ci:
+    needs: changes
+    if: needs.changes.outputs.app_ci == 'true'
+    uses: ./.github/workflows/app-ci.yml
+
   call-extension-ci:
     needs: changes
     if: needs.changes.outputs.extension_ci == 'true'
@@ -79,6 +85,7 @@ jobs:
     timeout-minutes: 5
     needs:
       - changes
+      - call-app-ci
       - call-extension-ci
       - call-fresh-install
       - call-go-quality

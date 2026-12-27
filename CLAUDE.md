@@ -19,7 +19,11 @@ Root `./...` does not reach a nested module; `scripts/test.sh` tests both separa
 is set up with `scripts/bootstrap.sh` (siblings pinned in `scripts/deps.lock`), and
 `.github/workflows/fresh-install.yml` checks that on Linux and macOS (Go suite only);
 `.github/workflows/macos-swift-ci.yml` runs the unsigned macOS Swift package tests on `macos-latest`
-(run locally via `scripts/test.sh --suite swift`). All three
+(run locally via `scripts/test.sh --suite swift`). The Rust desktop app is `app/` (GPUI; contract, commands and
+decisions in `app/PORTING.md`): `app/crates/vani-kit` is the logic, `vani-apply` the window, `app/engine` the gusset
+archive `vani app` links (`app/scripts/build.sh`; Go tag `vaniapp`), and `app/scripts/shot.sh` takes pictures of it on
+demo data. `.github/workflows/app-ci.yml` tests it. `macos/` stays until the port is checked on a Mac: a change to a
+shared file format or a wire contract goes into both. All three Go
 modules target the same Go release as `go.mod`. No personal data in `rkb/`: fixtures and the
 `rkb/examples` sample stay synthetic, and owner vocabulary lives in config, never compiled in.
 

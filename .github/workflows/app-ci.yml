@@ -1,0 +1,103 @@
+# Hosted CI for the Rust desktop app (app/): its tests on Linux and macOS, the program that vani hosts through
+# gusset (app/scripts/build.sh) on both, and a Windows build, where the app runs on its own and gusset has no
+# port. The tests run a real vani on invented demo data. No model is called and there is no secret.
+name: app-ci
+
+# No pull_request trigger here: a job skipped by `if:` reports success, so a standalone PR run could turn a
+# required check green without running. Pull requests reach this through ci-gate.yml (paths: .github/ci-paths.json).
+on:
+  push:
+    branches: [main]
+  workflow_call:
+  schedule:
+    - cron: "0 7 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: app-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  RUST_VERSION: "1.100.1"
+  VANI_NO_KEYCHAIN: "1"
+  GOTOOLCHAIN: local
+
+jobs:
+  app-tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Install the pinned Rust
+        run: rustup toolchain install "$RUST_VERSION" --profile minimal && rustup default "$RUST_VERSION"
+
+      - name: Install the window's system libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev pkg-config
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            app/target
+          key: app-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ hashFiles('app/Cargo.lock', 'app/engine/Cargo.lock') }}
+
+      - name: Bootstrap Go siblings, build vani, seed the demo
+        run: |
+          export VANI_CONFIG="$RUNNER_TEMP/vani/config.json" VANI_STATE_DIR="$RUNNER_TEMP/vani/state"
+          scripts/bootstrap.sh
+          go build -o "$RUNNER_TEMP/vani-demo" ./cmd/vani-demo
+          "$RUNNER_TEMP/vani-demo" setup --root "$RUNNER_TEMP/demo" --vani "$PWD/build/vani"
+
+      # A contract test that finds no vani or no demo says SKIPPED and returns; here both exist, so that is a failure.
+      - name: Tests
+        run: |
+          set -o pipefail
+          export VANI_TEST_BINARY="$PWD/build/vani" VANI_TEST_DEMO="$RUNNER_TEMP/demo"
+          cargo test --locked --manifest-path app/Cargo.toml --workspace -- --show-output | tee "$RUNNER_TEMP/app-tests.log"
+          if grep -n 'SKIPPED' "$RUNNER_TEMP/app-tests.log"; then
+            echo "a test did not run" >&2
+            exit 1
+          fi
+
+      - name: The app hosted by vani through gusset
+        run: app/scripts/build.sh --debug --test
+
+  # Compiles everything, the tests included, and runs none: most tests stand on shell scripts Windows has not got.
+  app-windows-build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the pinned Rust
+        shell: bash
+        run: rustup toolchain install "$RUST_VERSION" --profile minimal && rustup default "$RUST_VERSION"
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            app/target
+          key: app-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ hashFiles('app/Cargo.lock') }}
+
+      - name: Build the app and its tests
+        run: cargo test --locked --manifest-path app/Cargo.toml --workspace --no-run

@@ -1,4 +1,14 @@
 {
+  "app_ci": [
+    "app/**",
+    "cmd/vani/**",
+    "cmd/vani-demo/**",
+    "go.mod",
+    "go.sum",
+    "scripts/bootstrap.sh",
+    "scripts/deps.lock",
+    ".github/workflows/app-ci.yml"
+  ],
   "extension_ci": [
     "extension/**",
     "docs/privacy-data-flows.json",
