@@ -7,8 +7,14 @@ use std::time::Duration;
 use serde::Deserialize;
 
 use crate::bank_validator::BankError;
-use crate::drafting::{ServiceKeyLookup, candidates, generic_password, locate};
+use crate::demo_mode::DemoMode;
+use crate::drafting::{
+    DraftRunner, ServiceKeyLookup, candidates, exec_arguments, generic_password, is_valid_name, json_object, locate,
+    refusal,
+};
 use crate::model_switch::{ModelChoicesLLMModel, ModelChoicesLLMProvider, null_default};
+use crate::provider_draft::folded;
+use crate::vani_process;
 
 /// What a provider says it serves now, as `vani config models --catalog` replies.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -27,8 +33,15 @@ impl ModelCatalog {
 
     /// The models whose id or label holds every word of `query`, in the provider's order.
     pub fn matching(&self, query: &str) -> Vec<ModelChoicesLLMModel> {
-        let _ = query;
-        todo!()
+        let words: Vec<String> = query.split_whitespace().map(folded).collect();
+        self.models
+            .iter()
+            .filter(|m| {
+                let (id, label) = (folded(&m.id), folded(&m.label));
+                words.iter().all(|w| id.contains(w) || label.contains(w))
+            })
+            .cloned()
+            .collect()
     }
 }
 
@@ -87,7 +100,64 @@ impl ModelCatalogClient {
     }
 
     pub fn load(&self, provider: &ModelChoicesLLMProvider) -> Result<ModelCatalog, BankError> {
-        let _ = provider;
-        todo!()
+        let refused = |why: String| Err(BankError::new(why, None));
+        let arguments: Vec<String> = ["config", "models", "--catalog", &provider.id].map(str::to_owned).into();
+        let demo = DemoMode::root();
+        let mut environment =
+            vani_process::environment(self.config_path.as_deref(), self.state_dir.as_deref(), None, demo);
+        environment.insert("VANI_NO_KEYCHAIN".into(), "1".into()); // this app is the one Keychain reader for a vani it starts
+        let (mut program, mut argv) = (self.vani_binary.as_path(), arguments.clone());
+        if demo.is_some() {
+            // The shim answers from its own list; no account and no key are looked up.
+        } else if provider.uses_anthropic_account() {
+            let Some(launcher) = &self.launcher else {
+                return refused("Listing Claude models needs anthropic-account, which is not installed. You can still type a model ID.".into());
+            };
+            let account = self.account.as_deref();
+            if account.is_some_and(|a| !a.is_empty() && !is_valid_name(a)) {
+                return refused("The saved Anthropic account name is not valid; choose one in Settings".into());
+            }
+            program = launcher;
+            argv = exec_arguments(account, &self.vani_binary, &arguments);
+        } else if provider.list_needs_key()
+            && let Some(variable) = provider.key_envs.first()
+        {
+            let (read, service) = (self.key.clone(), provider.keychain_service.clone());
+            let key = DraftRunner::bounded(Arc::new(move || read(&service)), self.timeout)?;
+            let Some(key) = key.filter(|k| !k.trim().is_empty()) else {
+                return refused(format!(
+                    "Save an API key for {} to list its models. You can still type a model ID.",
+                    provider.label
+                ));
+            };
+            environment.insert(variable.clone(), key);
+        }
+        let out =
+            vani_process::run(program, &argv, &environment, None, self.timeout, Self::MAX_OUTPUT_BYTES, None, None);
+        if let Some(launch_error) = out.launch_error {
+            return refused(launch_error);
+        }
+        if out.timed_out {
+            return refused(format!(
+                "{} did not send its model list within {} s",
+                provider.label,
+                self.timeout.as_secs()
+            ));
+        }
+        if out.truncated {
+            return Err(vani_process::too_large(Self::MAX_OUTPUT_BYTES));
+        }
+        if let Some(error) = json_object(&out.stdout).and_then(|o| o.get("error")?.as_str().map(str::to_owned)) {
+            return refused(error);
+        }
+        match serde_json::from_slice(&out.stdout) {
+            Ok(catalog) if out.status == Some(0) => Ok(catalog),
+            _ => refused(
+                refusal(&out.stderr).unwrap_or_else(|| format!("vani could not list {}'s models", provider.label)),
+            ),
+        }
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -1,7 +1,10 @@
 //! Port of `macos/Sources/VaniApplyKit/DraftSettings.swift`, with the clients other Swift files add
 //! to `DraftSettings` in extensions.
 
+use std::fs::{File, OpenOptions};
+use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -10,18 +13,29 @@ use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
 
+use crate::bank_store::{PathProbeLeaf, is_absent, leaf};
 use crate::bank_validator::BankError;
-use crate::contacts::JarvisLocationState;
-use crate::diagnostic_bundle::DiagnosticBundleBackend;
-use crate::drafting::{DraftReply, DraftRunner, DraftRunnerKeySource, KeyLookup};
+use crate::contacts::{JarvisLocation, JarvisLocationState};
+use crate::demo_mode::DemoMode;
+use crate::diagnostic_bundle::{
+    DiagnosticBundleBackend, DiagnosticBundleClient, DiagnosticBundleClientOptions, RefusingDiagnosticBundleBackend,
+};
+use crate::drafting::{
+    DraftReply, DraftRunner, DraftRunnerKeySource, DraftRunnerOptions, KeyLookup, is_valid_name,
+};
 use crate::exclusions::ExclusionsClient;
-use crate::job_applied::JobsBackend;
-use crate::jobs::JobsClient;
+use crate::job_applied::{JobsBackend, RefusingJobsBackend};
+use crate::jobs::{JobsClient, JobsClientOptions};
+use crate::jobs_serve::JobsServeClient;
 use crate::model_catalog::{ModelCatalogClient, ModelCatalogClientOptions};
 use crate::model_switch::ModelSwitchClient;
 use crate::motivation_notes::MotivationNotesClient;
-use crate::similar_labels::SimilarBackend;
+use crate::similar_labels::{
+    PROCESS_SECONDS, RefusingSimilarBackend, SimilarBackend, SimilarLabels, SimilarLabelsOptions,
+};
+use crate::similar_resident::SimilarResident;
 use crate::target_summary::{TargetSummaryClient, TargetSummaryClientOptions};
+use crate::vani_process::process_environment;
 
 /// Where `vani draft` finds Vani's config and state, and which Anthropic
 /// account (Console organisation) anthropic-account launches it with. Kept
@@ -234,19 +248,85 @@ impl DraftSettings {
     /// A missing file is the defaults (nothing was ever saved). A file that is present but cannot
     /// be read or decoded is a `DraftSettingsLoadError`. A regular file over `MAX_FILE_BYTES` is refused before it is read.
     pub fn load(directory: &Path) -> Result<DraftSettings, DraftSettingsLoadError> {
-        let _ = directory;
-        todo!()
+        let refuse = |reason: String| Err(DraftSettingsLoadError { reason });
+        let too_large = || refuse(format!("larger than {} bytes", Self::MAX_FILE_BYTES));
+        let file = Self::url(directory);
+        match leaf(&file) {
+            PathProbeLeaf::Absent => return Ok(DraftSettings::default()),
+            PathProbeLeaf::DanglingLink => return refuse("cannot be read (a link to a missing file)".into()),
+            PathProbeLeaf::NotRegular | PathProbeLeaf::Unavailable => return refuse("cannot be read".into()),
+            PathProbeLeaf::Regular(bytes) if bytes > Self::MAX_FILE_BYTES as i64 => return too_large(),
+            PathProbeLeaf::Regular(_) => {}
+        }
+        let data = match read_up_to(&file, Self::MAX_FILE_BYTES) {
+            Ok(Some(data)) => data,
+            Ok(None) => return too_large(),
+            // Only a path lstat reports as absent is "never saved"; a dangling symlink is present but unreadable.
+            Err(e) if e.kind() == ErrorKind::NotFound && is_absent(&file) => return Ok(DraftSettings::default()),
+            Err(e) => return refuse(format!("cannot be read ({e})")),
+        };
+        serde_json::from_slice(&data).or_else(|_| refuse("not valid settings JSON".into()))
     }
 
     /// Paths must be absolute (or empty for the default). The account is
     /// trimmed and must be a name anthropic-account accepts (or empty).
     pub fn validated(&self) -> Result<DraftSettings, BankError> {
-        todo!()
+        for (name, path) in [("Vani config", &self.vani_config), ("Vani state folder", &self.vani_state_dir)] {
+            if !path.is_empty() && (!Path::new(path).is_absolute() || path.contains('\0') || path.len() > 1024) {
+                return Err(BankError::new(format!("{name} must be an absolute path"), None));
+            }
+        }
+        let mut out = self.clone();
+        if self.jobs_half_life_days.is_some_and(|days| Self::usable_half_life(days).is_none()) {
+            let why = format!(
+                "Freshness half-life must be more than 0 and at most {} days",
+                JobsClient::MAX_HALF_LIFE_DAYS
+            );
+            return Err(BankError::new(why, None));
+        }
+        if self.vani_config.is_empty() {
+            out.vani_config_bookmark = None;
+        }
+        if self.vani_state_dir.is_empty() {
+            out.vani_state_dir_bookmark = None;
+        }
+        out.anthropic_account = self.anthropic_account.trim().to_owned();
+        if !out.anthropic_account.is_empty() && !is_valid_name(&out.anthropic_account) {
+            let why = "Anthropic account must be a name from anthropic-account list (letters, digits, . _ -)";
+            return Err(BankError::new(why, None));
+        }
+        Ok(out)
     }
 
     pub fn save(&self, directory: &Path) -> Result<(), BankError> {
-        let _ = directory;
-        todo!()
+        let failed = |what: &str, e: std::io::Error| BankError::new(format!("cannot {what}: {e}"), None);
+        let data = serde_json::to_vec(&self.validated()?)
+            .map_err(|e| BankError::new(format!("cannot write draft settings: {e}"), None))?;
+        make_private_directory(directory).map_err(|e| failed("write draft settings", e))?;
+        let temporary = directory.join(format!(".draft-settings.{}.tmp", unique_suffix()));
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let mut file = options.open(&temporary).map_err(|e| failed("write draft settings", e))?;
+        let written = file
+            .write_all(&data)
+            .map_err(|e| failed("write draft settings", e))
+            .and_then(|()| sync(&file).map_err(|e| failed("sync draft settings temp file", e)));
+        drop(file);
+        let replaced = written.and_then(|()| {
+            std::fs::rename(&temporary, Self::url(directory)).map_err(|e| failed("replace draft settings", e))
+        });
+        if replaced.is_err() {
+            let _ = std::fs::remove_file(&temporary);
+            return replaced;
+        }
+        // The rename reaches the disk with the folder; the settings are already in place without it.
+        #[cfg(unix)]
+        if let Ok(folder) = File::open(directory) {
+            let _ = sync(&folder);
+        }
+        Ok(())
     }
 
     /// The config and state folder vani is run with (`None`: vani's default).
@@ -257,8 +337,22 @@ impl DraftSettings {
     /// `vani jobs` with the same config and state folder as drafting, so the app's Jobs
     /// tab, the Chrome host and the agent all read and write one set of marks. It reads no key.
     pub fn jobs_client(&self, vani_binary: &Path, options: DraftSettingsJobsClientOptions) -> JobsClient {
-        let _ = (vani_binary, options);
-        todo!()
+        let (config_path, state_dir) = self.jobs_paths();
+        let serve = options.resident.then(|| {
+            JobsServeClient::shared(vani_binary, config_path.as_deref(), state_dir.as_deref(), options.find_only)
+        });
+        JobsClient::new(
+            vani_binary.to_path_buf(),
+            JobsClientOptions {
+                config_path,
+                state_dir,
+                half_life_days: self.jobs_half_life_days,
+                timeout: options.timeout,
+                export_timeout: Some(options.export_timeout),
+                serve,
+                jarvis: options.jarvis,
+            },
+        )
     }
 
     /// A runner for `vani_binary` with these paths and this account. Pass
@@ -274,15 +368,33 @@ impl DraftSettings {
         decision_key: Option<KeyLookup>,
         jarvis: JarvisLocationState,
     ) -> DraftRunner {
-        let _ = (vani_binary, keys, keychain_timeout, decision_key, jarvis);
-        todo!()
+        let (config_path, state_dir) = self.jobs_paths();
+        DraftRunner::new(
+            vani_binary,
+            DraftRunnerOptions {
+                config_path,
+                state_dir,
+                keys,
+                account: non_empty(&self.anthropic_account),
+                keychain_timeout,
+                decision_key,
+                jarvis,
+                ..Default::default()
+            },
+        )
     }
 
     /// The runner for the settings saved in `directory`. When the file is present but unreadable
     /// the runner refuses every launch with code "settings" and the reason.
     pub fn runner_loading_from(directory: &Path, vani_binary: &Path, keys: DraftRunnerKeySource) -> DraftRunner {
-        let _ = (directory, vani_binary, keys);
-        todo!()
+        let jarvis = saved_jarvis(directory);
+        match Self::load(directory) {
+            Ok(settings) => settings.runner(vani_binary, keys, DraftRunner::KEYCHAIN_TIMEOUT, None, jarvis),
+            Err(e) => DraftRunner::new(
+                vani_binary,
+                DraftRunnerOptions { keys, jarvis, refusal: Some(e.reply()), ..Default::default() },
+            ),
+        }
     }
 
     /// The `similar` backend (`vani answers similar`) for the settings saved in `directory`, with the same config and state
@@ -300,8 +412,26 @@ impl DraftSettings {
         resident: bool,
         stored: Option<&Value>,
     ) -> Arc<dyn SimilarBackend> {
-        let _ = (directory, vani_binary, resident, stored);
-        todo!()
+        let settings = match Self::load(directory) {
+            Ok(settings) => settings,
+            Err(e) => {
+                let reason = format!("the app's settings could not be read: {e}");
+                return Arc::new(RefusingSimilarBackend { reason });
+            }
+        };
+        let (config_path, state_dir) = settings.jobs_paths();
+        let mut kept = None;
+        if resident {
+            if SimilarResident::is_enabled(stored) {
+                kept = SimilarResident::shared(vani_binary, config_path.as_deref(), state_dir.as_deref());
+            } else {
+                SimilarResident::stop_shared(false, false);
+            }
+        }
+        Arc::new(SimilarLabels::new(
+            vani_binary.to_path_buf(),
+            SimilarLabelsOptions { config_path, state_dir, timeout: PROCESS_SECONDS, resident: kept },
+        ))
     }
 
     /// The Jobs backend for the settings saved in `directory`; with an unreadable file every call
@@ -314,8 +444,15 @@ impl DraftSettings {
         resident: bool,
         find_only: bool,
     ) -> Arc<dyn JobsBackend> {
-        let _ = (directory, vani_binary, timeout, resident, find_only);
-        todo!()
+        match Self::load(directory) {
+            Ok(settings) => {
+                let jarvis = saved_jarvis(directory);
+                let options =
+                    DraftSettingsJobsClientOptions { timeout, resident, find_only, jarvis, ..Default::default() };
+                Arc::new(settings.jobs_client(vani_binary, options))
+            }
+            Err(e) => Arc::new(RefusingJobsBackend { error: BankError::new(e.to_string(), None) }),
+        }
     }
 
     /// The diagnostic bundle backend (`vani support bundle --diagnostic-stdin --json`) for the
@@ -326,8 +463,20 @@ impl DraftSettings {
         vani_binary: &Path,
         timeout: Duration,
     ) -> Arc<dyn DiagnosticBundleBackend> {
-        let _ = (directory, vani_binary, timeout);
-        todo!()
+        match Self::load(directory) {
+            Ok(settings) => {
+                let (config_path, state_dir) = settings.jobs_paths();
+                let jarvis = saved_jarvis(directory);
+                Arc::new(DiagnosticBundleClient::new(
+                    vani_binary.to_path_buf(),
+                    DiagnosticBundleClientOptions { config_path, state_dir, timeout, jarvis },
+                ))
+            }
+            Err(e) => Arc::new(RefusingDiagnosticBundleBackend::new(BankError::new(
+                e.to_string(),
+                Some(DraftSettingsLoadError::CODE.into()),
+            ))),
+        }
     }
 
     // MARK: the clients of the same config
@@ -370,6 +519,53 @@ impl DraftSettings {
     }
 }
 
+/// The Jarvis configuration saved beside the settings in `directory`.
+fn saved_jarvis(directory: &Path) -> JarvisLocationState {
+    JarvisLocation::load(directory, &process_environment(), DemoMode::root())
+}
+
+/// The whole file, or `None` when it holds more than `max` bytes.
+pub(crate) fn read_up_to(file: &Path, max: usize) -> std::io::Result<Option<Vec<u8>>> {
+    let mut data = Vec::new();
+    File::open(file)?.take(max as u64 + 1).read_to_end(&mut data)?;
+    Ok((data.len() <= max).then_some(data))
+}
+
+/// `directory`, made when absent, readable by this user only.
+fn make_private_directory(directory: &Path) -> std::io::Result<()> {
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(directory)?;
+    // One that was already there may be wider; it may also be another's to change.
+    #[cfg(unix)]
+    let _ = std::fs::set_permissions(directory, std::os::unix::fs::PermissionsExt::from_mode(0o700));
+    Ok(())
+}
+
+/// What tells this process's temporary files apart, and from another's.
+fn unique_suffix() -> String {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    format!("{}-{now}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed))
+}
+
+/// Everything written to `file` on the disk itself (`F_FULLFSYNC` on macOS), or on the drive where a
+/// volume does not offer that.
+fn sync(file: &File) -> std::io::Result<()> {
+    let synced = file.sync_all();
+    #[cfg(unix)]
+    let synced = synced.or_else(|e| {
+        // SAFETY: the descriptor is `file`'s, open for the whole call.
+        if unsafe { libc::fsync(std::os::fd::AsRawFd::as_raw_fd(file)) } == 0 { Ok(()) } else { Err(e) }
+    });
+    synced
+}
+
 fn non_empty(s: &str) -> Option<String> {
     (!s.is_empty()).then(|| s.to_owned())
 }
+
+#[cfg(test)]
+mod tests;

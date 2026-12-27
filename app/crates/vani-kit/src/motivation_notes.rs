@@ -3,17 +3,25 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use serde::Deserialize;
+use crate::vani_process;
+use crate::wire::{WireError, WireObject, WireStruct, wire_struct};
 
 /// The owner's motivation notes (`motivation_notes` in Vani's config), read and
 /// saved through `vani config motivation`. Vani owns the cap and the checks and
 /// writes the config; the app only shows what it replies.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MotivationNotes {
-    #[serde(rename = "motivation_notes")]
     pub text: String,
     /// Vani's cap, in bytes after whitespace collapse.
     pub max_bytes: i64,
+}
+
+wire_struct!(MotivationNotes);
+
+impl WireStruct for MotivationNotes {
+    fn from_wire(c: &WireObject) -> Result<Self, WireError> {
+        Ok(Self { text: c.required("motivation_notes")?, max_bytes: c.required("max_bytes")? })
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -38,14 +46,30 @@ impl MotivationNotesClient {
     }
 
     pub fn load(&self) -> anyhow::Result<MotivationNotes> {
-        todo!()
+        self.call(&["config", "motivation"], None)
     }
 
     /// Replace the notes; empty clears them. Vani validates the whole config
     /// before it writes, so a refused note (too long included) leaves the file
     /// as it was.
     pub fn save(&self, text: &str) -> anyhow::Result<MotivationNotes> {
-        let _ = text;
-        todo!()
+        self.call(&["config", "motivation", "--set"], Some(text))
+    }
+
+    fn call(&self, args: &[&str], input: Option<&str>) -> anyhow::Result<MotivationNotes> {
+        vani_process::call(
+            &self.vani_binary,
+            args,
+            self.config_path.as_deref(),
+            self.state_dir.as_deref(),
+            input.map(str::as_bytes),
+            self.timeout,
+            Self::MAX_OUTPUT_BYTES,
+            "this vani is too old for motivation notes; rebuild the app",
+            None,
+        )
     }
 }
+
+#[cfg(test)]
+mod tests;

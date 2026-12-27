@@ -3,13 +3,18 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+use serde::de::Error as _;
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde_json::Value;
+use url::{Host, Url};
 
 use crate::bank_validator::BankError;
 use crate::drafting::{
     GEMINI_SERVICE, ModelKeyRoute, OPEN_ROUTER_SERVICE, SUBQ_SERVICE, item_exists, remove_model_key, set_model_key,
 };
+use crate::vani_process;
+use crate::wire::whole_numbers;
 
 /// Swift's `decodeIfPresent(...) ?? default`, with `#[serde(default)]` for the absent key: null
 /// is the default too, and a value of another type is still an error.
@@ -19,6 +24,15 @@ where
     T: Deserialize<'de> + Default,
 {
     Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
+}
+
+/// `null_default` for a whole number, which `JSONDecoder` also reads from 2.0.
+fn whole_default<'de, D: Deserializer<'de>>(deserializer: D) -> Result<i64, D::Error> {
+    let value: Value = null_default(deserializer)?;
+    if value.is_null() {
+        return Ok(0);
+    }
+    i64::deserialize(whole_numbers(&value).as_ref()).map_err(D::Error::custom)
 }
 
 /// Non-interactive credential or CLI readiness for one AI subsystem, as reported by
@@ -148,9 +162,9 @@ pub struct ModelChoicesLLM {
     pub provider: String,
     pub model: String,
     pub triage_model: String,
-    #[serde(rename = "input_nano_usd_per_token", default, deserialize_with = "null_default")]
+    #[serde(rename = "input_nano_usd_per_token", default, deserialize_with = "whole_default")]
     pub input_nano_usd: i64,
-    #[serde(rename = "output_nano_usd_per_token", default, deserialize_with = "null_default")]
+    #[serde(rename = "output_nano_usd_per_token", default, deserialize_with = "whole_default")]
     pub output_nano_usd: i64,
     pub choices: Vec<ModelChoicesLLMProvider>,
     pub readiness: Option<AIReadiness>,
@@ -175,9 +189,9 @@ pub struct ModelChoicesLLMProvider {
     pub default_model: String,
     #[serde(default, deserialize_with = "null_default")]
     pub default_triage_model: String,
-    #[serde(rename = "input_nano_usd_per_token", default, deserialize_with = "null_default")]
+    #[serde(rename = "input_nano_usd_per_token", default, deserialize_with = "whole_default")]
     pub input_nano_usd: i64,
-    #[serde(rename = "output_nano_usd_per_token", default, deserialize_with = "null_default")]
+    #[serde(rename = "output_nano_usd_per_token", default, deserialize_with = "whole_default")]
     pub output_nano_usd: i64,
     #[serde(default, deserialize_with = "null_default")]
     pub custom: bool,
@@ -188,15 +202,27 @@ pub struct ModelChoicesLLMProvider {
 impl ModelChoicesLLMProvider {
     /// The provider runs on this Mac, so its calls cost nothing.
     pub fn is_on_this_mac(&self) -> bool {
-        todo!()
+        match Url::parse(&self.base_url).ok().as_ref().and_then(Url::host) {
+            Some(Host::Domain(name)) => name == "localhost",
+            Some(Host::Ipv4(ip)) => ip.is_loopback(),
+            Some(Host::Ipv6(ip)) => ip.is_loopback(),
+            None => false,
+        }
     }
 
     /// The default triage model to assign when switching to this provider:
     /// prefers `default_triage_model` when distinct from `draft`, otherwise any
     /// distinct preset model, falling back to `draft`.
     pub fn suggested_triage_model(&self, draft: &str) -> String {
-        let _ = draft;
-        todo!()
+        if !self.default_triage_model.is_empty() && self.default_triage_model != draft {
+            return self.default_triage_model.clone();
+        }
+        self.models
+            .iter()
+            .map(|m| m.id.as_str())
+            .find(|id| !id.is_empty() && *id != draft)
+            .unwrap_or(draft)
+            .to_owned()
     }
 
     /// Claude itself: its key is anthropic-account's, never a Keychain item this app edits.
@@ -217,13 +243,13 @@ pub struct ModelChoicesLLMModel {
     pub id: String,
     #[serde(default, deserialize_with = "null_default")]
     pub label: String,
-    #[serde(rename = "input_nano_usd_per_token", default, deserialize_with = "null_default")]
+    #[serde(rename = "input_nano_usd_per_token", default, deserialize_with = "whole_default")]
     pub input_nano_usd: i64,
-    #[serde(rename = "output_nano_usd_per_token", default, deserialize_with = "null_default")]
+    #[serde(rename = "output_nano_usd_per_token", default, deserialize_with = "whole_default")]
     pub output_nano_usd: i64,
-    #[serde(default, deserialize_with = "null_default")]
+    #[serde(default, deserialize_with = "whole_default")]
     pub context_window: i64,
-    #[serde(default, deserialize_with = "null_default")]
+    #[serde(default, deserialize_with = "whole_default")]
     pub max_output_tokens: i64,
     #[serde(default, deserialize_with = "null_default")]
     pub effort_levels: Vec<String>,
@@ -247,7 +273,18 @@ impl ModelChoices {
 
     /// The model keys Settings lets the user paste: each Keychain item once, with what uses it.
     pub fn key_items(&self) -> Vec<ModelKeyItem> {
-        todo!()
+        let decision = self.decision.choices.iter().map(|d| (&d.keychain_service, &d.label));
+        let llm = self.llm.choices.iter().map(|l| (&l.keychain_service, &l.label));
+        let workflows = self.workflows.iter().map(|w| (&w.keychain_service, &w.label));
+        let mut out: Vec<ModelKeyItem> = Vec::new();
+        for (service, label) in decision.chain(llm).chain(workflows).filter(|(service, _)| !service.is_empty()) {
+            match out.iter_mut().find(|i| i.service == *service) {
+                Some(item) if item.used_by.contains(label) => {}
+                Some(item) => item.used_by.push(label.clone()),
+                None => out.push(ModelKeyItem { service: service.clone(), used_by: vec![label.clone()] }),
+            }
+        }
+        out
     }
 
     /// The configured decision provider entry from `vani config models`, if listed.
@@ -263,14 +300,22 @@ impl ModelChoices {
     /// Keychain item and environment variable for the active decision provider, falling back
     /// to OpenRouter when the provider is unknown so `vani` can report its own config error.
     pub fn decision_key_route(&self) -> ModelKeyRoute {
-        todo!()
+        self.active_decision_choice()
+            .and_then(|c| key_route(&c.keychain_service, &c.key_envs))
+            .unwrap_or_else(ModelSwitchClient::fallback_decision_key_route)
     }
 
     /// Keychain item and environment variable for the active LLM provider, or `None` when the
     /// provider does not read a login Keychain item directly (e.g. anthropic-account or unset).
     pub fn llm_key_route(&self) -> Option<ModelKeyRoute> {
-        todo!()
+        self.active_llm_provider().and_then(|p| key_route(&p.keychain_service, &p.key_envs))
     }
+}
+
+/// A key's item and variable; `None` unless both are named.
+fn key_route(service: &str, envs: &[String]) -> Option<ModelKeyRoute> {
+    let env_var = envs.first().filter(|e| !e.is_empty() && !service.is_empty())?;
+    Some(ModelKeyRoute { service: service.into(), env_var: env_var.clone() })
 }
 
 /// One login Keychain item a model key is pasted into.
@@ -388,7 +433,34 @@ impl ModelSelection {
 
     /// `vani config models --set` arguments for this selection.
     pub fn arguments(&self) -> Vec<String> {
-        todo!()
+        let mut args: Vec<String> = ["config", "models", "--set"].map(str::to_owned).into();
+        let mut add = |flag: &str, value: String| args.extend([flag.to_owned(), value]);
+        for m in &self.save_models {
+            add("--save-model", m.flag_value());
+        }
+        if !self.decision_provider.is_empty() {
+            add("--decision", self.decision_provider.clone());
+        }
+        if !self.decision_model.is_empty() {
+            add("--decision-model", self.decision_model.clone());
+        }
+        if !self.llm_provider.is_empty() {
+            add("--llm", self.llm_provider.clone());
+            add("--model", self.model.clone());
+            if !self.triage_model.is_empty() && self.triage_model != self.model {
+                add("--triage-model", self.triage_model.clone());
+            }
+            if let Some(price) = self.input_nano_usd.filter(|p| *p > 0) {
+                add("--input-price", price.to_string());
+            }
+            if let Some(price) = self.output_nano_usd.filter(|p| *p > 0) {
+                add("--output-price", price.to_string());
+            }
+        }
+        for w in &self.workflows {
+            add("--workflow", w.flag_value());
+        }
+        args
     }
 }
 
@@ -431,7 +503,26 @@ impl Default for CustomProviderSpec {
 impl CustomProviderSpec {
     /// `vani config models --add-provider` arguments for this provider entry.
     pub fn arguments(&self) -> Vec<String> {
-        todo!()
+        let mut args: Vec<String> = ["config", "models", "--add-provider", &self.id].map(str::to_owned).into();
+        let mut add = |flag: &str, value: &str, present: bool| {
+            if present {
+                args.extend([flag.to_owned(), value.to_owned()]);
+            }
+        };
+        for (flag, value) in [
+            ("--provider-type", &self.r#type),
+            ("--provider-label", &self.label),
+            ("--base-url", &self.base_url),
+            ("--key-env", &self.key_env),
+            ("--keychain-service", &self.keychain_service),
+        ] {
+            add(flag, value, !value.is_empty() || self.replaces_fields);
+        }
+        add("--default-model", &self.default_model, !self.default_model.is_empty());
+        for (flag, price) in [("--input-price", self.input_nano_usd), ("--output-price", self.output_nano_usd)] {
+            add(flag, &price.to_string(), price > 0 || self.replaces_fields);
+        }
+        args
     }
 }
 
@@ -463,26 +554,48 @@ impl ModelSwitchClient {
     }
 
     pub fn load(&self) -> anyhow::Result<ModelChoices> {
-        todo!()
+        self.call(&["config", "models"])
     }
 
     /// Saves the selection. Vani validates the whole config before it writes, so a refused
     /// selection leaves the file as it was.
     pub fn save(&self, selection: &ModelSelection) -> anyhow::Result<ModelChoices> {
-        let _ = selection;
-        todo!()
+        if selection.is_empty() {
+            let why = "Choose a decision model, a language model, or a workflow override to save";
+            return Err(BankError::new(why, None).into());
+        }
+        self.call(&selection.arguments())
     }
 
     /// Adds or updates a provider entry in `providers.<id>`. Vani validates the config atomically.
     pub fn save_provider(&self, provider: &CustomProviderSpec) -> anyhow::Result<ModelChoices> {
-        let _ = provider;
-        todo!()
+        if provider.id.trim().is_empty() {
+            return Err(BankError::new("Provider ID is required", None).into());
+        }
+        self.call(&provider.arguments())
     }
 
     /// Removes a provider entry from `providers.<id>`.
     pub fn remove_provider(&self, id: &str) -> anyhow::Result<ModelChoices> {
-        let _ = id;
-        todo!()
+        let id = id.trim();
+        if id.is_empty() {
+            return Err(BankError::new("Provider ID is required", None).into());
+        }
+        self.call(&["config", "models", "--remove-provider", id])
+    }
+
+    fn call(&self, args: &[impl AsRef<str>]) -> anyhow::Result<ModelChoices> {
+        vani_process::call(
+            &self.vani_binary,
+            args,
+            self.config_path.as_deref(),
+            self.state_dir.as_deref(),
+            None,
+            self.timeout,
+            Self::MAX_OUTPUT_BYTES,
+            "this vani is too old for the model switch; rebuild the app",
+            None,
+        )
     }
 }
 
@@ -516,3 +629,6 @@ impl ModelKeyStore for KeychainModelKeyStore {
         remove_model_key(service)
     }
 }
+
+#[cfg(test)]
+mod tests;

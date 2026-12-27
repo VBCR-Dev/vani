@@ -3,42 +3,47 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use serde::{Deserialize, Deserializer};
-
-use crate::model_switch::null_default;
+use crate::bank_validator::BankError;
+use crate::draft_settings::DraftSettingsLoadError;
+use crate::vani_process;
+use crate::wire::{WireError, WireObject, WireStruct, wire_struct};
 
 /// The owner's target summary (`target_summary` in Vani's config) and the status
 /// of its `identifying-words.txt` guard, read and saved through
 /// `vani config target-summary`. Vani owns validation and writes the files;
 /// identifying terms are never echoed back.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TargetSummary {
-    #[serde(rename = "target_summary", default, deserialize_with = "null_default")]
     pub text: String,
-    #[serde(default = "default_max_bytes", deserialize_with = "max_bytes")]
     pub max_bytes: i64,
-    #[serde(default, deserialize_with = "null_default")]
     pub identifying_words_path: String,
-    #[serde(default, deserialize_with = "null_default")]
     pub identifying_words_ok: bool,
-    #[serde(default, deserialize_with = "null_default")]
     pub identifying_words_missing: bool,
     pub identifying_words_reason: Option<String>,
 }
 
-fn default_max_bytes() -> i64 {
-    4096
-}
+wire_struct!(TargetSummary);
 
-fn max_bytes<'de, D: Deserializer<'de>>(deserializer: D) -> Result<i64, D::Error> {
-    Ok(Option::<i64>::deserialize(deserializer)?.unwrap_or_else(default_max_bytes))
+/// Every field may be absent.
+impl WireStruct for TargetSummary {
+    fn from_wire(c: &WireObject) -> Result<Self, WireError> {
+        let absent = Self::default();
+        Ok(Self {
+            text: c.optional("target_summary")?.unwrap_or_default(),
+            max_bytes: c.optional("max_bytes")?.unwrap_or(absent.max_bytes),
+            identifying_words_path: c.optional("identifying_words_path")?.unwrap_or_default(),
+            identifying_words_ok: c.optional("identifying_words_ok")?.unwrap_or_default(),
+            identifying_words_missing: c.optional("identifying_words_missing")?.unwrap_or_default(),
+            identifying_words_reason: c.optional("identifying_words_reason")?,
+        })
+    }
 }
 
 impl Default for TargetSummary {
     fn default() -> Self {
         Self {
             text: String::new(),
-            max_bytes: default_max_bytes(),
+            max_bytes: 4096,
             identifying_words_path: String::new(),
             identifying_words_ok: false,
             identifying_words_missing: false,
@@ -88,20 +93,38 @@ impl TargetSummaryClient {
     }
 
     pub fn load(&self) -> anyhow::Result<TargetSummary> {
-        todo!()
+        self.call(&["config", "target-summary"], None)
     }
 
     /// Replace `target_summary`; empty clears it. Vani validates against
     /// `identifying-words.txt` before saving.
     pub fn save(&self, text: &str) -> anyhow::Result<TargetSummary> {
-        let _ = text;
-        todo!()
+        self.call(&["config", "target-summary", "--set"], Some(text))
     }
 
     /// Merge one-term-per-line entries into `identifying-words.txt` (mode 0600): terms already
     /// listed are kept and not repeated. Vani never echoes the terms back in its reply.
     pub fn save_identifying_words(&self, lines: &str) -> anyhow::Result<TargetSummary> {
-        let _ = lines;
-        todo!()
+        self.call(&["config", "target-summary", "--set-words"], Some(lines))
+    }
+
+    fn call(&self, args: &[&str], input: Option<&str>) -> anyhow::Result<TargetSummary> {
+        if let Some(refusal) = &self.refusal {
+            return Err(BankError::new(refusal, Some(DraftSettingsLoadError::CODE.into())).into());
+        }
+        vani_process::call(
+            &self.vani_binary,
+            args,
+            self.config_path.as_deref(),
+            self.state_dir.as_deref(),
+            input.map(str::as_bytes),
+            self.timeout,
+            Self::MAX_OUTPUT_BYTES,
+            "this vani is too old for target summary editing; rebuild the app",
+            None,
+        )
     }
 }
+
+#[cfg(test)]
+mod tests;
