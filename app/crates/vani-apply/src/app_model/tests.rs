@@ -851,6 +851,28 @@ async fn an_import_is_refused_when_the_bank_changed_meanwhile(cx: &mut TestAppCo
     assert_eq!((m.value("other").as_deref(), m.value("city")), (Some("yes"), None));
 }
 
+/// An export asked for while the first read still waits for the lock has the answers, or fails: never an empty bank.
+#[gpui_kit::test]
+async fn an_export_before_the_first_read_ends_has_the_answers(cx: &mut TestAppContext) {
+    let f = Fixture::new();
+    put(&f.dir, answer("city", "Paris"));
+    let held = lock_bank(&f.dir);
+    let mut m = f.unread(open_store(&f.dir), f.options(), cx);
+    let exporting = m.call(|m, cx| m.export_data(false, cx));
+    drop(held);
+    let (data, _) = exporting.await.unwrap();
+    assert!(String::from_utf8(data).unwrap().contains("Paris"));
+
+    let f = Fixture::new();
+    fs::write(f.dir.join("bank.json"), "{torn").unwrap();
+    let held = lock_bank(&f.dir);
+    let mut m = f.unread(open_store(&f.dir), f.options(), m.cx);
+    let exporting = m.call(|m, cx| m.export_data(false, cx));
+    drop(held);
+    assert_eq!(exporting.await, None);
+    assert!(m.error().unwrap().starts_with("Export failed: "));
+}
+
 /// With the contacts moved to Jarvis, an export that could not get them from it must not fall back to the contact
 /// answers an older import left in the bank.
 #[gpui_kit::test]

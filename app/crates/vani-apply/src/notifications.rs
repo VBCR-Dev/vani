@@ -114,9 +114,9 @@ pub(crate) fn announcer(cx: &mut App) -> Option<RunAnnouncer> {
     let poster = SystemNotificationPoster::new(cx);
     // A launch by the daemon to announce a run also announces the run that just finished.
     let arguments: Vec<String> = std::env::args_os().map(|a| a.to_string_lossy().into_owned()).collect();
-    let file = vani_kit::preferences::Preferences::in_store(&folder).file().to_owned();
+    let preferences = vani_kit::preferences::Preferences::in_store(&folder);
     Some(RunAnnouncer::new(
-        Arc::new(DefaultsAnnouncedRuns::new(file)),
+        Arc::new(DefaultsAnnouncedRuns::in_preferences(preferences)),
         Arc::new(poster),
         Arc::new(Mutex::new(NotifierLock::new())),
         handoff_grace(&arguments),

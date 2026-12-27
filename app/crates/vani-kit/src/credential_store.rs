@@ -609,6 +609,8 @@ mod system {
     /// Room for the longest origin and username, below the Credential Manager's limit.
     const MAX_PAGE_BYTES: usize = 2400;
     const MAX_PAGES: usize = 200;
+    /// The Credential Manager's limit for one item (CRED_MAX_CREDENTIAL_BLOB_SIZE). The Secret Service has none.
+    const MAX_ITEM_BYTES: usize = if cfg!(any(windows, test)) { 2560 } else { usize::MAX };
 
     fn failed(action: &str, e: &Error) -> CredentialStoreError {
         let why = match e {
@@ -721,6 +723,11 @@ mod system {
         let updated_at = iso_now(OffsetDateTime::now_utc());
         let item =
             Item { username: username.to_owned(), password: password.to_owned(), updated_at: updated_at.clone() };
+        // Before anything is touched: the save is sure to fail, and the sign-in there now would be lost for it.
+        if serde_json::to_vec(&item).map_err(|_| malformed("save"))?.len() > MAX_ITEM_BYTES {
+            let why = format!("{STORE} cannot hold a sign-in this long; any sign-in saved before is unchanged");
+            return Err(CredentialStoreError::new("keychain", why));
+        }
         locked(|| {
             // Listed first: a password that is saved but not listed could not be found again to be deleted.
             unlist(service, &origin.canonical, "replace")?;

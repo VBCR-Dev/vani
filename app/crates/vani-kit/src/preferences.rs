@@ -18,21 +18,31 @@ use crate::wire::whole_numbers;
 const MAX_BYTES: u64 = 1 << 20;
 
 /// The settings kept in one file. It holds no value itself, so copies agree.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct Preferences {
     file: PathBuf,
+    /// What the Swift app has for a key the file says nothing of.
+    earlier: Option<fn(&str) -> Option<Value>>,
 }
 
 impl Preferences {
     pub const FILE_NAME: &'static str = "preferences.json";
 
-    /// The settings of the store folder `store` (`app_group::store_directory`).
+    /// The settings of the store folder `store` (`app_group::store_directory`). On a Mac a key the file does not have
+    /// is read from the Swift app's defaults, so what was set there, or with `defaults write`, still holds. A demo
+    /// and any folder but the app's own read the file alone.
     pub fn in_store(store: &Path) -> Self {
-        Self::new(store.join(Self::FILE_NAME))
+        #[cfg(target_os = "macos")]
+        let earlier = (crate::demo_mode::root().is_none()
+            && crate::app_group::store_directory().is_ok_and(|own| own == store))
+        .then_some(swift_default as fn(&str) -> Option<Value>);
+        #[cfg(not(target_os = "macos"))]
+        let earlier = None;
+        Self { earlier, ..Self::new(store.join(Self::FILE_NAME)) }
     }
 
     pub fn new(file: PathBuf) -> Self {
-        Self { file }
+        Self { file, earlier: None }
     }
 
     pub fn file(&self) -> &Path {
@@ -41,7 +51,16 @@ impl Preferences {
 
     /// The value set for `key`; None for one never set.
     pub fn value(&self, key: &str) -> Option<Value> {
-        self.read().remove(key)
+        match self.read().remove(key) {
+            // Removed here while the Swift app still has one (`set`).
+            Some(Value::Null) => None,
+            None => self.earlier(key),
+            value => value,
+        }
+    }
+
+    fn earlier(&self, key: &str) -> Option<Value> {
+        self.earlier.and_then(|earlier| earlier(key))
     }
 
     pub fn string(&self, key: &str) -> Option<String> {
@@ -71,6 +90,8 @@ impl Preferences {
         )?;
         lock.lock()?;
         let mut all = self.read();
+        // Only taken out, it would read as the Swift app's again.
+        let value = value.or_else(|| self.earlier(key).map(|_| Value::Null));
         if all.get(key) == value.as_ref() {
             return Ok(());
         }
@@ -115,6 +136,39 @@ impl Preferences {
             return None;
         }
         serde_json::from_slice(&data).ok()
+    }
+}
+
+/// The Swift app's own value for `key` (`UserDefaults`), as the port keeps it.
+#[cfg(target_os = "macos")]
+fn swift_default(key: &str) -> Option<Value> {
+    use core_foundation::base::{CFType, CFTypeRef, TCFType};
+    use core_foundation::boolean::CFBoolean;
+    use core_foundation::data::CFData;
+    use core_foundation::number::CFNumber;
+    use core_foundation::string::{CFString, CFStringRef};
+
+    unsafe extern "C" {
+        fn CFPreferencesCopyAppValue(key: CFStringRef, application: CFStringRef) -> CFTypeRef;
+    }
+    let key = CFString::new(key);
+    let domain = CFString::new(crate::similar_resident::SimilarResident::DEFAULTS_DOMAIN);
+    // SAFETY: both strings live through the call.
+    let value = unsafe { CFPreferencesCopyAppValue(key.as_concrete_TypeRef(), domain.as_concrete_TypeRef()) };
+    if value.is_null() {
+        return None;
+    }
+    // SAFETY: not null, and this caller's to release.
+    let value = unsafe { CFType::wrap_under_create_rule(value) };
+    if let Some(b) = value.downcast::<CFBoolean>() {
+        Some(bool::from(b).into())
+    } else if let Some(n) = value.downcast::<CFNumber>() {
+        n.to_i64().map(Value::from).or_else(|| n.to_f64().map(Value::from))
+    } else if let Some(s) = value.downcast::<CFString>() {
+        Some(s.to_string().into())
+    } else {
+        // The manual run's options, which Swift keeps as JSON data and the port as the object itself.
+        serde_json::from_slice(value.downcast::<CFData>()?.bytes()).ok()
     }
 }
 

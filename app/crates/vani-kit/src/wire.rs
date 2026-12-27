@@ -9,6 +9,11 @@ use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value};
 use time::OffsetDateTime;
 
+/// JSON text without its UTF-8 byte order mark, which JSONSerialization skips and serde_json refuses.
+pub(crate) fn without_byte_order_mark(json: &[u8]) -> &[u8] {
+    json.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(json)
+}
+
 /// Why a reply did not decode: where, as a path of keys and positions, and the kind of
 /// mismatch. Never the value found there, which may be a secret.
 #[derive(Clone, Debug, PartialEq, Eq)]

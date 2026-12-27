@@ -206,7 +206,7 @@ fn a_preview_copy_refuses_a_path_and_caps_the_copies() {
     // Its own root: the system's temporary folder is shared with every other process that opens a preview.
     let temp = tempfile::tempdir().unwrap();
     let copy = |name: &str| ResumeStore::preview_copy(name, &bytes, Some(temp.path()), None).unwrap();
-    let root = temp.path().join(ResumeStore::PREVIEW_ROOT_NAME);
+    let root = temp.path().join(ResumeStore::preview_root_name());
     for name in ["../Resume_Secret.pdf", "Resume_\u{202E}fdp.pdf", "a.docx"] {
         let path = copy(name);
         assert_eq!(path.file_name().unwrap(), "Resume.pdf", "{name:?}");
@@ -375,4 +375,15 @@ fn the_seeded_demos_resumes_read() {
     assert!(!listed.is_empty());
     let keys: BTreeSet<&str> = listed.iter().map(|l| l.key.as_str()).collect();
     assert!(keys.iter().all(|key| store.get(key).unwrap().is_some()), "{keys:?}");
+}
+
+/// Off the Mac all users share the temporary directory, and another's folder there cannot be used. A plain file stands
+/// in for it: the tests may run as root, whom no mode stops.
+#[test]
+#[cfg(all(unix, not(target_os = "macos")))]
+fn another_users_preview_folder_is_not_in_the_way() {
+    let temp = tempfile::tempdir().unwrap();
+    fs::write(temp.path().join(ResumeStore::PREVIEW_ROOT_NAME), "").unwrap();
+    let copy = ResumeStore::preview_copy("a.pdf", &pdf(64, b'A'), Some(temp.path()), None).unwrap();
+    assert_eq!(fs::read(copy).unwrap(), pdf(64, b'A'));
 }

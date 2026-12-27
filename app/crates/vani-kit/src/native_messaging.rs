@@ -10,6 +10,8 @@ use std::ops::Range;
 
 use serde_json::{Map, Value};
 
+use crate::wire::without_byte_order_mark;
+
 /// Chrome's limit for one message from the host.
 pub const MAX_REPLY_BYTES: usize = 1024 * 1024;
 /// Our limit for one message from the extension.
@@ -158,9 +160,7 @@ pub fn encode_reply(reply: &Map<String, Value>, op: Option<&str>) -> Vec<u8> {
 /// parsed JSON and is not called for a request that is not JSON.
 /// A bare top-level number, string, boolean or null is not JSON here: `JSONSerialization` refuses it.
 pub fn reply_frame(request: &[u8], handle: impl FnOnce(&Value) -> Map<String, Value>) -> Vec<u8> {
-    // JSONSerialization skips a byte order mark; serde_json does not.
-    let request = request.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(request);
-    match serde_json::from_slice::<Value>(request) {
+    match serde_json::from_slice::<Value>(without_byte_order_mark(request)) {
         Ok(v @ (Value::Object(_) | Value::Array(_))) => {
             encode_reply(&handle(&v), v.get("op").and_then(Value::as_str))
         }

@@ -1150,12 +1150,19 @@ impl AppModel {
     pub fn export_data(&self, include_contacts: bool, cx: &Context<Self>) -> Completion<Option<(Vec<u8>, Option<String>)>> {
         let bank = self.snapshot.bank.clone();
         let store = self.store.clone();
+        // Until the first read ends the snapshot is only a stand-in: the bank is read here, never exported as empty.
+        let first_read = self.bank_stamp_seen.is_none() && self.store_failure.is_none();
+        let unread = store.clone().filter(|_| first_read).map(|store| (store, Arc::clone(&self.seams.read_bank)));
         // Making the runner reads the settings, so only an export that asks Jarvis has one.
         let runner = include_contacts.then(|| self.draft_runner());
         run(cx, async move |this, cx| {
             let folder = store.as_ref().map(|s| s.directory.clone());
             let work = cx.update(|cx| {
                 blocking(cx, move || {
+                    let bank = match unread {
+                        Some((store, read)) => read(&store)?.bank,
+                        None => bank,
+                    };
                     let (bank, warning) = match folder.filter(|dir| contacts::exists(dir)) {
                         // The contacts are Jarvis's now: a contact answer still in the bank (an older import) is
                         // stale, so only what Jarvis returns is exported, and an unavailable contact is left out

@@ -23,6 +23,7 @@ use time::OffsetDateTime;
 use crate::bank::{Answer, Bank, MAX_BANK_BYTES, iso_now};
 use crate::bank_validator::{self, BankError};
 use crate::sqlite_bank_store::{SQLiteBankStore, SQLiteBankStorePatchResult, SQLiteBankStoreStoreError};
+use crate::wire::without_byte_order_mark;
 
 /// The bank as stored, with the revision a writer must name to replace it.
 #[derive(Debug, Clone, PartialEq)]
@@ -687,7 +688,7 @@ fn read_stored_file_unlocked(path: &Path, what: &str, empty_if_absent: bool) -> 
         }
         Err(e) => return Err(e.into()),
     };
-    let stored: Option<Value> = serde_json::from_slice(&data).ok();
+    let stored: Option<Value> = serde_json::from_slice(without_byte_order_mark(&data)).ok();
     let stored = stored.as_ref().and_then(Value::as_object);
     let rev = stored.and_then(|o| bank_validator::strict_int(o.get("rev"))).filter(|rev| *rev >= 0);
     let (Some(rev), Some(raw)) = (rev, stored.and_then(|o| o.get("bank"))) else { return Err(unreadable()) };

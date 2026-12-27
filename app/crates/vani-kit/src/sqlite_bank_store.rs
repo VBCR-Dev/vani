@@ -20,6 +20,7 @@ use crate::bank_store::{
 };
 use crate::bank_validator::{self, BankError};
 use crate::classifier;
+use crate::wire::without_byte_order_mark;
 
 const BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
 
@@ -280,7 +281,9 @@ fn migrate_from_json(path: &Path, db: &Connection) -> anyhow::Result<()> {
         | PathProbeLeaf::Unavailable => return Ok(()),
     }
     let Ok(data) = std::fs::read(path) else { return Ok(()) };
-    let Ok(Value::Object(stored)) = serde_json::from_slice::<Value>(&data) else { return Ok(()) };
+    let Ok(Value::Object(stored)) = serde_json::from_slice::<Value>(without_byte_order_mark(&data)) else {
+        return Ok(());
+    };
     let bare;
     let raw_bank = match stored.get("bank") {
         Some(bank) => bank,

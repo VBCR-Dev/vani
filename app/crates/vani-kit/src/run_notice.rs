@@ -161,8 +161,12 @@ impl DefaultsAnnouncedRuns {
     pub(crate) const KEY: &'static str = "lastAnnouncedRun";
 
     pub fn new(file: PathBuf) -> Self {
+        Self::in_preferences(Preferences::new(file))
+    }
+
+    pub fn in_preferences(preferences: Preferences) -> Self {
         Self {
-            preferences: Preferences::new(file),
+            preferences,
             unsaved: Mutex::new(None),
         }
     }

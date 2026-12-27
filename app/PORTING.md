@@ -95,7 +95,9 @@ parks a worker in `OP_NEXT` until the window has a request line, runs it on the 
 - **Patterns** use `regex` with ASCII classes (`(?-u:\b)`) where JavaScript or Swift means ASCII.
 - **Whole numbers**: `2.0` reads as 2 and `1.9` is refused, as Swift's decoder does. Decode through `wire`.
 - **Preferences** (`UserDefaults` in Swift) are one 0600 `preferences.json` in the store folder, read and written
-  through `preferences`; an unreadable file reads as empty and is not overwritten until a value is set.
+  through `preferences`; an unreadable file reads as empty and is not overwritten until a value is set. On a Mac a key
+  the file lacks is read from the Swift app's `dev.vbcr.vani.apply` defaults, so what the owner set there, and
+  `defaults write`, still count; one removed in the port is `null` in the file. The port never writes those defaults.
 - **Site sign-ins on macOS** are internet-password items in the Data Protection Keychain under the access group,
   through Security.framework; elsewhere they are items of the platform store plus one index item.
 - **A demo build** is told by its bundle id on macOS and by an executable named `vani-apply-demo` elsewhere.

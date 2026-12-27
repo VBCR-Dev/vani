@@ -106,3 +106,36 @@ fn changes_made_at_once_are_all_kept() {
     });
     assert_eq!(p.read().len(), 80);
 }
+
+/// What the Swift app's `UserDefaults` hold still counts until the port has its own value, and `defaults write` still
+/// works for a key the port never sets.
+#[test]
+fn a_key_never_set_here_is_the_swift_apps() {
+    let (_dir, p) = fresh();
+    let p = Preferences {
+        earlier: Some(|key| match key {
+            "chromeExtensionID" => Some(json!("abcdefghijklmnopabcdefghijklmnop")),
+            "similarResident" => Some(json!(false)),
+            _ => None,
+        }),
+        ..p
+    };
+    assert_eq!(p.string("chromeExtensionID").as_deref(), Some("abcdefghijklmnopabcdefghijklmnop"));
+    assert_eq!((p.bool("similarResident"), p.value("other")), (Some(false), None));
+    assert!(!p.file().exists(), "reading never writes");
+
+    p.set("chromeExtensionID", Some(json!("mine"))).unwrap();
+    assert_eq!((p.string("chromeExtensionID").as_deref(), p.bool("similarResident")), (Some("mine"), Some(false)));
+    // One removed here does not come back from there.
+    for key in ["chromeExtensionID", "similarResident", "other"] {
+        p.set(key, None).unwrap();
+        assert_eq!(p.value(key), None, "{key}");
+    }
+}
+
+/// A folder that is not the app's own never shows this computer's settings.
+#[test]
+fn another_folder_reads_its_file_alone() {
+    let (_dir, p) = fresh();
+    assert!(p.earlier.is_none() && Preferences::new(p.file().to_owned()).earlier.is_none());
+}

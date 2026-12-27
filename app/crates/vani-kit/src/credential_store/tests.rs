@@ -263,6 +263,23 @@ mod system_store {
         assert!(store.list_origins().unwrap().is_empty());
     }
 
+    /// A password `password` allows can still be more than one item of the Credential Manager holds.
+    #[test]
+    fn a_sign_in_too_long_for_the_system_keeps_the_one_before() {
+        let store = store("long");
+        store.put(ORIGIN, "candidate@example.test", "pw").unwrap();
+        let before = store.list_summaries().unwrap();
+        for bytes in [2560, MAX_PASSWORD_BYTES] {
+            let e = store.put(ORIGIN, "second@example.test", &"p".repeat(bytes)).unwrap_err();
+            assert_eq!(e.code, "keychain");
+            assert!(!e.message.contains("ppp") && !e.message.contains("second"), "{e}");
+            assert_eq!(store.get(ORIGIN).unwrap().unwrap().password, "pw");
+            assert_eq!(store.list_summaries().unwrap(), before);
+        }
+        store.put(ORIGIN, "second@example.test", &"p".repeat(2400)).unwrap();
+        assert_eq!(store.get(ORIGIN).unwrap().unwrap().password.len(), 2400);
+    }
+
     #[test]
     fn an_item_that_is_not_vanis_is_an_error_that_does_not_show_it() {
         let store = store("damaged");

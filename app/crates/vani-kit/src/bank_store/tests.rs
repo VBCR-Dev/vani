@@ -1285,3 +1285,20 @@ fn the_seeded_demo_bank_reads_writes_and_mirrors() {
     assert_eq!(next.rev, before.rev + 1);
     assert_eq!(keys(&mirror(&store).bank), keys(&next.bank));
 }
+
+/// An editor may save the bank or its backup with a byte order mark: both, and a mirror made from the file, read as
+/// without it.
+#[test]
+fn a_bank_saved_with_a_byte_order_mark_is_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let bank = bank_of([answer("city", "Paris")]);
+    let text = format!("\u{FEFF}{}", json!({ "rev": 3, "bank": bank }));
+    for name in ["bank.json", "bank.pre-import.json"] {
+        fs::write(dir.path().join(name), &text).unwrap();
+    }
+    let store = store_at(dir.path());
+    assert_eq!(store.read().unwrap(), Snapshot::new(3, bank.clone()));
+    assert_eq!(mirror(&store), Snapshot::new(3, bank.clone()));
+    assert_eq!(on_disk(dir.path()), text, "reading leaves the file");
+    assert_eq!(store.restore_pre_import_backup().unwrap().bank, bank);
+}

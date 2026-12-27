@@ -15,7 +15,7 @@ use crate::bank::{
     MAX_LABELS, MAX_OPTIONS, MAX_SIGNATURES, MAX_VALUE_CHARS, Sensitivity,
 };
 use crate::classifier::{classify, prefix_utf16};
-use crate::wire::whole_numbers;
+use crate::wire::{whole_numbers, without_byte_order_mark};
 
 /// A bank refused as a whole: nothing is half-written.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -178,7 +178,8 @@ pub fn validate_json(json: &[u8]) -> Result<BankValidatorResult, BankError> {
         ));
     }
     let raw: Value =
-        serde_json::from_slice(json).map_err(|_| BankError::new("bank is not valid JSON", None))?;
+        serde_json::from_slice(without_byte_order_mark(json))
+            .map_err(|_| BankError::new("bank is not valid JSON", None))?;
     validate(&raw)
 }
 

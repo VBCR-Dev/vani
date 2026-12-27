@@ -291,6 +291,16 @@ impl ResumeStore {
         out
     }
 
+    /// The folder in the temporary directory. On a Mac and on Windows that directory is this user's own; elsewhere all
+    /// share it, and the folder of whoever was first is closed to the others.
+    pub(crate) fn preview_root_name() -> String {
+        if cfg!(all(unix, not(target_os = "macos"))) {
+            format!("{}-{}", Self::PREVIEW_ROOT_NAME, crate::demo_mode::current_uid())
+        } else {
+            Self::PREVIEW_ROOT_NAME.to_owned()
+        }
+    }
+
     /// A copy a PDF viewer can open, named for the owner, under a private temporary directory.
     /// The job's URL is not part of the path. A name that is not a safe file name is `Resume.pdf`.
     /// At most `MAX_PREVIEW_COPIES` copies are kept. `temp_root` is where the private folder is made (the system
@@ -314,7 +324,7 @@ impl ResumeStore {
             .map(Path::to_path_buf)
             .or_else(|| demo.map(DemoRoot::temp))
             .unwrap_or_else(std::env::temp_dir)
-            .join(Self::PREVIEW_ROOT_NAME);
+            .join(Self::preview_root_name());
         make_private_directory(&root)
             .and_then(|()| set_mode(&root, 0o700))
             .map_err(|e| failed("cannot create a folder for the resume preview", e))?;
