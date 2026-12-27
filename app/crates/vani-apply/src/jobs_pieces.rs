@@ -8,6 +8,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::assets::IconName;
+use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::label::Label;
 use gpui_kit::component::tooltip::Tooltip;
@@ -34,6 +35,7 @@ pub fn helped(id: impl Into<ElementId>, help: impl Into<SharedString>, element: 
     let help = help.into();
     div()
         .id(id)
+        .test_support()
         .flex_shrink_0()
         .max_w_full()
         .min_w_0()
