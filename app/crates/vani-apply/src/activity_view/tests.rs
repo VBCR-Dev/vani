@@ -1,5 +1,7 @@
 //! Swift has no test of this view beyond the demo's list of ids; the log itself is tested in `vani_kit::bank_store`.
 
+use std::path::PathBuf;
+
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AnyWindowHandle, AppContext as _, TestAppContext};
 

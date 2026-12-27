@@ -1,6 +1,6 @@
 //! The activity log: what the browsers and this app did, newest first, with its export and its clearing.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
