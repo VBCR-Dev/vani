@@ -9,6 +9,11 @@
 //! Swift declares these on `Classifier`; `classifier` re-exports them.
 
 use std::collections::BTreeSet;
+use std::sync::LazyLock;
+
+use regex::Regex;
+
+use crate::classifier::{js, normalize_label};
 
 // Intents (extension/src/intents.ts; only the label and the patterns matter here).
 
@@ -189,8 +194,36 @@ const SECTION_ENTRY: &str = r"\bvani section \d+$";
 /// The intent a question asks, or "" when it asks none, reads as more than one, names another
 /// country, or asks the opposite ("without needing sponsorship").
 pub(crate) fn intent_of(question: &str) -> String {
-    let _ = question;
-    todo!()
+    struct Compiled {
+        key: String,
+        patterns: Vec<Regex>,
+        us_only: bool,
+        unless: Vec<Regex>,
+    }
+    static RULES: LazyLock<(Regex, Regex, Vec<Compiled>)> = LazyLock::new(|| {
+        let all = |ps: &[&str]| ps.iter().map(|p| js(p)).collect();
+        let intents = INTENTS.iter().map(|i| Compiled {
+            key: normalize_label(i.label),
+            patterns: all(i.patterns),
+            us_only: i.us_only,
+            unless: all(i.unless),
+        });
+        (js(SECTION_ENTRY), js(FOREIGN), intents.collect())
+    });
+    let (section_entry, foreign, intents) = &*RULES;
+    let q = normalize_label(question);
+    if q.is_empty() || section_entry.is_match(&q) {
+        return String::new();
+    }
+    let hit = |ps: &[Regex]| ps.iter().any(|p| p.is_match(&q));
+    let mut found: Option<&Compiled> = None;
+    for i in intents.iter().filter(|i| hit(&i.patterns)) {
+        if i.us_only && foreign.is_match(&q) || hit(&i.unless) || found.is_some() {
+            return String::new();
+        }
+        found = Some(i);
+    }
+    found.map_or_else(String::new, |i| i.key.clone())
 }
 
 // Tokens (extension/src/normalize.ts).
@@ -220,8 +253,29 @@ const STEM_SUFFIXES: [&str; 7] = ["ization", "ation", "ship", "ing", "ed", "es",
 
 /// Content words of a label: normalized, phrase-folded, stopwords dropped, stemmed.
 pub(crate) fn tokens(s: &str) -> BTreeSet<String> {
-    let _ = s;
-    todo!()
+    static FOLDS: LazyLock<Vec<(Regex, &str)>> =
+        LazyLock::new(|| PHRASES.iter().map(|(p, to)| (js(p), *to)).collect());
+    let mut n = normalize_label(s);
+    for (re, to) in FOLDS.iter() {
+        n = re.replace_all(&n, *to).into_owned();
+    }
+    n.split(' ')
+        .filter(|w| !w.is_empty() && !STOPWORDS.contains(w))
+        .map(|w| stem(w).to_owned())
+        .collect()
+}
+
+/// A light plural/verb-ending stem, on UTF-16 units like the JavaScript it mirrors.
+fn stem(w: &str) -> &str {
+    let units = w.encode_utf16().count();
+    if units <= 3 {
+        return w;
+    }
+    // Every ending is ASCII, so its bytes are its units.
+    STEM_SUFFIXES
+        .iter()
+        .find_map(|suffix| w.strip_suffix(suffix).filter(|_| units - suffix.len() >= 3))
+        .unwrap_or(w)
 }
 
 // Autocomplete.
@@ -249,14 +303,34 @@ const AUTOCOMPLETE_KEYS: [(&str, &str); 18] = [
 
 /// The canonical key an autocomplete attribute implies, or "".
 pub(crate) fn autocomplete_key(autocomplete: &str) -> String {
-    let _ = autocomplete;
-    todo!()
+    let last = autocomplete
+        .split_whitespace()
+        .last()
+        .unwrap_or_default()
+        .to_lowercase();
+    AUTOCOMPLETE_KEYS
+        .iter()
+        .find(|(name, _)| *name == last)
+        .map_or_else(String::new, |(_, key)| (*key).to_owned())
 }
 
 /// The meaning of a question, independent of its wording: the intent id when
 /// the label reads as exactly one intent, else the autocomplete meaning, else
 /// its sorted unique content tokens. "" when nothing identifies it.
 pub fn concept_key(label: &str, autocomplete: &str) -> String {
-    let _ = (label, autocomplete);
-    todo!()
+    let intent = intent_of(label);
+    if !intent.is_empty() {
+        return intent;
+    }
+    let implied = autocomplete_key(autocomplete);
+    if !implied.is_empty() {
+        return implied;
+    }
+    let mut words: Vec<String> = tokens(label).into_iter().collect();
+    // As JavaScript sorts: by UTF-16 unit, which is not the order of the bytes past the BMP.
+    words.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
+    words.join(" ")
 }
+
+#[cfg(test)]
+mod tests;

@@ -1,17 +1,22 @@
 //! Port of `macos/Sources/VaniApplyKit/JobsServe.swift`.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::io::Write;
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::ChildStdin;
+use std::process::{ChildStdin, ChildStdout, Stdio};
+use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 use crate::bank_validator::BankError;
-use crate::vani_process::{CancelFlag, ChildProcess};
+use crate::bridge::{SendError, ServeKey, ServeLauncher, ServeTransport};
+use crate::vani_process::{
+    CancelFlag, ChildProcess, Deadline, TERMINATION_GRACE, VaniCallCancelled, command,
+    did_not_finish,
+};
 
 /// `vani jobs serve`, kept running for the Jobs tab and, in the vani agent, for the browser's page
 /// lookups: one process per vani binary, config and state folder, answering
@@ -45,6 +50,7 @@ pub struct JobsServeClient {
     /// Whether this client is only ever asked `find` (the vani agent's): a serve whose hello does
     /// not offer find is then of no use, and is stopped at its hello and not started again.
     pub(crate) find_only: bool,
+    launcher: ServeLauncher,
     state: Mutex<JobsServeState>,
     /// This client, for its reader and greeter threads, which must not keep it alive.
     me: Weak<JobsServeClient>,
@@ -79,28 +85,87 @@ struct JobsServeState {
 
 /// One running `vani jobs serve`.
 struct Running {
-    process: ChildProcess,
+    transport: Arc<dyn ServeTransport>,
     generation: usize,
-    /// Keeps each request line whole on serve's stdin, and keeps the close from landing in the
-    /// middle of a write. Never taken while the client's `state` is held.
-    input: Mutex<RunningInput>,
-    /// Signalled when a write ends, for the next write or a close that waits for it with a bound.
-    input_free: Condvar,
+    /// Set while a request line is being sent, which keeps each line whole on serve's stdin.
+    /// Never waited for while the client's `state` is held.
+    sending: Mutex<bool>,
+    /// Signalled when a line has been sent, for the next, which waits for it with a bound.
+    sent: Condvar,
+    /// Set when serve has no more lines to give: it has exited, or its transport was closed.
+    ended: Mutex<bool>,
+    ended_changed: Condvar,
 }
 
-struct RunningInput {
-    /// The write end of serve's stdin; dropping it is how serve is asked to exit. None once it is
-    /// closed, or while the write under way holds it.
-    stdin: Option<ChildStdin>,
-    writing: bool,
-    /// A close asked for during a write takes effect when the write ends.
-    closed: bool,
+impl Running {
+    fn new(transport: Arc<dyn ServeTransport>, generation: usize) -> Self {
+        Self {
+            transport,
+            generation,
+            sending: Mutex::new(false),
+            sent: Condvar::new(),
+            ended: Mutex::new(false),
+            ended_changed: Condvar::new(),
+        }
+    }
+
+    /// Sends one whole line by `deadline`: `Failed` when serve is gone, `TimedOut` when another line
+    /// was being sent until `deadline` or this one was still under way then. A line takes that long
+    /// only while serve does not read its stdin, so one still under way at `deadline` calls `stalled`.
+    fn write(&self, line: &[u8], deadline: Deadline, stalled: impl FnOnce()) -> WriteOutcome {
+        let (mut sending, _) = self
+            .sent
+            .wait_timeout_while(lock(&self.sending), deadline.left(), |sending| *sending)
+            .unwrap_or_else(PoisonError::into_inner);
+        if *sending {
+            return WriteOutcome::TimedOut;
+        }
+        *sending = true;
+        drop(sending);
+        let outcome = self.transport.send_line(line, deadline.left());
+        *lock(&self.sending) = false;
+        self.sent.notify_one();
+        match outcome {
+            Ok(()) => WriteOutcome::Written,
+            Err(SendError::Closed) => WriteOutcome::Failed,
+            Err(SendError::TimedOut) => {
+                stalled();
+                WriteOutcome::TimedOut
+            }
+        }
+    }
+
+    fn end(&self) {
+        *lock(&self.ended) = true;
+        self.ended_changed.notify_all();
+    }
+
+    fn wait_end(&self, within: Duration) -> bool {
+        *self
+            .ended_changed
+            .wait_timeout_while(lock(&self.ended), within, |ended| !*ended)
+            .unwrap_or_else(PoisonError::into_inner)
+            .0
+    }
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum WriteOutcome {
     Written,
     Failed,
+    TimedOut,
+}
+
+/// What became of a request handed to serve.
+enum Sent {
+    Sent(String, Arc<Waiter>),
+    /// Serve is not to be asked now: disabled, backing off after a death, not ready, not offering
+    /// the op, or the request is longer than serve reads.
+    NotAsked,
     TimedOut,
 }
 
@@ -118,6 +183,24 @@ enum WaiterAnswer {
     Line(Vec<u8>),
     /// Serve died or was stopped.
     Dropped,
+}
+
+impl Waiter {
+    fn settle(&self, answer: WaiterAnswer) {
+        *lock(&self.answer) = answer;
+        self.done.notify_all();
+    }
+
+    /// What it was settled with, `Waiting` when nothing was within `timeout`.
+    fn wait(&self, timeout: Duration) -> WaiterAnswer {
+        let (mut answer, _) = self
+            .done
+            .wait_timeout_while(lock(&self.answer), timeout, |a| {
+                matches!(a, WaiterAnswer::Waiting)
+            })
+            .unwrap_or_else(PoisonError::into_inner);
+        std::mem::take(&mut answer)
+    }
 }
 
 // One client per binary and paths.
@@ -185,7 +268,18 @@ impl JobsServeClient {
         state_dir: Option<&str>,
         find_only: bool,
     ) -> Arc<Self> {
-        Self::make(binary, config_path, state_dir, find_only, None)
+        Self::new_with_launcher(binary, config_path, state_dir, find_only, child_launcher())
+    }
+
+    /// A client whose serve `launcher` starts, for one that is no child process (the bridge's).
+    pub fn new_with_launcher(
+        binary: &Path,
+        config_path: Option<&str>,
+        state_dir: Option<&str>,
+        find_only: bool,
+        launcher: ServeLauncher,
+    ) -> Arc<Self> {
+        Self::make(binary, config_path, state_dir, find_only, launcher, None)
     }
 
     /// A client that never starts serve: every request runs the command, and `unavailable` says why.
@@ -201,6 +295,7 @@ impl JobsServeClient {
             config_path,
             state_dir,
             find_only,
+            child_launcher(),
             Some(disabled.to_owned()),
         )
     }
@@ -210,6 +305,7 @@ impl JobsServeClient {
         config_path: Option<&str>,
         state_dir: Option<&str>,
         find_only: bool,
+        launcher: ServeLauncher,
         disabled: Option<String>,
     ) -> Arc<Self> {
         let environment = crate::vani_process::environment(
@@ -222,6 +318,7 @@ impl JobsServeClient {
             binary: binary.to_owned(),
             environment,
             find_only,
+            launcher,
             state: Mutex::new(JobsServeState {
                 disabled,
                 ..JobsServeState::default()
@@ -231,7 +328,7 @@ impl JobsServeClient {
     }
 
     fn lock(&self) -> MutexGuard<'_, JobsServeState> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.state)
     }
 
     /// The process's one serve for this binary, config and state folder. Asking for another set stops
@@ -242,8 +339,32 @@ impl JobsServeClient {
         state_dir: Option<&str>,
         find_only: bool,
     ) -> Arc<Self> {
-        let _ = (binary, config_path, state_dir, find_only, &SHARED);
-        todo!()
+        let id = Identity::new(binary, config_path, state_dir, find_only);
+        let mut shared = lock(&SHARED);
+        if shared.exiting {
+            return Self::new_disabled(
+                binary,
+                config_path,
+                state_dir,
+                find_only,
+                "this process is exiting; each Jobs request runs its command",
+            );
+        }
+        match &shared.current {
+            Some((have, client)) if *have == id => return Arc::clone(client),
+            // A caller (or a warm-up) may still hold the replaced client: it must not start a serve that
+            // nothing would track or stop. Its requests run the command from now on.
+            Some((_, client)) => {
+                client.retire(
+                    "replaced by a serve for other settings; each Jobs request runs its command",
+                );
+                client.stop();
+            }
+            None => {}
+        }
+        let client = Self::new(binary, config_path, state_dir, find_only);
+        shared.current = Some((id, Arc::clone(&client)));
+        client
     }
 
     /// Why serve is no longer asked (it stopped twice, or speaks another protocol); None while it is.
@@ -261,36 +382,63 @@ impl JobsServeClient {
         self.lock().answered
     }
 
-    /// The running serve's pid, for tests that end it.
-    pub(crate) fn pid(&self) -> Option<i32> {
-        self.lock().running.as_ref().map(|r| r.process.pid())
-    }
-
     /// Stops serve: its stdin is closed, so it exits once it has answered what it holds, and is
     /// terminated if it has not after the grace period. Waiting requests run the command.
     pub fn stop(&self) {
-        todo!()
+        if let Some(running) = self.detach() {
+            running.transport.close();
+        }
     }
 
-    /// Stops serve as `stop` does and waits for it to exit: `grace` (`vani_process::TERMINATION_GRACE`)
-    /// to act on its closed stdin, then SIGTERM and `grace` again, so at most `CLOSE_WAIT` and twice
-    /// `grace`. For a process about to exit, which must not leave a serve holding its memory with no one
+    /// Takes the running serve out of use and releases every waiting request; returns it, still to
+    /// be closed.
+    fn detach(&self) -> Option<Arc<Running>> {
+        let mut state = self.lock();
+        state.ready = false;
+        for waiter in std::mem::take(&mut state.pending).into_values() {
+            waiter.settle(WaiterAnswer::Dropped);
+        }
+        state.running.take()
+    }
+
+    /// Disables this client for good (`unavailable` says `why`): it starts no serve again.
+    fn retire(&self, why: &str) {
+        self.lock().disabled.get_or_insert_with(|| why.to_owned());
+    }
+
+    /// Stops serve as `stop` does and waits for it to exit, at most `CLOSE_WAIT` and twice `grace`:
+    /// with `vani_process::TERMINATION_GRACE`, the time its transport gives it to act on its closed
+    /// stdin and then on SIGTERM. For a process about to exit, which must not leave a serve holding its memory with no one
     /// to ask it anything. True when no serve of this client is left running; false when one outlived
     /// both, which is reported, not killed.
     ///
     /// There is no SIGKILL step. `vani jobs serve` exits on a closed stdin and does not catch SIGTERM
     /// (only commands that call signalContext do, and serve does not), so TERM ends it.
     pub fn stop_and_wait(&self, grace: Duration) -> bool {
-        let _ = grace;
-        todo!()
+        let Some(running) = self.detach() else {
+            return true;
+        };
+        running.transport.close();
+        running.wait_end(Self::CLOSE_WAIT.saturating_add(grace.saturating_mul(2)))
     }
 
     /// Stops the shared serve, if there is one, and waits for it to exit (`stop_and_wait`). With
     /// `exiting`, the vani agent's call before it exits, no serve is started again in this process:
     /// `shared` hands out clients that run the command (a find in that window runs it or fails).
     pub fn stop_shared(grace: Duration, exiting: bool) -> bool {
-        let _ = (grace, exiting);
-        todo!()
+        let client = {
+            let mut shared = lock(&SHARED);
+            shared.exiting |= exiting;
+            shared.current.take().map(|(_, client)| client)
+        };
+        let Some(client) = client else { return true };
+        // A caller may already hold this client: once exiting, it must not start a serve after the
+        // one stopped here, which nothing would then stop. Disabled first, so a start either lands
+        // before the detach (and is stopped with it) or is refused.
+        if exiting {
+            client.retire("this process is exiting; each Jobs request runs its command");
+        }
+        client.stop_and_wait(grace)
     }
 
     /// Begins starting the shared serve for these paths (`start`) when it is the current one or none is,
@@ -302,23 +450,36 @@ impl JobsServeClient {
         state_dir: Option<&str>,
         find_only: bool,
     ) {
-        let _ = (binary, config_path, state_dir, find_only);
-        todo!()
+        let id = Identity::new(binary, config_path, state_dir, find_only);
+        let client = {
+            let mut shared = lock(&SHARED);
+            if shared.exiting {
+                return;
+            }
+            match &shared.current {
+                Some((have, client)) if *have == id => Arc::clone(client),
+                Some(_) => return,
+                None => {
+                    let client = Self::new(binary, config_path, state_dir, find_only);
+                    shared.current = Some((id, Arc::clone(&client)));
+                    client
+                }
+            }
+        };
+        client.start();
     }
 
     /// Undoes `stop_shared` with `exiting`. Tests only: an exiting process never asks again.
+    #[cfg(test)]
     pub(crate) fn clear_exiting() {
-        SHARED
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .exiting = false;
+        lock(&SHARED).exiting = false;
     }
 
     /// Begins starting serve in the background when none is running, so the first request meets a
     /// serve already loading. Never waits for it; does nothing once serve is disabled, while it is
     /// backing off after a death, or once its starts are used up.
     pub fn start(&self) {
-        todo!()
+        self.start_locked(&mut self.lock());
     }
 
     /// The ledger was written outside serve (an ingest ran the command), so the view serve keeps
@@ -341,8 +502,29 @@ impl JobsServeClient {
         timeout: Duration,
         cancellation: Option<&CancelFlag>,
     ) -> anyhow::Result<Option<JobsServeClientAnswer>> {
-        let _ = (op, args, input, writes, timeout, cancellation, &self.me);
-        todo!()
+        let name = format!("vani jobs {op}");
+        // As `vani_process::run`: a call cancelled before it began starts nothing.
+        cancel_check(cancellation, &name)?;
+        if !Self::OPS.contains(&op) {
+            return Ok(None);
+        }
+        let mut params = Map::from_iter([("args".to_owned(), json!(args))]);
+        if let Some(input) = input {
+            params.insert("input".to_owned(), input.into());
+        }
+        let call = Call {
+            op,
+            name: &name,
+            writes,
+            refusal_is_answer: false,
+            timeout,
+            deadline: Deadline::after(timeout),
+            cancellation,
+        };
+        match self.exchange(&call, &params)? {
+            Some((id, line)) => self.settle(&line, &id, &call),
+            None => Ok(None),
+        }
     }
 
     /// Asks serve for `vani jobs find --json <args>` within `timeout`, for a caller that must not
@@ -360,8 +542,359 @@ impl JobsServeClient {
         timeout: Duration,
         cancellation: Option<&CancelFlag>,
     ) -> anyhow::Result<Option<JobsServeClientAnswer>> {
-        let _ = (args, timeout, cancellation);
-        todo!()
+        let name = "vani jobs find";
+        let call = Call {
+            op: "find",
+            name,
+            writes: false,
+            refusal_is_answer: true,
+            timeout,
+            deadline: Deadline::after(timeout),
+            cancellation,
+        };
+        cancel_check(cancellation, name)?;
+        if !self.await_hello(&call)? {
+            return Ok(None);
+        }
+        let (offered, writes, fresh) = {
+            let state = self.lock();
+            (
+                state.served.contains("find"),
+                state.ledger_writes,
+                state.ledger_writes > state.fresh_through,
+            )
+        };
+        if !offered {
+            return Ok(None);
+        }
+        let mut args = args.to_vec();
+        if fresh {
+            args.push(Self::FRESH_FLAG.to_owned());
+        }
+        let params = Map::from_iter([("args".to_owned(), json!(args))]);
+        let mut exchanged = self.exchange(&call, &params)?;
+        // Busy is serve's four requests running: once more after a pause, never in a loop.
+        if let Some((id, line)) = &exchanged
+            && Self::is_busy(line, id)
+            && call.deadline.left() > Self::BUSY_RETRY_DELAY
+        {
+            std::thread::sleep(Self::BUSY_RETRY_DELAY);
+            exchanged = self.exchange(&call, &params)?;
+        }
+        let Some((id, line)) = exchanged else {
+            return Ok(None);
+        };
+        let answer = self.settle(&line, &id, &call)?;
+        if fresh && matches!(answer, Some(JobsServeClientAnswer::Reply(_))) {
+            // Serve read the ledger and matched: the writes counted when the find was sent are
+            // covered. A failed find may have failed before it read anything, so it covers none.
+            let mut state = self.lock();
+            state.fresh_through = state.fresh_through.max(writes);
+        }
+        Ok(answer)
+    }
+
+    /// Waits until serve has said hello, starting it when none is running. False when serve will not
+    /// answer now: disabled, backing off after a death, its start failed, or the serve this call waited
+    /// for died, was stopped or gave up before its hello. Fails with the command's timeout when the
+    /// deadline passes while serve is still starting.
+    fn await_hello(&self, call: &Call) -> anyhow::Result<bool> {
+        let generation = {
+            let mut state = self.lock();
+            self.start_locked(&mut state);
+            match &state.running {
+                Some(running) => running.generation,
+                None => return Ok(false),
+            }
+        };
+        loop {
+            {
+                let state = self.lock();
+                let alive = state.disabled.is_none()
+                    && state
+                        .running
+                        .as_ref()
+                        .is_some_and(|r| r.generation == generation);
+                if !alive {
+                    return Ok(false);
+                }
+                if state.ready {
+                    return Ok(true);
+                }
+            }
+            cancel_check(call.cancellation, call.name)?;
+            if call.deadline.passed() {
+                return Err(call.timed_out());
+            }
+            std::thread::sleep(Self::HELLO_POLL);
+        }
+    }
+
+    /// Sends a request to a serve that has said hello and waits for its line until the deadline. None
+    /// when serve was not asked (`Sent::NotAsked`) or, for a read, died with the request open.
+    fn exchange(
+        &self,
+        call: &Call,
+        params: &Map<String, Value>,
+    ) -> anyhow::Result<Option<(String, Vec<u8>)>> {
+        let (id, waiter) = match self.send(call, params) {
+            Sent::Sent(id, waiter) => (id, waiter),
+            Sent::NotAsked => return Ok(None),
+            // The line was not written whole (serve was not reading), so serve never ran it.
+            Sent::TimedOut => return Err(call.timed_out()),
+        };
+        loop {
+            match waiter.wait(Duration::from_millis(25)) {
+                WaiterAnswer::Line(line) => return Ok(Some((id, line))),
+                WaiterAnswer::Dropped if call.writes => {
+                    let why = "vani jobs serve stopped before it answered";
+                    return Err(Self::unsettled(call.name, why).into());
+                }
+                WaiterAnswer::Dropped => return Ok(None),
+                WaiterAnswer::Waiting => {}
+            }
+            let cancelled = cancel_check(call.cancellation, call.name);
+            if cancelled.is_err() || call.deadline.passed() {
+                self.lock().pending.remove(&id);
+                cancelled?;
+                if call.writes {
+                    let why = format!("it did not answer within {} s", call.timeout.as_secs());
+                    return Err(Self::unsettled(call.name, &why).into());
+                }
+                return Err(call.timed_out());
+            }
+        }
+    }
+
+    /// Reads serve's line for request `id` (`answer`) and counts it when serve answered.
+    fn settle(
+        &self,
+        line: &[u8],
+        id: &str,
+        call: &Call,
+    ) -> anyhow::Result<Option<JobsServeClientAnswer>> {
+        let answer = Self::answer(
+            line,
+            id,
+            call.name,
+            call.timeout,
+            call.writes,
+            call.refusal_is_answer,
+        )?;
+        if answer.is_some() {
+            self.lock().answered += 1;
+        }
+        Ok(answer)
+    }
+
+    /// Writes the request to a serve that has said hello and registers its waiter. With no serve
+    /// running, one is begun in the background.
+    fn send(&self, call: &Call, params: &Map<String, Value>) -> Sent {
+        let (running, id, waiter, line) = {
+            let mut state = self.lock();
+            if state.disabled.is_some() {
+                return Sent::NotAsked;
+            }
+            let Some(running) = state.running.clone() else {
+                self.start_locked(&mut state);
+                return Sent::NotAsked;
+            };
+            if !state.ready || !state.served.contains(call.op) {
+                return Sent::NotAsked;
+            }
+            state.next_id += 1;
+            let id = state.next_id.to_string();
+            let line = Self::request_line(&id, call.op, params);
+            if line.len() >= Self::MAX_REQUEST_BYTES {
+                return Sent::NotAsked;
+            }
+            let waiter = Arc::new(Waiter::default());
+            state.pending.insert(id.clone(), Arc::clone(&waiter));
+            (running, id, waiter, line)
+        };
+        match self.write_request(&line, &id, &running, call.deadline) {
+            WriteOutcome::Written => Sent::Sent(id, waiter),
+            WriteOutcome::Failed => Sent::NotAsked,
+            WriteOutcome::TimedOut => Sent::TimedOut,
+        }
+    }
+
+    /// Writes a request line to serve, whole, without holding `state`: serve reads stdin only while
+    /// it can write stdout, and stdout is read by a thread that needs `state`. A failed write means
+    /// serve is gone; the request runs the command. A write still under way at `deadline` means serve
+    /// has stopped reading: it is taken as hung and ended as a death is (`died`, so a restart
+    /// counts against `MAX_STARTS`). A serve that reads but answers late is not
+    /// ended: its write is long done, and the wait for its line runs out as a timeout.
+    fn write_request(
+        &self,
+        line: &[u8],
+        id: &str,
+        to: &Running,
+        deadline: Deadline,
+    ) -> WriteOutcome {
+        let outcome = to.write(line, deadline, || self.died(to.generation));
+        if outcome != WriteOutcome::Written {
+            self.lock().pending.remove(id);
+        }
+        if outcome == WriteOutcome::Failed {
+            self.died(to.generation);
+        }
+        outcome
+    }
+
+    /// Spawns serve and asks for its hello on a thread of its own; requests run the command until
+    /// it answers. Nothing when one is running, or this client is disabled.
+    fn start_locked(&self, state: &mut JobsServeState) {
+        if state.running.is_some()
+            || state.disabled.is_some()
+            || state
+                .died_at
+                .is_some_and(|at| at.elapsed() < Self::RESTART_BACKOFF)
+        {
+            return;
+        }
+        if state.starts >= Self::MAX_STARTS {
+            state.disabled = Some(
+                "vani jobs serve stopped twice; each Jobs request runs its command instead"
+                    .to_owned(),
+            );
+            return;
+        }
+        state.starts += 1;
+        let key = ServeKey {
+            binary: self.binary.clone(),
+            environment: self.environment.clone().into_iter().collect(),
+        };
+        let Ok(transport) = (self.launcher)(&key) else {
+            state.died_at = Some(Instant::now());
+            return;
+        };
+        let running = Arc::new(Running::new(transport, state.starts));
+        state.running = Some(Arc::clone(&running));
+        state.ready = false;
+        state.next_id += 1;
+        let id = state.next_id.to_string();
+        let waiter = Arc::new(Waiter::default());
+        state.pending.insert(id.clone(), Arc::clone(&waiter));
+
+        let (client, read) = (self.me.clone(), Arc::clone(&running));
+        let reader = spawn("vani-serve-reader", move || Self::read(&client, &read));
+        let (client, greeted) = (self.me.clone(), Arc::clone(&running));
+        let greeter = reader.and_then(|()| {
+            spawn("vani-serve-hello", move || {
+                Self::greet(&client, &greeted, &id, &waiter);
+            })
+        });
+        if greeter.is_err() {
+            Self::died_locked(state, running.generation);
+            // Not here: `state` is held, and a close may wait.
+            let _ = spawn("vani-serve-close", move || running.transport.close());
+        }
+    }
+
+    /// Asks for serve's hello, waits for it and marks serve ready, or stops it: a serve that does not
+    /// say hello, or speaks another protocol, is not asked anything. It holds the client only while it
+    /// uses it, so a client let go meanwhile is dropped, which releases `waiter`.
+    fn greet(client: &Weak<Self>, running: &Running, id: &str, waiter: &Waiter) {
+        let params = Map::from_iter([
+            ("protocol".to_owned(), Self::PROTOCOL_VERSION.into()),
+            ("host".to_owned(), "VaniApply".into()),
+        ]);
+        let line = Self::request_line(id, "hello", &params);
+        let deadline = Deadline::after(Self::HELLO_TIMEOUT);
+        let outcome = running.write(&line, deadline, || {});
+        if outcome == WriteOutcome::Written {
+            let answer = waiter.wait(Self::HELLO_TIMEOUT);
+            if let Some(client) = client.upgrade() {
+                client.greeted(running, id, answer);
+            }
+        } else if let Some(client) = client.upgrade() {
+            client.lock().pending.remove(id);
+            client.died(running.generation);
+        }
+    }
+
+    fn greeted(&self, running: &Running, id: &str, answer: WaiterAnswer) {
+        let hello = match answer {
+            WaiterAnswer::Line(line) => serde_json::from_slice::<HelloResponse>(&line)
+                .ok()
+                .filter(|h| h.id == id && h.ok)
+                .and_then(|h| h.result),
+            _ => None,
+        };
+        let mut state = self.lock();
+        state.pending.remove(id);
+        if state
+            .running
+            .as_ref()
+            .is_none_or(|r| r.generation != running.generation)
+        {
+            return; // stopped or died meanwhile
+        }
+        if let Some(hello) = hello {
+            let offers = |op: &str| hello.ops.iter().any(|o| o == op);
+            if hello.protocol != Self::PROTOCOL_VERSION
+                || !Self::REQUIRED_OPS.iter().all(|op| offers(op))
+            {
+                state.disabled = Some(format!(
+                    "vani jobs serve speaks protocol {}; this app speaks {}. Rebuild the app.",
+                    hello.protocol,
+                    Self::PROTOCOL_VERSION
+                ));
+            } else if self.find_only && !offers("find") {
+                state.disabled = Some(
+                    "vani jobs serve does not offer find; each find runs its command. Rebuild the app."
+                        .to_owned(),
+                );
+            } else {
+                state.served = hello.ops.into_iter().collect();
+                state.ready = true;
+                return;
+            }
+        }
+        let gone = Self::died_locked(&mut state, running.generation);
+        drop(state);
+        if let Some(gone) = gone {
+            gone.transport.close();
+        }
+    }
+
+    /// Reads response lines until serve's stdout ends, handing each to its waiter.
+    fn read(client: &Weak<Self>, running: &Running) {
+        while let Some(line) = running.transport.next_line(Self::MAX_LINE_BYTES) {
+            let Some(client) = client.upgrade() else {
+                continue; // the client's drop closes the transport, which ends the lines
+            };
+            let waiter = Self::line_id(&line).and_then(|id| client.lock().pending.remove(&id));
+            if let Some(waiter) = waiter {
+                waiter.settle(WaiterAnswer::Line(line));
+            }
+        }
+        running.end();
+        if let Some(client) = client.upgrade() {
+            client.died(running.generation);
+        }
+    }
+
+    /// Serve `generation` died or was given up: every waiting request runs the command, and a
+    /// later one may start serve again after the backoff.
+    fn died(&self, generation: usize) {
+        let gone = Self::died_locked(&mut self.lock(), generation);
+        // Closed without `state`: a write under way may need serve's reader, which takes it, to finish.
+        if let Some(gone) = gone {
+            gone.transport.close();
+        }
+    }
+
+    /// `died`, with `state` held: returns the serve, still to be closed.
+    fn died_locked(state: &mut JobsServeState, generation: usize) -> Option<Arc<Running>> {
+        let gone = state.running.take_if(|r| r.generation == generation)?;
+        state.ready = false;
+        state.died_at = Some(Instant::now());
+        for waiter in std::mem::take(&mut state.pending).into_values() {
+            waiter.settle(WaiterAnswer::Dropped);
+        }
+        Some(gone)
     }
 
     /// Whether `line` is serve's E_BUSY refusal of request `id`.
@@ -395,35 +928,277 @@ impl JobsServeClient {
         writes: bool,
         refusal_is_answer: bool,
     ) -> anyhow::Result<Option<JobsServeClientAnswer>> {
-        let _ = (line, id, name, timeout, writes, refusal_is_answer);
-        todo!()
+        // For a write, serve may have made the change; a read runs the command instead.
+        let lost = |why: &str| {
+            if writes {
+                Err(Self::unsettled(name, why).into())
+            } else {
+                Ok(None)
+            }
+        };
+        if let Some(result) = Self::ok_result(line, id) {
+            return Ok(Some(JobsServeClientAnswer::Reply(result.to_vec())));
+        }
+        let response = serde_json::from_slice::<ServeResponse>(line).ok();
+        let Some(response) = response.filter(|r| r.id == id) else {
+            return lost("vani jobs serve sent a line this app cannot read");
+        };
+        if response.ok {
+            // Not the layout ok_result reads: take the result through a parse. Its bytes may differ
+            // from the command's, but its value does not.
+            let result = serde_json::from_slice::<Map<String, Value>>(line)
+                .ok()
+                .and_then(|o| serde_json::to_vec(o.get("result")?).ok());
+            return match result {
+                Some(result) => Ok(Some(JobsServeClientAnswer::Reply(result))),
+                None => lost("vani jobs serve sent a reply this app cannot read"),
+            };
+        }
+        let Some(error) = response.error else {
+            return lost("vani jobs serve failed");
+        };
+        match error.code.as_str() {
+            "E_COMMAND" => Ok(Some(JobsServeClientAnswer::Failed {
+                message: error.message,
+            })),
+            "E_SUPERSEDED" => Err(VaniCallCancelled {
+                command: name.to_owned(),
+            }
+            .into()),
+            // Serve's own deadline, which is not this wait's. Serve answers a write timed out only
+            // while it has written nothing.
+            "E_TIMEOUT" if writes => Err(BankError::new(
+                format!(
+                    "{name} did not finish in vani jobs serve ({}); nothing was written",
+                    error.message
+                ),
+                None,
+            )
+            .into()),
+            "E_TIMEOUT" => Err(did_not_finish(name, timeout).into()),
+            "E_BAD_REQUEST" if refusal_is_answer => Ok(Some(JobsServeClientAnswer::Failed {
+                message: error.message,
+            })),
+            // Refused before it ran: the command answers instead.
+            "E_BUSY" | "E_BAD_REQUEST" | "E_TOO_LARGE" => Ok(None),
+            // Internal, or a code this app does not know.
+            _ => lost(&error.message),
+        }
     }
 
     /// The result bytes of a success line as serve writes it, `{"id":"<id>","ok":true,"result":<R>}`,
     /// without parsing <R>: a list is megabytes, and the command's own bytes are what is decoded.
     pub(crate) fn ok_result<'a>(line: &'a [u8], id: &str) -> Option<&'a [u8]> {
-        let _ = (line, id);
-        todo!()
+        line.strip_prefix(format!(r#"{{"id":"{id}","ok":true,"result":"#).as_bytes())?
+            .strip_suffix(b"}")
+            .filter(|result| !result.is_empty())
     }
 
     /// The id a response line starts with (`{"id":"<id>",`), without parsing the line.
     pub(crate) fn line_id(line: &[u8]) -> Option<String> {
-        let _ = line;
-        todo!()
+        let rest = line.strip_prefix(br#"{"id":""#)?;
+        let end = rest.iter().take(33).position(|&b| b == b'"')?;
+        String::from_utf8(rest[..end].to_vec()).ok()
     }
 
-    /// A request line, its newline included.
+    /// A request line, without its newline.
     pub(crate) fn request_line(id: &str, op: &str, params: &Map<String, Value>) -> Vec<u8> {
-        let mut line = serde_json::json!({ "id": id, "op": op, "params": params })
+        json!({ "id": id, "op": op, "params": params })
             .to_string()
-            .into_bytes();
-        line.push(b'\n');
-        line
+            .into_bytes()
+    }
+}
+
+/// One request, as its caller made it.
+struct Call<'a> {
+    op: &'a str,
+    name: &'a str,
+    writes: bool,
+    refusal_is_answer: bool,
+    /// The call's own, named in its timeout error; `deadline` is what bounds it.
+    timeout: Duration,
+    deadline: Deadline,
+    cancellation: Option<&'a CancelFlag>,
+}
+
+impl Call<'_> {
+    fn timed_out(&self) -> anyhow::Error {
+        did_not_finish(self.name, self.timeout).into()
+    }
+}
+
+fn cancel_check(cancellation: Option<&CancelFlag>, name: &str) -> Result<(), VaniCallCancelled> {
+    if cancellation.is_some_and(CancelFlag::is_set) {
+        return Err(VaniCallCancelled {
+            command: name.to_owned(),
+        });
+    }
+    Ok(())
+}
+
+fn spawn(name: &str, body: impl FnOnce() + Send + 'static) -> io::Result<()> {
+    std::thread::Builder::new()
+        .name(name.into())
+        .stack_size(256 * 1024)
+        .spawn(body)
+        .map(drop)
+}
+
+impl Identity {
+    fn new(
+        binary: &Path,
+        config_path: Option<&str>,
+        state_dir: Option<&str>,
+        find_only: bool,
+    ) -> Self {
+        Self {
+            binary: binary.to_owned(),
+            config_path: config_path.map(str::to_owned),
+            state_dir: state_dir.map(str::to_owned),
+            find_only,
+        }
+    }
+}
+
+/// Starts `vani jobs serve` as a child of this process.
+pub fn child_launcher() -> ServeLauncher {
+    Arc::new(|key| Ok(ChildTransport::launch(key)?))
+}
+
+/// A `vani jobs serve` child: lines go to its stdin and come from its stdout.
+pub(crate) struct ChildTransport {
+    process: Arc<ChildProcess>,
+    /// Lines for the thread that owns serve's stdin; dropping it is how serve is asked to exit, once
+    /// the line being written is out. None once closed.
+    lines: Mutex<Option<mpsc::Sender<Line>>>,
+    /// Disconnected once that thread has closed serve's stdin.
+    stdin_closed: Mutex<Option<mpsc::Receiver<()>>>,
+    output: Mutex<BufReader<ChildStdout>>,
+}
+
+/// A line to write, and who to tell whether all of it was written.
+struct Line {
+    bytes: Vec<u8>,
+    written: SyncSender<bool>,
+}
+
+impl ChildTransport {
+    pub(crate) fn launch(key: &ServeKey) -> io::Result<Arc<Self>> {
+        let environment = key.environment.clone().into_iter().collect();
+        let mut child = command(&key.binary, &["jobs", "serve"], &environment)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()?;
+        let (stdin, stdout) = (child.stdin.take(), child.stdout.take());
+        let process = Arc::new(ChildProcess::new(child));
+        let (Some(stdin), Some(stdout)) = (stdin, stdout) else {
+            process.terminate();
+            return Err(io::Error::other("vani jobs serve has no pipes"));
+        };
+        let (lines, taken) = mpsc::channel();
+        let (closing, stdin_closed) = mpsc::channel();
+        let writer = spawn("vani-serve-writer", move || {
+            Self::write_lines(stdin, &taken);
+            drop(closing);
+        });
+        if let Err(e) = writer {
+            process.terminate();
+            process.wait_exit(TERMINATION_GRACE);
+            return Err(e);
+        }
+        Ok(Arc::new(Self {
+            process,
+            lines: Mutex::new(Some(lines)),
+            stdin_closed: Mutex::new(Some(stdin_closed)),
+            output: Mutex::new(BufReader::with_capacity(256 * 1024, stdout)),
+        }))
     }
 
-    /// Writes all of `data` to serve's blocking stdin; false on any error (EPIPE: serve is gone).
-    pub(crate) fn write_all(data: &[u8], to: &mut dyn Write) -> bool {
-        to.write_all(data).and_then(|()| to.flush()).is_ok()
+    /// Writes each line whole to serve's blocking stdin until the lines end or a write fails (EPIPE:
+    /// serve is gone), then closes it.
+    fn write_lines(mut stdin: ChildStdin, lines: &mpsc::Receiver<Line>) {
+        for mut line in lines {
+            line.bytes.push(b'\n');
+            let ok = stdin.write_all(&line.bytes).is_ok();
+            // Its sender may have stopped waiting.
+            let _ = line.written.try_send(ok);
+            if !ok {
+                return;
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pid(&self) -> i32 {
+        self.process.pid()
+    }
+}
+
+impl ServeTransport for ChildTransport {
+    fn send_line(&self, line: &[u8], within: Duration) -> Result<(), SendError> {
+        let (written, outcome) = mpsc::sync_channel(1);
+        let line = Line {
+            bytes: line.to_vec(),
+            written,
+        };
+        lock(&self.lines)
+            .as_ref()
+            .and_then(|lines| lines.send(line).ok())
+            .ok_or(SendError::Closed)?;
+        match outcome.recv_timeout(within) {
+            Ok(true) => Ok(()),
+            Ok(false) | Err(RecvTimeoutError::Disconnected) => Err(SendError::Closed),
+            Err(RecvTimeoutError::Timeout) => Err(SendError::TimedOut),
+        }
+    }
+
+    fn next_line(&self, max: usize) -> Option<Vec<u8>> {
+        let mut line = Vec::new();
+        let read = (&mut *lock(&self.output))
+            .take((max as u64).saturating_add(1))
+            .read_until(b'\n', &mut line);
+        if read.is_ok() && line.pop_if(|b| *b == b'\n').is_some() {
+            return Some(line);
+        }
+        // The end, or no line serve writes. Once this was closed, the end is reported only when serve
+        // has exited, so whoever stopped it can wait for that.
+        if line.len() > max {
+            self.close();
+        }
+        if lock(&self.lines).is_none() {
+            self.process.wait();
+        }
+        None
+    }
+
+    /// Returns at once: a thread of its own gives serve `CLOSE_WAIT` to take the line being written
+    /// (one that lasts longer is blocked on a serve that has stopped reading, which would not see the
+    /// close either) and `TERMINATION_GRACE` to exit, then sends SIGTERM.
+    fn close(&self) {
+        lock(&self.lines).take();
+        let Some(stdin_closed) = lock(&self.stdin_closed).take() else {
+            return;
+        };
+        let process = Arc::clone(&self.process);
+        let closer = spawn("vani-serve-close", move || {
+            let closed = stdin_closed.recv_timeout(JobsServeClient::CLOSE_WAIT)
+                == Err(RecvTimeoutError::Disconnected);
+            if !(closed && process.wait_exit(TERMINATION_GRACE)) {
+                process.terminate();
+                // Reaped here when nothing else waits for it.
+                process.wait_exit(TERMINATION_GRACE);
+            }
+        });
+        if closer.is_err() {
+            self.process.terminate();
+        }
+    }
+}
+
+impl Drop for ChildTransport {
+    fn drop(&mut self) {
+        self.close();
     }
 }
 
@@ -460,3 +1235,6 @@ pub(crate) struct Hello {
     pub(crate) protocol: i64,
     pub(crate) ops: Vec<String>,
 }
+
+#[cfg(test)]
+mod tests;

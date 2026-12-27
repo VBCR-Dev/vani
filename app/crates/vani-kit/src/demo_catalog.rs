@@ -153,3 +153,6 @@ impl DemoCatalog {
         out
     }
 }
+
+#[cfg(test)]
+mod tests;

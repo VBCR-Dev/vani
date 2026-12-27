@@ -32,24 +32,24 @@ impl WireError {
         Self(format!("{place}{what}"))
     }
 
+    /// Whether `message` names the place it is about and what is wrong there. A text that is no time is
+    /// Swift's `dataCorrupted`, which says none.
+    pub(crate) fn says_place(message: &str) -> bool {
+        [Self::WRONG_TYPE, Self::MISSING, Self::NULL]
+            .iter()
+            .any(|s| message.ends_with(s))
+    }
+
     /// An error from the value at `place`: one that already names a place inside it keeps that
     /// place, under `place`; any other is a value of the wrong type.
-    fn under(place: &str, inner: &str) -> Self {
-        if inner.starts_with(Self::REFUSED) {
+    pub(crate) fn under(place: &str, inner: &str) -> Self {
+        if place.is_empty() || inner.starts_with(Self::REFUSED) {
             return Self(inner.to_owned());
         }
         if let Some(rest) = inner.strip_prefix(Self::ROOT) {
             return Self(format!("{place}{rest}"));
         }
-        if [
-            Self::WRONG_TYPE,
-            Self::MISSING,
-            Self::NULL,
-            Self::NOT_A_TIME,
-        ]
-        .iter()
-        .any(|s| inner.ends_with(s))
-        {
+        if Self::says_place(inner) || inner.ends_with(Self::NOT_A_TIME) {
             let dot = if inner.starts_with('[') { "" } else { "." };
             return Self(format!("{place}{dot}{inner}"));
         }
@@ -135,16 +135,20 @@ impl WireObject {
     }
 
     fn read<T: DeserializeOwned>(place: &str, v: &Value) -> Result<T, WireError> {
-        T::deserialize(whole_numbers(v).as_ref())
-            .map_err(|e| WireError::under(place, &e.to_string()))
+        serde_path_to_error::deserialize(whole_numbers(v).as_ref()).map_err(|e| {
+            let inside = crate::vani_process::place(e.path());
+            match crate::vani_process::describe(&inside, e.inner()) {
+                Some(message) => WireError::under(place, &message),
+                None => WireError::under(place, &e.inner().to_string()),
+            }
+        })
     }
 
     fn read_date(place: &str, v: &Value) -> Result<OffsetDateTime, WireError> {
         let s = v
             .as_str()
             .ok_or_else(|| WireError::at(place, WireError::WRONG_TYPE))?;
-        crate::jobs::rfc3339::parse(s)
-            .ok_or_else(|| WireError::at(place, WireError::NOT_A_TIME))
+        crate::jobs::rfc3339::parse(s).ok_or_else(|| WireError::at(place, WireError::NOT_A_TIME))
     }
 
     fn read_list<T: DeserializeOwned>(place: &str, v: &Value) -> Result<Vec<T>, WireError> {
@@ -264,7 +268,10 @@ pub(crate) fn read_object<'de, D: Deserializer<'de>, T>(
 ) -> Result<T, D::Error> {
     match Value::deserialize(d)? {
         Value::Object(map) => build(&WireObject::new(map)).map_err(D::Error::custom),
-        _ => Err(D::Error::custom(WireError::at(WireError::ROOT, WireError::WRONG_TYPE))),
+        _ => Err(D::Error::custom(WireError::at(
+            WireError::ROOT,
+            WireError::WRONG_TYPE,
+        ))),
     }
 }
 

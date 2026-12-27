@@ -5,7 +5,12 @@
 //! JavaScript's semantics on purpose: JS `\b` (without the u flag) is an ASCII
 //! word boundary; a Unicode `\b` would treat "ssné" differently from the extension.
 
-use crate::bank::{FieldKind, Sensitivity};
+use std::sync::LazyLock;
+
+use regex::Regex;
+use unicode_normalization::UnicodeNormalization;
+
+use crate::bank::{FieldKind, MAX_KEY_CHARS, Sensitivity};
 
 // Concept.swift extends Swift's `Classifier`, so its members are reachable here too.
 pub use crate::concept::concept_key;
@@ -101,13 +106,56 @@ const NAME_SEPARATORS: &str = r"[_\-\[\]]+";
 
 /// Lowercase, drop required/optional markers and punctuation, collapse spaces, cap at 200 UTF-16 units.
 pub fn normalize_label(s: &str) -> String {
-    let _ = s;
-    todo!()
+    static RES: LazyLock<[Regex; 3]> = LazyLock::new(|| {
+        [
+            pattern(&format!("(?i){REQUIRED_MARKS}")),
+            pattern(APOSTROPHES),
+            pattern(NON_WORD),
+        ]
+    });
+    let [marks, apostrophes, non_word] = &*RES;
+    let t: String = s.nfkc().collect();
+    let t = marks.replace_all(&t, " ").to_lowercase();
+    let t = apostrophes.replace_all(&t, "");
+    // Each run between words becomes one space, so there are none left to collapse.
+    let t = non_word.replace_all(&t, " ");
+    prefix_utf16(t.trim(), MAX_KEY_CHARS)
 }
 
 pub fn classify(kind: FieldKind, label: &str, name: &str, autocomplete: &str) -> Sensitivity {
-    let _ = (kind, label, name, autocomplete);
-    todo!()
+    static RES: LazyLock<[Regex; 4]> = LazyLock::new(|| {
+        [
+            js(&format!(r"\b({})", SECRET_AUTOCOMPLETE.join("|"))),
+            pattern(NAME_SEPARATORS),
+            js(&format!(r"\b({})\b", SECRET_WORDS.join("|"))),
+            js(&format!(r"\b({})\b", SELF_ID_WORDS.join("|"))),
+        ]
+    });
+    let [secret_autocomplete, separators, secret, self_id] = &*RES;
+    if kind == FieldKind::Password || secret_autocomplete.is_match(autocomplete) {
+        return Sensitivity::Secret;
+    }
+    let text = normalize_label(&format!("{label} {}", separators.replace_all(name, " ")));
+    if secret.is_match(&text) {
+        Sensitivity::Secret
+    } else if self_id.is_match(&text) {
+        Sensitivity::SelfID
+    } else {
+        Sensitivity::Standard
+    }
+}
+
+fn pattern(p: &str) -> Regex {
+    Regex::new(p).expect("a built-in pattern")
+}
+
+/// A pattern as JavaScript reads it without the u flag, where `\b`, `\w` and `\d` are ASCII.
+pub(crate) fn js(p: &str) -> Regex {
+    pattern(
+        &p.replace(r"\b", r"(?-u:\b)")
+            .replace(r"\w", "[A-Za-z0-9_]")
+            .replace(r"\d", "[0-9]"),
+    )
 }
 
 /// JavaScript's `s.slice(0, n)`: the first n UTF-16 code units.
@@ -119,3 +167,6 @@ pub(crate) fn prefix_utf16(s: &str, n: usize) -> String {
         String::from_utf16_lossy(&u[..n])
     }
 }
+
+#[cfg(test)]
+mod tests;

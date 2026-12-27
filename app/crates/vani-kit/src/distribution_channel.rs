@@ -68,7 +68,32 @@ impl DistributionChannel {
     /// holds `executable` (the app's own program, or a bare helper in `Contents/Helpers/` or
     /// `Contents/MacOS/`). None on a system without application bundles.
     pub fn info_value(key: &str, executable: Option<&Path>) -> Option<String> {
-        let _ = (key, executable);
-        todo!()
+        #[cfg(target_os = "macos")]
+        {
+            let app = enclosing_app(executable?)?;
+            let info = plist::Value::from_file(app.join("Contents/Info.plist")).ok()?;
+            let value = info.as_dictionary()?.get(key)?.as_string()?.trim();
+            (!value.is_empty()).then(|| value.to_owned())
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = (key, executable);
+            None
+        }
     }
 }
+
+/// The `.app` folder that holds `executable`, links resolved, at most eight levels up.
+#[cfg(any(target_os = "macos", test))]
+fn enclosing_app(executable: &Path) -> Option<std::path::PathBuf> {
+    let path = executable
+        .canonicalize()
+        .unwrap_or_else(|_| executable.to_owned());
+    path.ancestors()
+        .take(8)
+        .find(|p| p.extension().is_some_and(|e| e == "app"))
+        .map(Path::to_owned)
+}
+
+#[cfg(test)]
+mod tests;

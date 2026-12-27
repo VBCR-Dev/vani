@@ -45,3 +45,6 @@ impl VisibleRows {
         first.is_some_and(|first| !self.keys.is_empty() && !self.keys.iter().any(|k| k == first))
     }
 }
+
+#[cfg(test)]
+mod tests;

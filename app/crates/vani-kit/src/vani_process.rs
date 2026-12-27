@@ -8,20 +8,28 @@
 //! Swift's `VaniProcess` and `VaniExit` namespaces are both free functions here.
 
 use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::fmt;
+use std::fs::{File, OpenOptions};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::process::Child;
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use serde_json::Value;
 use time::OffsetDateTime;
 
-use crate::bank_validator::BankError;
-use crate::demo_mode::DemoRoot;
+use crate::app_group::{self, home_directory, make_private_directory};
+use crate::bank_validator::{BankError, prefix_characters};
+use crate::demo_mode::{DemoMode, DemoRoot};
 use crate::distribution_channel::DistributionChannel;
+use crate::pipeline::PipelineStatus;
+use crate::wire::{WireError, whole_numbers};
 
 /// The folder holding this process's executable (the app's Contents/Helpers
 /// for the host and the agent), where the bundled `vani` lives. It never
@@ -30,8 +38,17 @@ use crate::distribution_channel::DistributionChannel;
 ///
 /// `argv0` is only a fallback for an `executable` (`std::env::current_exe`) that is not known.
 pub fn helpers_directory(argv0: &str, executable: Option<&Path>) -> PathBuf {
-    let _ = (argv0, executable);
-    todo!()
+    let program = match executable {
+        Some(e) if e.is_absolute() => e.to_owned(),
+        _ => std::path::absolute(argv0).unwrap_or_else(|_| PathBuf::from(argv0)),
+    };
+    // Not on Windows, where resolving a path rewrites it in a form (`\\?\`) many programs refuse.
+    let program = if cfg!(windows) {
+        program
+    } else {
+        program.canonicalize().unwrap_or(program)
+    };
+    program.parent().map_or_else(PathBuf::new, Path::to_owned)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -74,8 +91,51 @@ pub fn default_state_dir() -> String {
 ///   `%AppData%\Vani\config.json`)
 /// - `MacAppStore`: `<App Group container>/vani/config.json` (shared across app and agents)
 pub fn default_config_path_for(channel: DistributionChannel) -> String {
-    let _ = channel;
-    todo!()
+    if let Some(demo) = DemoMode::root() {
+        return shown(demo.config());
+    }
+    shown(match channel {
+        DistributionChannel::Direct => direct_paths(&path_variable, &home_directory()).0,
+        DistributionChannel::MacAppStore => {
+            app_group::vani_directory(&app_group::identifier()).join("config.json")
+        }
+    })
+}
+
+fn shown(path: PathBuf) -> String {
+    path.to_string_lossy().into_owned()
+}
+
+fn path_variable(name: &str) -> Option<PathBuf> {
+    std::env::var_os(name)
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+}
+
+/// The config file and state folder `config.Paths` in the Go CLI picks on this system with neither
+/// `VANI_CONFIG` nor `VANI_STATE_DIR` set.
+fn direct_paths(var: &dyn Fn(&str) -> Option<PathBuf>, home: &Path) -> (PathBuf, PathBuf) {
+    if cfg!(target_os = "macos") {
+        let base = home.join("Library/Application Support/Vani");
+        (base.join("config.json"), base.join("state"))
+    } else if cfg!(windows) {
+        let base = var("APPDATA")
+            .unwrap_or_else(|| home.join("AppData").join("Roaming"))
+            .join("Vani");
+        (base.join("config.json"), base.join("state"))
+    } else {
+        // The XDG spec says a relative value is invalid and must be ignored.
+        let xdg = |name, fallback| {
+            var(name)
+                .filter(|d| d.is_absolute())
+                .unwrap_or_else(|| home.join(fallback))
+                .join("vani")
+        };
+        (
+            xdg("XDG_CONFIG_HOME", ".config").join("config.json"),
+            xdg("XDG_STATE_HOME", ".local/state"),
+        )
+    }
 }
 
 /// Vani's default state folder for the given distribution channel; a demo's own in a demo:
@@ -83,13 +143,97 @@ pub fn default_config_path_for(channel: DistributionChannel) -> String {
 ///   (`~/Library/Application Support/Vani/state`, `$XDG_STATE_HOME/vani`, `%AppData%\Vani\state`)
 /// - `MacAppStore`: `<App Group container>/vani/state` (shared across app and agents)
 pub fn default_state_dir_for(channel: DistributionChannel) -> String {
-    let _ = channel;
-    todo!()
+    if let Some(demo) = DemoMode::root() {
+        return shown(demo.state());
+    }
+    shown(match channel {
+        DistributionChannel::Direct => direct_paths(&path_variable, &home_directory()).1,
+        DistributionChannel::MacAppStore => {
+            app_group::vani_directory(&app_group::identifier()).join("state")
+        }
+    })
 }
 
 /// The PATH every `vani` child gets on macOS and Linux.
 #[cfg(unix)]
 const CHILD_PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin";
+
+/// What a `vani` child cannot work without on its own system, by name: where the session's secret store
+/// answers and where the user keeps config and state on Linux, and where Windows keeps itself, its
+/// programs and the user's data.
+const PASSED_ON: &[&str] = if cfg!(target_os = "macos") {
+    &[]
+} else if cfg!(windows) {
+    &[
+        "SystemRoot",
+        "SystemDrive",
+        "windir",
+        "ComSpec",
+        "PATHEXT",
+        "USERPROFILE",
+        "HOMEDRIVE",
+        "HOMEPATH",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "ProgramData",
+        "ProgramFiles",
+        "ProgramFiles(x86)",
+        "TEMP",
+        "TMP",
+    ]
+} else {
+    &[
+        "DBUS_SESSION_BUS_ADDRESS",
+        "XDG_RUNTIME_DIR",
+        "XDG_CONFIG_HOME",
+        "XDG_STATE_HOME",
+        "XDG_DATA_HOME",
+        "XDG_CACHE_HOME",
+    ]
+};
+
+/// The base environment: PATH, the home folder, the user's name and the folder for temporary files.
+fn base_environment() -> BTreeMap<String, String> {
+    let var = |name: &str| {
+        std::env::var_os(name)
+            .filter(|v| !v.is_empty())
+            .map(|v| v.to_string_lossy().into_owned())
+    };
+    let mut env = BTreeMap::new();
+    #[cfg(unix)]
+    {
+        env.insert("PATH".to_owned(), CHILD_PATH.to_owned());
+        env.insert("HOME".to_owned(), shown(home_directory()));
+        #[cfg(target_os = "macos")]
+        let (user, temp) = (
+            Some(objc2_foundation::NSUserName().to_string()),
+            objc2_foundation::NSTemporaryDirectory().to_string(),
+        );
+        #[cfg(not(target_os = "macos"))]
+        let (user, temp) = (
+            var("USER").or_else(|| var("LOGNAME")),
+            shown(std::env::temp_dir()),
+        );
+        env.extend(user.map(|user| ("USER".to_owned(), user)));
+        env.insert(
+            "TMPDIR".to_owned(),
+            format!("{}/", temp.trim_end_matches('/')),
+        );
+    }
+    #[cfg(windows)]
+    {
+        let root = var("SystemRoot").unwrap_or_else(|| r"C:\Windows".to_owned());
+        env.insert(
+            "PATH".to_owned(),
+            format!(r"{root}\System32;{root};{root}\System32\WindowsPowerShell\v1.0"),
+        );
+        env.extend(var("USERNAME").map(|user| ("USERNAME".to_owned(), user)));
+    }
+    for name in PASSED_ON {
+        env.extend(var(name).map(|value| ((*name).to_owned(), value)));
+    }
+    env
+}
 
 /// The environment every `vani` child gets: a fixed PATH, the user's home,
 /// and Vani's config and state locations when set (empty means Vani's default).
@@ -109,8 +253,39 @@ pub fn environment(
     channel: Option<DistributionChannel>,
     demo: Option<&DemoRoot>,
 ) -> BTreeMap<String, String> {
-    let _ = (config_path, state_dir, channel, demo);
-    todo!()
+    let mut env = base_environment();
+    let pin_app_group_defaults = match channel {
+        Some(channel) => channel == DistributionChannel::MacAppStore,
+        None => DistributionChannel::is_sandboxed(&process_environment()),
+    };
+    for (name, given, default) in [
+        (
+            "VANI_CONFIG",
+            config_path,
+            default_config_path_for as fn(DistributionChannel) -> String,
+        ),
+        ("VANI_STATE_DIR", state_dir, default_state_dir_for),
+    ] {
+        if let Some(path) = given.filter(|p| !p.is_empty()) {
+            env.insert(name.to_owned(), path.to_owned());
+        } else if pin_app_group_defaults {
+            env.insert(name.to_owned(), default(DistributionChannel::MacAppStore));
+        }
+    }
+    if let Some(demo) = demo {
+        // The user's own folders and secret store are not a demo's to open.
+        env.retain(|name, _| !name.starts_with("XDG_") && name != "DBUS_SESSION_BUS_ADDRESS");
+        for (name, value) in [
+            ("HOME", shown(demo.home())),
+            ("TMPDIR", shown(demo.temp()) + "/"),
+            ("VANI_CONFIG", shown(demo.config())),
+            ("VANI_STATE_DIR", shown(demo.state())),
+            ("VANI_NO_KEYCHAIN", "1".to_owned()),
+        ] {
+            env.insert(name.to_owned(), value);
+        }
+    }
+    env
 }
 
 /// This process's own environment, for the few seams that read it (never given to a child). A value that
@@ -118,7 +293,12 @@ pub fn environment(
 /// (`std::env::vars` panics on one).
 pub fn process_environment() -> BTreeMap<String, String> {
     std::env::vars_os()
-        .map(|(k, v)| (k.to_string_lossy().into_owned(), v.to_string_lossy().into_owned()))
+        .map(|(k, v)| {
+            (
+                k.to_string_lossy().into_owned(),
+                v.to_string_lossy().into_owned(),
+            )
+        })
         .collect()
 }
 
@@ -165,17 +345,424 @@ pub fn run(
     cancellation: Option<&CancelFlag>,
     on_stdout: Option<Arc<dyn Fn(&[u8]) + Send + Sync>>,
 ) -> VaniProcessOutcome {
-    let _ = (
-        binary,
-        arguments,
-        environment,
-        input,
-        timeout,
-        max_output_bytes,
-        cancellation,
-        on_stdout,
+    if !is_executable(binary) {
+        return not_started(missing(binary));
+    }
+    let cancelled = VaniProcessOutcome {
+        cancelled: true,
+        ..Default::default()
+    };
+    if cancellation.is_some_and(CancelFlag::is_set) {
+        return cancelled;
+    }
+    let deadline = Deadline::after(timeout);
+    let mut command = command(binary, arguments, environment);
+    command
+        .stdin(input.map_or_else(Stdio::null, |_| Stdio::piped()))
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(e) => return not_started(could_not_start(&e)),
+    };
+    let (stdin, stdout, stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
+    let child = ChildProcess::new(child);
+
+    // stdin, stdout and stderr each move on their own thread: any one of
+    // them done in sequence before another lets a child that fills one pipe
+    // while the parent waits on a different one stall until the timeout.
+    let stops = Arc::new(PumpStops::default());
+    let (ended, ends) = mpsc::channel();
+    let mut spawned = Ok(());
+    if let (Some(stdin), Some(input)) = (stdin, input) {
+        let (input, stops, ended) = (input.to_vec(), Arc::clone(&stops), ended.clone());
+        spawned = spawned.and(spawn(move || {
+            feed(&input, stdin, &stops);
+            let _ = ended.send(End::Fed);
+        }));
+    }
+    if let Some(stdout) = stdout {
+        let (stops, ended) = (Arc::clone(&stops), ended.clone());
+        // One byte past the ceiling is read, so a reply of exactly the ceiling is told from a longer one.
+        let limit = max_output_bytes.saturating_add(1);
+        spawned = spawned.and(spawn(move || {
+            let mut out = Vec::new();
+            pump(stdout, &stops, |bytes| {
+                if let Some(on_stdout) = &on_stdout {
+                    on_stdout(bytes);
+                }
+                let room = limit.saturating_sub(out.len()).min(bytes.len());
+                out.extend_from_slice(&bytes[..room]);
+            });
+            let _ = ended.send(End::Out(out));
+        }));
+    }
+    if let Some(stderr) = stderr {
+        let (stops, ended) = (Arc::clone(&stops), ended.clone());
+        spawned = spawned.and(spawn(move || {
+            let _ = ended.send(End::Err(drain_ends(stderr, &stops)));
+        }));
+    }
+    drop(ended);
+    let mut pipes = Pipes {
+        ends,
+        out: Vec::new(),
+        err: Vec::new(),
+    };
+    if let Err(e) = spawned {
+        stop(&child);
+        stops.cancel.set();
+        return not_started(could_not_start(&e));
+    }
+
+    let mut pipes_ended = false;
+    loop {
+        if cancellation.is_some_and(CancelFlag::is_set) {
+            stop(&child);
+            // The readers have been draining all along. Only a grandchild that never stops
+            // writing can keep one going past the second wait; its output is then not used.
+            let mut drained = pipes_ended || pipes.wait(Deadline::after(DRAIN_GRACE));
+            if !drained {
+                stops.child_gone.set();
+                drained = pipes.wait(Deadline::after(TERMINATION_GRACE));
+            }
+            stops.cancel.set();
+            if !drained {
+                return cancelled;
+            }
+            let truncated = pipes.out.len() > max_output_bytes;
+            pipes.out.truncate(max_output_bytes);
+            return VaniProcessOutcome {
+                stdout: pipes.out,
+                truncated,
+                ..cancelled
+            };
+        }
+        if deadline.passed() {
+            stop(&child);
+            stops.cancel.set();
+            pipes.wait(Deadline::after(TERMINATION_GRACE));
+            return VaniProcessOutcome {
+                timed_out: true,
+                ..Default::default()
+            };
+        }
+        // Only a caller that passed a flag waits in short slices, so its cancel is noticed promptly;
+        // every other caller keeps the single wait on the deadline.
+        let slice = match cancellation {
+            Some(_) => deadline.or_after(CANCEL_POLL_INTERVAL),
+            None => deadline,
+        };
+        if !pipes_ended {
+            pipes_ended = pipes.wait(slice);
+        } else if let Some(status) = child.wait_status(slice) {
+            let truncated = pipes.out.len() > max_output_bytes;
+            pipes.out.truncate(max_output_bytes);
+            return VaniProcessOutcome {
+                status: Some(status),
+                stdout: pipes.out,
+                truncated,
+                stderr: pipes.err,
+                ..Default::default()
+            };
+        }
+    }
+}
+
+fn not_started(why: String) -> VaniProcessOutcome {
+    VaniProcessOutcome {
+        launch_error: Some(why),
+        ..Default::default()
+    }
+}
+
+fn missing(binary: &Path) -> String {
+    format!("the vani binary is missing at {}", binary.display())
+}
+
+fn could_not_start(e: &io::Error) -> String {
+    format!("could not start vani: {}", os_error_text(e))
+}
+
+/// What the system says about `e`, without Rust's "(os error N)".
+pub(crate) fn os_error_text(e: &io::Error) -> String {
+    let text = e.to_string();
+    match text.rfind(" (os error ") {
+        Some(at) => text[..at].to_owned(),
+        None => text,
+    }
+}
+
+/// Opens `path` for this user alone (0600 when it is created), and never through a link there.
+pub(crate) fn open_private(options: &mut OpenOptions, path: &Path) -> io::Result<File> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(path)
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+        // The flag opens a link itself, which is then refused.
+        let file = options
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(path)?;
+        if file.metadata()?.file_type().is_symlink() {
+            return Err(io::Error::other("it is a link"));
+        }
+        Ok(file)
+    }
+}
+
+fn is_executable(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        std::ffi::CString::new(path.as_os_str().as_bytes())
+            // SAFETY: the pointer is to a NUL-terminated string that outlives the call.
+            .is_ok_and(|p| unsafe { libc::access(p.as_ptr(), libc::X_OK) } == 0)
+    }
+    #[cfg(windows)]
+    {
+        path.is_file()
+    }
+}
+
+/// `program` with exactly `environment`, leading a process group of its own, so that stopping it stops
+/// what it started too, and a signal meant for this process's group does not reach it.
+pub(crate) fn command(
+    program: &Path,
+    arguments: &[impl AsRef<str>],
+    environment: &BTreeMap<String, String>,
+) -> Command {
+    let mut command = Command::new(program);
+    command
+        .args(arguments.iter().map(|a| OsStr::new(a.as_ref())))
+        .env_clear()
+        .envs(environment);
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(
+        &mut command,
+        // vani is a console program; without this its window flashes over the app.
+        windows_sys::Win32::System::Threading::CREATE_NO_WINDOW,
     );
-    todo!()
+    command
+}
+
+/// A moment to give up at; one too far off to count is never.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Deadline(Option<Instant>);
+
+impl Deadline {
+    pub(crate) fn after(timeout: Duration) -> Self {
+        Self(Instant::now().checked_add(timeout))
+    }
+
+    /// This deadline, or `timeout` from now when that is sooner.
+    pub(crate) fn or_after(self, timeout: Duration) -> Self {
+        let sooner = Self::after(timeout);
+        match (self.0, sooner.0) {
+            (Some(a), Some(b)) => Self(Some(a.min(b))),
+            (a, b) => Self(a.or(b)),
+        }
+    }
+
+    /// The time left; `Duration::MAX` for never.
+    pub(crate) fn left(self) -> Duration {
+        self.0.map_or(Duration::MAX, |at| {
+            at.saturating_duration_since(Instant::now())
+        })
+    }
+
+    pub(crate) fn passed(self) -> bool {
+        self.left().is_zero()
+    }
+}
+
+/// SIGTERM, then SIGKILL after the grace period, then a last short wait for the exit to be reaped.
+fn stop(child: &ChildProcess) {
+    child.terminate();
+    if !child.wait_exit(TERMINATION_GRACE) {
+        child.force_kill();
+        child.wait_exit(TERMINATION_GRACE);
+    }
+}
+
+/// One short-lived thread per pipe. Not a shared pool: a call can sit here for as long as
+/// its timeout, and parked pool threads are what starves everything else.
+fn spawn(body: impl FnOnce() + Send + 'static) -> io::Result<()> {
+    std::thread::Builder::new()
+        .name("vani-pipe".into())
+        .stack_size(256 * 1024)
+        .spawn(body)
+        .map(drop)
+}
+
+/// What tells the pipe threads to end.
+#[derive(Default)]
+struct PumpStops {
+    cancel: CancelFlag,
+    /// The child is gone: what it wrote is already in the pipes, so the readers stop at the first
+    /// empty read instead of waiting for an end of file a grandchild can hold back.
+    child_gone: CancelFlag,
+}
+
+/// What a pipe thread hands over as it ends.
+enum End {
+    Fed,
+    Out(Vec<u8>),
+    Err(Vec<u8>),
+}
+
+struct Pipes {
+    ends: mpsc::Receiver<End>,
+    out: Vec<u8>,
+    err: Vec<u8>,
+}
+
+impl Pipes {
+    /// Whether every pipe thread has ended by `until`.
+    fn wait(&mut self, until: Deadline) -> bool {
+        loop {
+            match self.ends.recv_timeout(until.left()) {
+                Ok(End::Fed) => {}
+                Ok(End::Out(out)) => self.out = out,
+                Ok(End::Err(err)) => self.err = err,
+                Err(RecvTimeoutError::Disconnected) => return true,
+                Err(RecvTimeoutError::Timeout) => return false,
+            }
+        }
+    }
+}
+
+/// A pipe to a child, waited on without blocking for good.
+trait Pipe {
+    /// Whether the pipe can be read (or, for stdin, written) or has ended, within `timeout`.
+    /// Always true on Windows, whose pipes cannot be waited on: a blocked read there ends when the
+    /// child's job is ended, which takes every process holding the other end with it.
+    fn ready(&self, timeout: Duration) -> io::Result<bool>;
+}
+
+macro_rules! pipe {
+    ($t:ty, $events:ident) => {
+        impl Pipe for $t {
+            #[cfg(unix)]
+            fn ready(&self, timeout: Duration) -> io::Result<bool> {
+                wait_ready(
+                    std::os::fd::AsRawFd::as_raw_fd(self),
+                    libc::$events,
+                    timeout,
+                )
+            }
+            #[cfg(windows)]
+            fn ready(&self, _timeout: Duration) -> io::Result<bool> {
+                Ok(true)
+            }
+        }
+    };
+}
+pipe!(std::process::ChildStdin, POLLOUT);
+pipe!(std::process::ChildStdout, POLLIN);
+pipe!(std::process::ChildStderr, POLLIN);
+
+/// poll(2) on one descriptor: false when `timeout` ran out or a signal cut it short.
+#[cfg(unix)]
+pub(crate) fn wait_ready(fd: i32, events: i16, timeout: Duration) -> io::Result<bool> {
+    let mut p = libc::pollfd {
+        fd,
+        events,
+        revents: 0,
+    };
+    let timeout = i32::try_from(timeout.as_millis()).unwrap_or(i32::MAX);
+    // SAFETY: `p` is one valid pollfd for the whole call.
+    match unsafe { libc::poll(&mut p, 1, timeout) } {
+        n if n > 0 => Ok(true),
+        0 => Ok(false),
+        _ => match io::Error::last_os_error() {
+            e if e.kind() == io::ErrorKind::Interrupted => Ok(false),
+            e => Err(e),
+        },
+    }
+}
+
+/// Reads `pipe` chunk by chunk to end of file or until `cancel` is set, giving each chunk to `sink`.
+/// It waits in `ready`, so it notices `cancel` within `POLL_INTERVAL` even when a grandchild keeps
+/// the pipe open and silent. Once `child_gone` is set it also ends when the pipe is empty.
+fn pump(mut pipe: impl Pipe + Read, stops: &PumpStops, mut sink: impl FnMut(&[u8])) {
+    let mut chunk = vec![0; 64 * 1024];
+    while !stops.cancel.is_set() {
+        // Read before the wait, so an empty pipe is judged after the child ended.
+        let last = stops.child_gone.is_set();
+        match pipe.ready(if last { Duration::ZERO } else { POLL_INTERVAL }) {
+            Ok(true) => {}
+            Ok(false) if last => return,
+            Ok(false) => continue,
+            Err(_) => return,
+        }
+        match pipe.read(&mut chunk) {
+            Ok(0) => return,
+            Ok(n) => sink(&chunk[..n]),
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(_) => return,
+        }
+    }
+}
+
+/// Reads all of stderr, keeping the first `STDERR_HEAD` and the last `STDERR_TAIL` bytes, with
+/// `STDERR_CUT_MARKER` between them when anything was dropped. Memory stays under
+/// head + 2 * tail + one chunk.
+fn drain_ends(pipe: impl Pipe + Read, stops: &PumpStops) -> Vec<u8> {
+    let (mut kept, mut last, mut cut) = (Vec::new(), Vec::new(), false);
+    let mut keep_tail = |last: &mut Vec<u8>, over: usize| {
+        if last.len() > over {
+            last.drain(..last.len() - STDERR_TAIL);
+            cut = true;
+        }
+    };
+    pump(pipe, stops, |bytes| {
+        let (head, rest) = bytes.split_at(bytes.len().min(STDERR_HEAD - kept.len()));
+        kept.extend_from_slice(head);
+        last.extend_from_slice(rest);
+        keep_tail(&mut last, 2 * STDERR_TAIL);
+    });
+    keep_tail(&mut last, STDERR_TAIL);
+    if cut {
+        kept.extend_from_slice(STDERR_CUT_MARKER);
+    }
+    kept.append(&mut last);
+    kept
+}
+
+/// Writes all of `data` to the child's stdin and closes it, giving up on any error (EPIPE: the child
+/// is gone) or when told to stop.
+fn feed(mut data: &[u8], mut stdin: std::process::ChildStdin, stops: &PumpStops) {
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsRawFd;
+        // SAFETY: plain flag calls on a descriptor `stdin` owns.
+        unsafe {
+            let flags = libc::fcntl(stdin.as_raw_fd(), libc::F_GETFL);
+            libc::fcntl(stdin.as_raw_fd(), libc::F_SETFL, flags | libc::O_NONBLOCK);
+        }
+    }
+    while !data.is_empty() && !stops.cancel.is_set() && !stops.child_gone.is_set() {
+        match stdin.write(data) {
+            Ok(n) => data = &data[n..],
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                if stdin.ready(POLL_INTERVAL).is_err() {
+                    return;
+                }
+            }
+            Err(_) => return,
+        }
+    }
 }
 
 /// `{"error": ..., "code": ...}`, vani's own failure reply.
@@ -217,18 +804,81 @@ pub(crate) fn call<T: DeserializeOwned + 'static>(
     too_old: &str,
     cancellation: Option<&CancelFlag>,
 ) -> anyhow::Result<T> {
-    let _ = (
+    let env = environment(config_path, state_dir, None, DemoMode::root());
+    let name = command_name(args);
+    let out = run(
         binary,
         args,
-        config_path,
-        state_dir,
+        &env,
         input,
         timeout,
         max_output_bytes,
-        too_old,
         cancellation,
+        None,
     );
-    todo!()
+    if out.cancelled {
+        return Err(VaniCallCancelled { command: name }.into());
+    }
+    finished(&out, &name, timeout, max_output_bytes)?;
+    if out.status != Some(0) {
+        return Err(failure(&out, &name, too_old).into());
+    }
+    Ok(decode_reply(&out.stdout, &name, || {
+        failure(&out, &name, too_old)
+    })?)
+}
+
+/// The command's name in a message: its leading words, before any flag.
+fn command_name(args: &[impl AsRef<str>]) -> String {
+    let words: Vec<&str> = args
+        .iter()
+        .map(AsRef::as_ref)
+        .take_while(|a| !a.starts_with('-'))
+        .take(2)
+        .collect();
+    format!("vani {}", words.join(" "))
+}
+
+/// Refuses what no reply can come from: the command did not start, did not finish in time, or wrote
+/// more than the ceiling.
+fn finished(
+    out: &VaniProcessOutcome,
+    name: &str,
+    timeout: Duration,
+    max_output_bytes: usize,
+) -> Result<(), BankError> {
+    if let Some(why) = &out.launch_error {
+        return Err(BankError::new(why.clone(), None));
+    }
+    if out.timed_out {
+        return Err(did_not_finish(name, timeout));
+    }
+    if out.truncated {
+        return Err(too_large(max_output_bytes));
+    }
+    Ok(())
+}
+
+/// The error for a command that was given up on at its deadline.
+pub(crate) fn did_not_finish(name: &str, timeout: Duration) -> BankError {
+    BankError::new(
+        format!("{name} did not finish within {} s", timeout.as_secs()),
+        None,
+    )
+}
+
+/// vani's `{"error": ...}` as it wrote it.
+fn reported(stdout: &[u8]) -> Option<BankError> {
+    serde_json::from_slice::<Failure>(stdout)
+        .ok()
+        .map(|f| BankError::new(f.error, f.code))
+}
+
+/// vani's `{"error": ...}` as it wrote it, or an account of the missing reply.
+fn failure(out: &VaniProcessOutcome, name: &str, too_old: &str) -> BankError {
+    reported(&out.stdout).unwrap_or_else(|| {
+        BankError::new(no_reply(name, out, "without a reply", Some(too_old)), None)
+    })
 }
 
 /// A command's reply, read as `call` reads a command's stdout: a reply of another contract
@@ -241,8 +891,53 @@ pub(crate) fn decode_reply<T: DeserializeOwned + 'static>(
     name: &str,
     unreadable: impl Fn() -> BankError,
 ) -> Result<T, BankError> {
-    let _ = (reply, name, unreadable, supported_version::<T>());
-    todo!()
+    read_reply(reply, name, supported_version::<T>(), unreadable)
+}
+
+/// `decode_reply`, for a type whose replies are written under version `supported`, if they carry one.
+fn read_reply<T: DeserializeOwned>(
+    reply: &[u8],
+    name: &str,
+    supported: Option<i64>,
+    unreadable: impl Fn() -> BankError,
+) -> Result<T, BankError> {
+    let raw: Value = serde_json::from_slice(reply).map_err(|_| unreadable())?;
+    let raw = whole_numbers(&raw);
+    // A reply of another contract version is named as that before anything else is read from it:
+    // its shape is not this app's to judge.
+    if let (Some(supported), Some(version)) =
+        (supported, raw.get("version").filter(|v| !v.is_null()))
+    {
+        // A version this app cannot hold (1.5, a string, 10^23) is a version problem, named without the value.
+        let Some(seen) = version.as_i64() else {
+            return Err(BankError::new(
+                format!(
+                    "{name} sent a reply this app cannot read: version is not an integer this app can hold. Rebuild the app."
+                ),
+                None,
+            ));
+        };
+        if seen != supported {
+            return Err(BankError::new(
+                format!(
+                    "{name} reports reply version {seen}; this app reads version {supported}. Rebuild the app."
+                ),
+                None,
+            ));
+        }
+    }
+    serde_path_to_error::deserialize(raw.as_ref()).map_err(|e| {
+        if let Some(reported) = reported(reply) {
+            return reported;
+        }
+        match describe(&place(e.path()), e.inner()) {
+            Some(place) => BankError::new(
+                format!("{name} sent a reply this app cannot read: {place}"),
+                None,
+            ),
+            None => unreadable(),
+        }
+    })
 }
 
 /// The error for a reply past `max_output_bytes`, however it came.
@@ -261,8 +956,39 @@ pub(crate) fn too_large(max_output_bytes: usize) -> BankError {
 /// empty at the root. A type read through `crate::wire` already says its place in its message, in these
 /// words; one that says "refused: " or "is not an RFC 3339 time" is Swift's `dataCorrupted`: None.
 pub(crate) fn describe(path: &str, error: &serde_json::Error) -> Option<String> {
-    let _ = (path, error);
-    todo!()
+    let message = error.to_string();
+    // The kind is read from serde's message, which may quote the value: none of it is passed on.
+    if let Some(rest) = message.strip_prefix("missing field `") {
+        let key = rest.split('`').next().unwrap_or_default();
+        return Some(WireError::under(path, &format!("{key} is missing")).to_string());
+    }
+    if message.starts_with("invalid type: null") {
+        return Some(WireError::under(path, "the reply is missing a value").to_string());
+    }
+    if message.starts_with("invalid type: ") {
+        return Some(WireError::under(path, "the reply has the wrong type").to_string());
+    }
+    // A type read through `crate::wire` places its own errors; anything else is a value of the right
+    // type that says what it may not.
+    WireError::says_place(&message).then(|| WireError::under(path, &message).to_string())
+}
+
+/// Where the decoder stood, as `items[1].n`; empty at the root.
+pub(crate) fn place(path: &serde_path_to_error::Path) -> String {
+    use serde_path_to_error::Segment;
+    path.iter().fold(String::new(), |mut out, segment| {
+        match segment {
+            Segment::Seq { index } => out.push_str(&format!("[{index}]")),
+            Segment::Map { key } | Segment::Enum { variant: key } => {
+                if !out.is_empty() {
+                    out.push('.');
+                }
+                out.push_str(key);
+            }
+            Segment::Unknown => {}
+        }
+        out
+    })
 }
 
 /// Like `call`, but the reply is handed back as the bytes vani wrote, unchanged:
@@ -280,18 +1006,29 @@ pub(crate) fn call_raw(
     too_old: &str,
     extra_environment: &BTreeMap<String, String>,
 ) -> Result<Vec<u8>, BankError> {
-    let _ = (
+    let mut env = environment(config_path, state_dir, None, DemoMode::root());
+    env.extend(
+        extra_environment
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone())),
+    );
+    let name = command_name(args);
+    let out = run(
         binary,
         args,
-        config_path,
-        state_dir,
+        &env,
         input,
         timeout,
         max_output_bytes,
-        too_old,
-        extra_environment,
+        None,
+        None,
     );
-    todo!()
+    finished(&out, &name, timeout, max_output_bytes)?;
+    let is_object = |json| serde_json::from_slice::<serde_json::Map<String, Value>>(json).is_ok();
+    if out.status == Some(0) && is_object(&out.stdout) {
+        return Ok(out.stdout);
+    }
+    Err(failure(&out, &name, too_old))
 }
 
 // Swift's `VaniExit`: the one reading of a vani that exited without a reply this app can use. Exit 2 is vani's
@@ -323,8 +1060,75 @@ pub enum VaniExitReading {
 }
 
 pub fn read(status: Option<i32>, stderr: &[u8]) -> VaniExitReading {
-    let _ = (status, stderr);
-    todo!()
+    let text = String::from_utf8_lossy(stderr);
+    match status {
+        Some(CRASH) => VaniExitReading::Crashed {
+            line: crash_line(&text).unwrap_or_else(|| "no reason given".to_owned()),
+        },
+        Some(USAGE) => match go_panic_line(&text) {
+            Some(line) => VaniExitReading::Crashed { line },
+            None => VaniExitReading::TooOld,
+        },
+        _ => VaniExitReading::Other,
+    }
+}
+
+/// What Swift's `isNewline` splits a text at.
+fn is_newline(c: char) -> bool {
+    matches!(c, '\n'..='\r' | '\u{85}' | '\u{2028}' | '\u{2029}')
+}
+
+fn lines(text: &str) -> impl DoubleEndedIterator<Item = &str> {
+    text.split(is_newline)
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+}
+
+fn bounded(s: &str) -> String {
+    let clean = s.replace(char::is_control, " ");
+    let kept = prefix_characters(&clean, MAX_CRASH_LINE);
+    if kept.len() < clean.len() {
+        format!("{kept}...")
+    } else {
+        clean
+    }
+}
+
+fn crash_line(text: &str) -> Option<String> {
+    lines(text)
+        .rev()
+        .find_map(|l| l.strip_prefix("vani: crashed: "))
+        .or_else(|| lines(text).next_back())
+        .map(bounded)
+}
+
+/// The Go runtime's report: a line holding "panic: " or "fatal error: " (at its start, or after
+/// text an unterminated write left on the line) followed by the "goroutine N [" stack header the
+/// runtime always prints after it. The marker line nearest before the last header is the report
+/// (a nested panic prints one line per panic). A marker with no header after it is ordinary
+/// text, not a crash. None when stderr holds no report.
+fn go_panic_line(text: &str) -> Option<String> {
+    lines(text)
+        .rev()
+        .skip_while(|l| !is_goroutine_header(l))
+        .skip(1)
+        .find_map(
+            |line| match (line.find("panic: "), line.find("fatal error: ")) {
+                (Some(p), Some(f)) if f < p => Some(&line[f..]),
+                (Some(p), _) => Some(&line[p + "panic: ".len()..]),
+                (None, Some(f)) => Some(&line[f..]),
+                (None, None) => None,
+            },
+        )
+        .map(bounded)
+}
+
+/// "goroutine 12 [running]:" and its variants ("[chan receive, 3 minutes]:").
+fn is_goroutine_header(line: &str) -> bool {
+    line.strip_prefix("goroutine ").is_some_and(|rest| {
+        let after = rest.trim_start_matches(|c: char| c.is_ascii_digit());
+        after.len() < rest.len() && after.starts_with(" [")
+    })
 }
 
 /// "<command> exited N <what>", with the reading appended: how vani crashed, or `too_old` for exit 2.
@@ -365,16 +1169,63 @@ pub fn launch(
     append: bool,
     on_exit: Arc<dyn Fn(i32) + Send + Sync>,
 ) -> anyhow::Result<LaunchedJob> {
-    let _ = (program, arguments, environment, log, append, on_exit);
-    todo!()
+    if !is_executable(program) {
+        return Err(BankError::new(missing(program), None).into());
+    }
+    let cannot = |what: &str, path: &Path, e: &io::Error| {
+        BankError::new(
+            format!("cannot {what} {}: {}", path.display(), os_error_text(e)),
+            None,
+        )
+    };
+    if let Some(dir) = log.parent() {
+        make_private_directory(dir).map_err(|e| cannot("make the run log folder", dir, &e))?;
+    }
+    let mut options = OpenOptions::new();
+    if append {
+        options.append(true).create(true);
+    } else {
+        options.write(true).create(true).truncate(true);
+    }
+    let open = |e: io::Error| cannot("open the run log", log, &e);
+    let out = open_private(&mut options, log).map_err(open)?;
+    let err = out.try_clone().map_err(open)?;
+    let child = command(program, arguments, environment)
+        .stdin(Stdio::null())
+        .stdout(out)
+        .stderr(err)
+        .spawn()
+        .map_err(|e| BankError::new(could_not_start(&e), None))?;
+    let process = Arc::new(ChildProcess::new(child));
+    let waited = Arc::clone(&process);
+    let job = LaunchedJob::new(process, log.to_owned(), OffsetDateTime::now_utc());
+    let waiter = std::thread::Builder::new()
+        .name("vani-job".into())
+        .stack_size(256 * 1024)
+        .spawn(move || on_exit(waited.wait()));
+    if let Err(e) = waiter {
+        // Nothing would report its end, so the caller must not believe it is running.
+        job.stop();
+        return Err(BankError::new(could_not_start(&e), None).into());
+    }
+    Ok(job)
 }
 
 /// The last line `vani` wrote about itself in a job's log ("vani: …", the
 /// CLI's own error and warning prefix), bounded to one line; None when the
 /// log is unreadable or has none. Only the log's last 16 KB are read.
 pub fn last_vani_line(log: &Path, max_characters: usize) -> Option<String> {
-    let _ = (log, max_characters);
-    todo!()
+    const KEPT: u64 = 16_384;
+    let mut file = File::open(log).ok()?;
+    let size = file.seek(SeekFrom::End(0)).ok()?;
+    file.seek(SeekFrom::Start(size.saturating_sub(KEPT))).ok()?;
+    let mut data = Vec::new();
+    file.take(KEPT).read_to_end(&mut data).ok()?;
+    let text = String::from_utf8_lossy(&data);
+    text.split(is_newline)
+        .rev()
+        .find_map(|l| l.strip_prefix("vani: "))
+        .map(|l| PipelineStatus::bounded(l, max_characters))
 }
 
 /// A child of this process (Foundation's `Process` once it runs), shared by the thread that waits
@@ -384,6 +1235,8 @@ pub fn last_vani_line(log: &Path, max_characters: usize) -> Option<String> {
 pub(crate) struct ChildProcess {
     pid: i32,
     child: Mutex<Child>,
+    #[cfg(windows)]
+    job: Option<job::Job>,
 }
 
 impl ChildProcess {
@@ -391,6 +1244,8 @@ impl ChildProcess {
         // A pid fits an i32 on every Unix; on Windows it is only shown.
         Self {
             pid: child.id() as i32,
+            #[cfg(windows)]
+            job: job::Job::holding(&child),
             child: Mutex::new(child),
         }
     }
@@ -405,23 +1260,148 @@ impl ChildProcess {
 
     /// The exit status, or the number of the signal that ended it; None while it runs.
     pub(crate) fn exit_status(&self) -> Option<i32> {
-        todo!()
+        Self::status_of(&mut self.lock())
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Child> {
+        self.child.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn status_of(child: &mut Child) -> Option<i32> {
+        match child.try_wait() {
+            Ok(status) => status.map(|status| {
+                #[cfg(unix)]
+                let signal = std::os::unix::process::ExitStatusExt::signal(&status);
+                #[cfg(windows)]
+                let signal = None;
+                status.code().or(signal).unwrap_or(-1)
+            }),
+            // Someone else reaped it, so it has ended and its status is lost.
+            Err(_) => Some(-1),
+        }
     }
 
     /// SIGTERM; on Windows, which has none, the child is ended. Nothing once it has exited.
+    ///
+    /// Everything it started gets the signal too, as with Foundation's `terminate`.
     pub(crate) fn terminate(&self) {
-        todo!()
+        let mut child = self.lock();
+        if Self::status_of(&mut child).is_some() {
+            return;
+        }
+        #[cfg(unix)]
+        // SAFETY: a signal to the group this unreaped child leads (`command`).
+        unsafe {
+            libc::kill(-self.pid, libc::SIGTERM);
+        }
+        #[cfg(windows)]
+        if !self.job.as_ref().is_some_and(job::Job::end) {
+            let _ = child.kill();
+        }
     }
 
     /// SIGKILL. Nothing once it has exited.
     pub(crate) fn force_kill(&self) {
-        todo!()
+        let mut child = self.lock();
+        if Self::status_of(&mut child).is_none() {
+            let _ = child.kill();
+        }
     }
 
     /// Whether it exits within `timeout`.
     pub(crate) fn wait_exit(&self, timeout: Duration) -> bool {
-        let _ = timeout;
-        todo!()
+        self.wait_status(Deadline::after(timeout)).is_some()
+    }
+
+    /// Its exit status, once it exits by `until`.
+    fn wait_status(&self, until: Deadline) -> Option<i32> {
+        // An exit follows the end of the pipes within moments, so the first looks are close together.
+        let mut pause = Duration::from_micros(100);
+        loop {
+            if let Some(status) = self.exit_status() {
+                return Some(status);
+            }
+            let left = until.left();
+            if left.is_zero() {
+                return None;
+            }
+            std::thread::sleep(pause.min(left));
+            pause = (pause * 2).min(Duration::from_millis(20));
+        }
+    }
+
+    /// Its exit status, however long it runs.
+    pub(crate) fn wait(&self) -> i32 {
+        loop {
+            self.sleep_until_exit();
+            if let Some(status) = self.wait_status(Deadline::after(Duration::from_millis(250))) {
+                return status;
+            }
+        }
+    }
+
+    /// Blocks until the child has ended, without reaping it (that is done under the lock), or returns
+    /// early when the system cannot wait that way.
+    fn sleep_until_exit(&self) {
+        #[cfg(unix)]
+        // SAFETY: `info` is a valid siginfo_t to write to; WNOWAIT leaves the child to be reaped.
+        unsafe {
+            let mut info: libc::siginfo_t = std::mem::zeroed();
+            libc::waitid(
+                libc::P_PID,
+                self.pid as libc::id_t,
+                &mut info,
+                libc::WEXITED | libc::WNOWAIT,
+            );
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::io::AsRawHandle;
+            use windows_sys::Win32::System::Threading::{INFINITE, WaitForSingleObject};
+            let handle = self.lock().as_raw_handle();
+            // SAFETY: the handle stays open as long as `self.child` does, which outlives this call.
+            unsafe { WaitForSingleObject(handle, INFINITE) };
+        }
+    }
+}
+
+/// A Windows job object, which holds a child and all it starts, so they can be ended together.
+#[cfg(windows)]
+mod job {
+    use std::ffi::c_void;
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use std::process::Child;
+
+    use windows_sys::Win32::System::JobObjects::{AssignProcessToJobObject, TerminateJobObject};
+
+    // Declared here because windows-sys offers it only with its Win32_Security feature.
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CreateJobObjectW(attributes: *const c_void, name: *const u16) -> *mut c_void;
+    }
+
+    #[derive(Debug)]
+    pub(super) struct Job(OwnedHandle);
+
+    impl Job {
+        /// None when the system refuses one: the child is then ended alone. Closing the job leaves its
+        /// processes running, so a launched job outlives this app.
+        pub(super) fn holding(child: &Child) -> Option<Self> {
+            // SAFETY: null attributes and name are allowed, and a handle that is not null is ours to own.
+            let job = unsafe {
+                let handle = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+                (!handle.is_null()).then(|| Self(OwnedHandle::from_raw_handle(handle)))?
+            };
+            // SAFETY: both handles are open for the call.
+            let held =
+                unsafe { AssignProcessToJobObject(job.0.as_raw_handle(), child.as_raw_handle()) };
+            (held != 0).then_some(job)
+        }
+
+        pub(super) fn end(&self) -> bool {
+            // SAFETY: the handle is open for the call.
+            unsafe { TerminateJobObject(self.0.as_raw_handle(), 1) != 0 }
+        }
     }
 }
 
@@ -504,3 +1484,6 @@ impl CancelFlag {
         self.value.store(true, Ordering::Release);
     }
 }
+
+#[cfg(test)]
+pub(crate) mod tests;

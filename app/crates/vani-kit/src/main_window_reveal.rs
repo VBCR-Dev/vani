@@ -48,3 +48,6 @@ impl MainWindowReveal {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

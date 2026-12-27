@@ -5,9 +5,12 @@
 
 use std::collections::BTreeMap;
 
-use serde::{Deserialize, Serialize};
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 use time::{OffsetDateTime, UtcOffset};
+
+use crate::wire::whole_numbers;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -113,7 +116,9 @@ pub struct Answer {
     pub value: Vec<String>,
     pub sensitivity: Sensitivity,
     pub signatures: Vec<String>,
+    #[serde(deserialize_with = "whole_number")]
     pub uses: i64,
+    #[serde(deserialize_with = "whole_number")]
     pub fills: i64,
     pub updated_at: String,
     pub review: bool,
@@ -129,7 +134,10 @@ impl Answer {
 
     /// The answer as a JSON object, for replies.
     pub fn json_object(&self) -> serde_json::Result<Map<String, Value>> {
-        todo!()
+        Ok(match serde_json::to_value(self)? {
+            Value::Object(map) => map,
+            _ => Map::new(),
+        })
     }
 }
 
@@ -152,6 +160,7 @@ impl Settings {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Bank {
+    #[serde(deserialize_with = "whole_number")]
     pub version: i64,
     pub answers: BTreeMap<String, Answer>,
     pub settings: Settings,
@@ -172,13 +181,21 @@ impl Bank {
 
     /// Compact JSON with every object's keys sorted, as the store writes it and as the size cap measures it.
     pub fn encoded(&self) -> serde_json::Result<Vec<u8>> {
-        todo!()
+        let mut v = self.json_object()?;
+        v.sort_all_objects();
+        serde_json::to_vec(&v)
     }
 
     /// The bank as a JSON value, for replies that are not raw bytes.
     pub fn json_object(&self) -> serde_json::Result<Value> {
-        todo!()
+        serde_json::to_value(self)
     }
+}
+
+/// An integer as Swift's decoder reads one: 2.0 is 2, and 1.9 is refused.
+fn whole_number<'de, D: Deserializer<'de>>(d: D) -> Result<i64, D::Error> {
+    let v = Value::deserialize(d)?;
+    i64::deserialize(whole_numbers(&v).as_ref()).map_err(D::Error::custom)
 }
 
 impl Default for Bank {
@@ -213,3 +230,6 @@ pub fn iso_now(date: OffsetDateTime) -> String {
         d.millisecond()
     )
 }
+
+#[cfg(test)]
+mod tests;
