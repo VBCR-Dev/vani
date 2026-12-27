@@ -357,7 +357,12 @@ func TestServeFindRefreshAtShutdown(t *testing.T) {
 				}
 				return nil
 			}
-			res.closeWait = 50 * time.Millisecond
+			// Only the refresh that must outlive the wait gets a short one: Close returns as soon as the
+			// other ends, and a loaded host can take longer than 50 ms over that.
+			res.closeWait = 30 * time.Second
+			if outlives {
+				res.closeWait = 50 * time.Millisecond
+			}
 			const page = "https://boards.greenhouse.io/acme/jobs/1"
 			askServed(t, s, e, page, true)
 			block.Store(true)
@@ -374,7 +379,12 @@ func TestServeFindRefreshAtShutdown(t *testing.T) {
 			closed := make(chan error, 1)
 			go func() { closed <- res.Close() }()
 			if !outlives {
-				time.Sleep(10 * time.Millisecond)
+				// Released only once Close has marked the resident closed: before that it would install its view.
+				for marked := false; !marked; time.Sleep(time.Millisecond) {
+					res.mu.Lock()
+					marked = res.closed
+					res.mu.Unlock()
+				}
 				close(gate)
 			}
 			err := <-closed

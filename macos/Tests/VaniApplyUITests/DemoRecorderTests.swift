@@ -1,6 +1,7 @@
 #if !MAC_APP_STORE
 import AppKit
 import AVFoundation
+import os
 import SwiftUI
 import XCTest
 @testable import VaniApply
@@ -665,7 +666,8 @@ final class DemoRecorderTests: XCTestCase {
         grandchild.orderOut(nil)
         w.removeChildWindow(child)
         child.orderOut(nil)
-        try await Task.sleep(for: .milliseconds(900))
+        // macOS 26 sent nothing more once windows named in the filter had closed, until the filter was renewed.
+        try await Task.sleep(for: .seconds(2))
         let result: DemoRecordingResult = try await r.stop()
         XCTAssertEqual(result.backend, .screenCaptureKit)
         XCTAssertFalse(result.blank)
@@ -677,7 +679,8 @@ final class DemoRecorderTests: XCTestCase {
         func like(_ frame: [SIMD3<Int>], _ want: [NSColor]) -> Bool { zip(frame, want).allSatisfy { near($0, $1) } }
         XCTAssertTrue(like(movie.pixels.first!, plain), "\(movie.pixels.first!)")
         XCTAssertGreaterThan(movie.pixels.filter { like($0, open) }.count, 5, "the descendants are missing")
-        XCTAssertTrue(like(movie.pixels.last!, plain), "\(movie.pixels.last!)")
+        let lastOpen = movie.pixels.lastIndex { like($0, open) } ?? -1
+        XCTAssertTrue(like(movie.pixels.last!, plain), "\(movie.pixels.last!); the descendants are last in frame \(lastOpen) of \(movie.pixels.count), \(result.dropped) dropped")
         XCTAssertTrue(movie.pixels.allSatisfy { near($0[3], Self.red) }, "the other window is in the movie")
     }
 
@@ -747,10 +750,10 @@ final class DemoRecorderTests: XCTestCase {
         XCTAssertEqual(try files(), [])
     }
 
-    private func assertBreaksOff(_ r: DemoRecorder, about: String, from: ClosedRange<Double>, file: StaticString = #filePath, line: UInt = #line) async throws {
+    private func assertBreaksOff(_ r: DemoRecorder, about: String..., from: ClosedRange<Double>, file: StaticString = #filePath, line: UInt = #line) async throws {
         try await waitForFailure(r)
         let said = try XCTUnwrap(r.status.failure, file: file, line: line)
-        XCTAssertTrue(said.contains(about), said, file: file, line: line)
+        XCTAssertTrue(about.contains { said.contains($0) }, said, file: file, line: line)
         let second = said.firstMatch(of: /from ([0-9.]+) s on/).flatMap { Double($0.1) }
         XCTAssertTrue(second.map(from.contains) == true, said, file: file, line: line)
         do { let _: DemoRecordingResult = try await r.stop(); XCTFail("a good take", file: file, line: line) } catch {
@@ -759,14 +762,46 @@ final class DemoRecorderTests: XCTestCase {
         XCTAssertEqual(try files(), [], file: file, line: line)
     }
 
-    /// A take that was good for a second and then blank had the right length, no drops, and passed.
+    /// A buffer of one colour, as the window server would send it.
+    private func picture(_ bgra: [UInt8], _ width: Int, _ height: Int) throws -> CVPixelBuffer {
+        var made: CVPixelBuffer?
+        let attributes = [kCVPixelBufferIOSurfacePropertiesKey as String: [String: Any]()] as CFDictionary
+        XCTAssertEqual(CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_32BGRA, attributes, &made), kCVReturnSuccess)
+        let buffer = try XCTUnwrap(made)
+        CVPixelBufferLockBaseAddress(buffer, [])
+        defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
+        let bytes = try XCTUnwrap(CVPixelBufferGetBaseAddress(buffer)).assumingMemoryBound(to: UInt8.self), row = CVPixelBufferGetBytesPerRow(buffer)
+        for y in 0..<height { for x in 0..<width { for i in 0..<4 { bytes[y * row + x * 4 + i] = bgra[i] } } }
+        return buffer
+    }
+
+    /// The writer by itself, so that no window server decides what comes and when.
+    func testBlankPicturesEndTheTakeAsBlank() async throws {
+        let writer = try DemoMovieWriter(options: DemoRecordingOptions(url: url()), width: 320, height: 200,
+                                         ground: CGColor(srgbRed: 0.88, green: 0.88, blue: 0.89, alpha: 1), maxDuration: 60, patience: 0.5)
+        let ended = expectation(description: "the take ended"), said = OSAllocatedUnfairLock<String?>(initialState: nil)
+        writer.onFailure = { error in
+            said.withLock { $0 = error.localizedDescription }
+            ended.fulfill()
+        }
+        writer.offer(try picture([0, 0, 255, 255], 320, 200))
+        writer.offer(try picture([0, 0, 0, 255], 320, 200))
+        await fulfillment(of: [ended], timeout: 20)
+        let why = said.withLock { $0 } ?? "nothing"
+        XCTAssertTrue(why.contains("the picture is blank"), why)
+        XCTAssertFalse(writer.progress.blank, "the first picture showed something")
+        XCTAssertEqual(try files(), [])
+    }
+
+    /// A take that was good for a second and then blank had the right length, no drops, and passed. For a window that is
+    /// gone from sight the window server sends blank pictures or, seen on macOS 26, none: either must end the take.
     func testAPictureThatGoesBlankEndsTheTake() async throws {
         let r = try screenRecorder(patience: 0.5), w = hiddenWindow(Self.red, CGRect(x: 100, y: 100, width: 320, height: 200))
         w.orderFrontRegardless()
         try await r.start(window: w, options: DemoRecordingOptions(url: url()))
         try await Task.sleep(for: .seconds(1))
         w.alphaValue = 0
-        try await assertBreaksOff(r, about: "the picture is blank", from: 0.8...4)
+        try await assertBreaksOff(r, about: "the picture is blank", "no new picture", from: 0.8...4)
     }
 
     func testAShortBlankIsNotTheEndOfATake() async throws {
