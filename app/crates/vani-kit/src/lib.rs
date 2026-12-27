@@ -1,6 +1,8 @@
 //! Vani Apply without its windows. Each module ports the Swift file of the same name in
 //! `macos/Sources/VaniApplyKit` (`Jobs.swift` is `jobs`).
 
+#![allow(dead_code, unused_variables)]
+
 pub mod agent;
 pub mod agent_launch;
 pub mod app_group;
@@ -83,3 +85,4 @@ pub mod user_facing_error;
 pub mod vani_process;
 pub mod visible_rows;
 pub mod watchlist;
+mod wire;
