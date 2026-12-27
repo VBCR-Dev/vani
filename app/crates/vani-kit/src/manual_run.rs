@@ -16,8 +16,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use serde::Serialize;
 
 use crate::bank_validator::BankError;
-use crate::drafting::DraftRunner;
-use crate::vani_process::LaunchedJob;
+use crate::drafting::{DraftRunner, DraftRunnerPrepared};
+use crate::jobs::formatted;
+use crate::pipeline::{PipelineStatus, plural};
+use crate::run_logs;
+use crate::vani_process::{self, LaunchedJob};
 use crate::wire::{WireError, WireObject, WireStruct, wire_struct};
 
 /// A manual run's overrides: `vani run-once`'s flags (cmd/vani/runoptions.go),
@@ -114,7 +117,99 @@ impl ManualRunOptions {
     /// refuse it (the bounds checkRunOptions applies), so a bad choice is
     /// caught before anything starts. `run-request` takes the same flags.
     pub fn arguments(&self, command: &str) -> Result<Vec<String>, BankError> {
-        todo!()
+        let refuse = |why: String| Err(BankError::new(why, None));
+        if !(0..=Self::MAX_ADVANCE).contains(&self.advance) {
+            return refuse(format!(
+                "the advance cap must be within 1…{}, or 0 for advance_per_run",
+                Self::MAX_ADVANCE
+            ));
+        }
+        if !(0..=Self::MAX_WORKERS).contains(&self.workers) {
+            return refuse(format!(
+                "parallel workers must be within 1…{}, or 0 for advance_concurrency",
+                Self::MAX_WORKERS
+            ));
+        }
+        if self.list_only && self.advance != 0 {
+            return refuse("a list-only run has no advance phase to cap".to_owned());
+        }
+        if self.list_only && self.workers != 0 {
+            return refuse("a list-only run has no advance phase for parallel workers".to_owned());
+        }
+        if self.list_only && self.us_first {
+            return refuse("a list-only run has no advance phase for US first to order".to_owned());
+        }
+        if self.boards.len() > Self::MAX_BOARDS {
+            return refuse(format!(
+                "choose at most {} boards, or all of them",
+                Self::MAX_BOARDS
+            ));
+        }
+        let mut args = vec![command.to_owned()];
+        if self.advance > 0 {
+            args.extend(["--advance".to_owned(), self.advance.to_string()]);
+        }
+        if self.workers > 0 {
+            args.extend(["--workers".to_owned(), self.workers.to_string()]);
+        }
+        for board in &self.boards {
+            let named = board
+                .split_once(':')
+                .is_some_and(|(ats, token)| !ats.is_empty() && !token.is_empty());
+            if !named || board.starts_with('-') {
+                return refuse(format!(
+                    "board {} is not ats:token",
+                    PipelineStatus::bounded(board, 80)
+                ));
+            }
+            args.extend(["--board".to_owned(), board.clone()]);
+        }
+        if self.scoped() {
+            if self.list_only {
+                return refuse(
+                    "a list-only run has no advance phase to limit to companies or places"
+                        .to_owned(),
+                );
+            }
+            if self.remote && self.or_remote {
+                return refuse(
+                    "only remote and remote-or-these-places exclude each other".to_owned(),
+                );
+            }
+            if self.or_remote && self.states.is_empty() && self.areas.is_empty() {
+                return refuse("remote-or-these-places needs a state or an area".to_owned());
+            }
+            for (flag, items) in [
+                ("--company", &self.companies),
+                ("--state", &self.states),
+                ("--area", &self.areas),
+            ] {
+                if items.is_empty() {
+                    continue;
+                }
+                // vani splits each list on commas, so an item holding one would become two.
+                if items.iter().any(|i| i.trim().is_empty() || i.contains(',')) {
+                    return refuse(format!("{flag} needs names without commas"));
+                }
+                args.extend([flag.to_owned(), items.join(",")]);
+            }
+            if self.remote {
+                args.push("--remote".to_owned());
+            }
+            if self.or_remote {
+                args.push("--or-remote".to_owned());
+            }
+        }
+        if self.list_only {
+            args.push("--list-only".to_owned());
+        }
+        if self.us_first {
+            args.push("--us-first".to_owned());
+        }
+        if self.no_digest {
+            args.push("--no-digest".to_owned());
+        }
+        Ok(args)
     }
 
     /// The sheet's footer. While the daemon holds the ledger it makes the run;
@@ -133,7 +228,36 @@ impl ManualRunOptions {
     /// numbers are separate sentences: the cap also scores and explains
     /// postings already past triage, and a kept schedule omits the number.
     pub fn backlog_help(waiting: i64, advance_per_run: Option<i64>) -> String {
-        todo!()
+        let waiting_sentence = match waiting {
+            ..1 => "Nothing is awaiting triage.".to_owned(),
+            1 => "1 posting is awaiting triage.".to_owned(),
+            _ => format!("{} postings are awaiting triage.", formatted(waiting)),
+        };
+        let cap_sentence = match advance_per_run.filter(|cap| *cap > 0) {
+            Some(cap) if waiting > cap => {
+                // Slots also go to scoring and explaining, so more of this list can
+                // stay than waiting minus the cap. The count is a floor.
+                let rest = match waiting - cap {
+                    1 => "At least 1 awaiting triage stays for a later run.".to_owned(),
+                    rest => format!(
+                        "At least {} awaiting triage stay for a later run.",
+                        formatted(rest)
+                    ),
+                };
+                format!(
+                    "This pass advances at most {} postings (advance_per_run). That cap also covers scoring and explaining postings already past triage. {rest}",
+                    formatted(cap)
+                )
+            }
+            Some(cap) => format!(
+                "The cap is advance_per_run of {}. It is not the awaiting-triage count, because this pass also scores and explains postings already past triage.",
+                formatted(cap)
+            ),
+            None => "The cap is advance_per_run. It is not the awaiting-triage count, because this pass also scores and explains postings already past triage. This status does not say what advance_per_run is.".to_owned(),
+        };
+        format!(
+            "{waiting_sentence} {cap_sentence} Every board is listed first. No digest is written. A cap set in the sheet is a shorter pass. Start Run is what spends. These choices are not kept for the next Run Now."
+        )
     }
 
     /// Help for the Triage now button. `kept` is `schedule.kept` and
@@ -152,13 +276,64 @@ impl ManualRunOptions {
     /// TX; no digest", as `vani runs show` words it (optionsSummary). `None` for a
     /// run with no overrides.
     pub fn summary(&self) -> Option<String> {
-        todo!()
+        if self.is_default() {
+            return None;
+        }
+        let mut parts = Vec::new();
+        let counted = |n: i64, noun: &str| format!("{n} {noun}{}", plural(n));
+        if !self.boards.is_empty() {
+            parts.push(counted(self.boards.len() as i64, "board"));
+        }
+        if self.list_only {
+            parts.push("list only".to_owned());
+        } else if self.advance > 0 {
+            parts.push(format!("advance cap {}", self.advance));
+        }
+        if self.workers > 0 {
+            parts.push(counted(self.workers, "worker"));
+        }
+        if self.us_first {
+            parts.push("US first".to_owned());
+        }
+        if let Some(scope) = self.scope_words() {
+            parts.push(format!("advancing only {scope}"));
+        }
+        if self.no_digest {
+            parts.push("no digest".to_owned());
+        }
+        Some(parts.join("; "))
     }
 
     /// The scope as vani's scopeWords says it: "postings at acme, initech in
     /// TX or remote", "remote postings". `None` for no scope.
     pub fn scope_words(&self) -> Option<String> {
-        todo!()
+        if !self.scoped() {
+            return None;
+        }
+        let mut words = if self.remote {
+            "remote postings"
+        } else {
+            "postings"
+        }
+        .to_owned();
+        if !self.companies.is_empty() {
+            let shown = &self.companies[..self.companies.len().min(5)];
+            words += &format!(" at {}", shown.join(", "));
+            let more = self.companies.len() - shown.len();
+            if more > 0 {
+                words += &format!(" and {more} more companies");
+            }
+        }
+        let places = [self.states.as_slice(), self.areas.as_slice()]
+            .concat()
+            .join(", ");
+        if !places.is_empty() {
+            words += &format!(" in {places}");
+            if self.or_remote {
+                words += " or remote";
+            }
+        }
+        Some(words)
     }
 }
 
@@ -333,6 +508,41 @@ impl ManualRunLauncher {
         state_dir: &str,
         on_exit: Arc<dyn Fn(i32) + Send + Sync>,
     ) -> anyhow::Result<Arc<LaunchedJob>> {
-        todo!()
+        if state_dir.is_empty() {
+            return Err(BankError::new("vani has not reported its state folder yet", None).into());
+        }
+        let args = options.arguments("run-once")?;
+        let launch = match self.runner.prepare(&args, true, true) {
+            DraftRunnerPrepared::Launch(launch) => launch,
+            DraftRunnerPrepared::Refused(reply) => {
+                let why = reply
+                    .error
+                    .unwrap_or_else(|| "vani could not be started".to_owned());
+                return Err(BankError::new(why, None).into());
+            }
+        };
+        // The launch truncates manual.log: keep the previous run's first (run_logs).
+        run_logs::rotate(state_dir, run_logs::MAX_KEPT, run_logs::MAX_KEPT_BYTES)?;
+        let log = Self::log_url(state_dir);
+        // vani records this path in the run's record, so `vani runs failures`
+        // names this run's log. An environment variable, not a flag: a vani
+        // that predates it ignores it and still runs.
+        let mut environment = launch.environment;
+        environment.insert(
+            Self::LOG_ENVIRONMENT_KEY.to_owned(),
+            log.to_string_lossy().into_owned(),
+        );
+        vani_process::launch(
+            &launch.program,
+            &launch.arguments,
+            &environment,
+            &log,
+            false,
+            on_exit,
+        )
+        .map(Arc::new)
     }
 }
+
+#[cfg(test)]
+mod tests;

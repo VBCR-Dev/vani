@@ -5,15 +5,82 @@
 //! vani could not read is not ok and says why, and its numbers are absent, never
 //! zero. Nothing here reads the state folder itself.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::time::Duration;
 
-use time::OffsetDateTime;
+use serde::de::DeserializeOwned;
+use time::{OffsetDateTime, UtcOffset};
+use unicode_properties::{GeneralCategory, UnicodeGeneralCategory};
+use unicode_segmentation::UnicodeSegmentation;
 
+use crate::bank_validator::BankError;
 use crate::manual_run::ManualRunOptions;
 use crate::run_notice::NoticeWire;
+use crate::vani_process;
 use crate::wire::{WireError, WireObject, WireStruct, wire_struct};
+
+/// The text of a field that has one: an empty string says nothing, as an absent one does.
+fn text(field: &Option<String>) -> Option<&str> {
+    field.as_deref().filter(|s| !s.is_empty())
+}
+
+/// The plural ending for `n` of something.
+pub(crate) fn plural(n: i64) -> &'static str {
+    if n == 1 { "" } else { "s" }
+}
+
+fn sum(counts: impl Iterator<Item = i64>) -> i64 {
+    counts.fold(0, i64::saturating_add)
+}
+
+/// Seconds from `from` to `to`; negative when `to` is earlier.
+pub(crate) fn seconds_between(from: OffsetDateTime, to: OffsetDateTime) -> f64 {
+    (to - from).as_seconds_f64()
+}
+
+/// "Oct 14, 2026 at 5:46 AM" on this computer's clock (Swift's abbreviated date and shortened time).
+pub fn local_date_time(at: OffsetDateTime) -> String {
+    let at = at.to_offset(local_offset(at));
+    let (hour, noon) = match at.hour() {
+        0 => (12, "AM"),
+        h @ 1..12 => (h, "AM"),
+        12 => (12, "PM"),
+        h => (h - 12, "PM"),
+    };
+    let month = at.month().to_string();
+    format!(
+        "{} {}, {} at {hour}:{:02} {noon}",
+        &month[..3],
+        at.day(),
+        at.year(),
+        at.minute()
+    )
+}
+
+/// This computer's offset from UTC at `at`; UTC when the system cannot say.
+#[cfg(unix)]
+fn local_offset(at: OffsetDateTime) -> UtcOffset {
+    // `time` refuses to answer in a process with threads, which the app always is.
+    let seconds: libc::time_t = at.unix_timestamp();
+    let mut parts = std::mem::MaybeUninit::<libc::tm>::uninit();
+    // SAFETY: both pointers are valid for the call, and `parts` is read only when it was filled in.
+    let offset = unsafe {
+        if libc::localtime_r(&seconds, parts.as_mut_ptr()).is_null() {
+            return UtcOffset::UTC;
+        }
+        parts.assume_init().tm_gmtoff
+    };
+    i32::try_from(offset)
+        .ok()
+        .and_then(|s| UtcOffset::from_whole_seconds(s).ok())
+        .unwrap_or(UtcOffset::UTC)
+}
+
+#[cfg(not(unix))]
+fn local_offset(at: OffsetDateTime) -> UtcOffset {
+    UtcOffset::local_offset_at(at).unwrap_or(UtcOffset::UTC)
+}
 
 // MARK: - Status
 
@@ -52,35 +119,306 @@ impl PipelineStatus {
     /// A skipped daily slot later than the last real run. A run still marked
     /// running hides it. A facet that did not decode is not a skip.
     pub fn skipped_slot(&self) -> Option<PipelineStatusSkip> {
-        todo!()
+        let skip = self
+            .last_skip
+            .as_ref()
+            .filter(|s| s.ok && self.last_run.state != PipelineStatusLastRunState::Running)?;
+        let slot = skip.slot?;
+        match self.last_run.finished_at.or(self.last_run.started_at) {
+            Some(cutoff) if slot <= cutoff => None,
+            _ => Some(skip.clone()),
+        }
     }
 
     /// Everything the user should look at, worst first. An empty list is a
     /// pipeline whose every section was read and is fine.
     pub fn issues(&self, now: OffsetDateTime) -> Vec<PipelineIssue> {
-        todo!()
+        use PipelineIssueSeverity::{Problem, Warning};
+        let mut out: Vec<PipelineIssue> = Vec::new();
+        let mut add = |severity, title: String, detail: Option<String>| {
+            out.push(PipelineIssue {
+                severity,
+                title,
+                detail,
+            });
+        };
+        if !self.config.ok {
+            add(
+                Problem,
+                "The Vani config could not be read".to_owned(),
+                self.config.reason.clone(),
+            );
+        }
+        if !self.ledger.ok {
+            add(
+                Problem,
+                "The ledger could not be read".to_owned(),
+                self.ledger.reason.clone(),
+            );
+        }
+
+        let run = &self.last_run;
+        let skipped = self.skipped_slot();
+        match run.state {
+            PipelineStatusLastRunState::Failed => {
+                let stage = run
+                    .stage
+                    .as_ref()
+                    .map(|s| format!(" ({s})"))
+                    .unwrap_or_default();
+                add(
+                    Problem,
+                    format!("The last run failed{stage}"),
+                    run.error.clone().or_else(|| run.reason.clone()),
+                );
+            }
+            PipelineStatusLastRunState::Interrupted => add(
+                Problem,
+                "The last run did not finish".to_owned(),
+                Some(
+                    "It started but its process is gone (a crash, a shutdown or a kill)."
+                        .to_owned(),
+                ),
+            ),
+            PipelineStatusLastRunState::Unknown => add(
+                Problem,
+                "The last run could not be read".to_owned(),
+                run.reason.clone(),
+            ),
+            PipelineStatusLastRunState::Cancelled => add(
+                Warning,
+                "The last run was cancelled".to_owned(),
+                run.error.clone(),
+            ),
+            PipelineStatusLastRunState::Never => {
+                if skipped.is_none() {
+                    add(
+                        Warning,
+                        "No daily run has been recorded yet".to_owned(),
+                        run.reason.clone(),
+                    );
+                }
+            }
+            PipelineStatusLastRunState::Ok => {
+                if let Some(finished) = run.finished_at
+                    && skipped.is_none()
+                    && now - finished > Self::STALE_AFTER
+                {
+                    add(
+                        Warning,
+                        "No run in over a day".to_owned(),
+                        Some(format!(
+                            "The last successful run finished {} ago.",
+                            Self::age(seconds_between(finished, now))
+                        )),
+                    );
+                }
+            }
+            PipelineStatusLastRunState::Running => {}
+        }
+
+        if let Some(skip) = self.last_skip.as_ref().filter(|s| !s.ok) {
+            add(
+                Warning,
+                "A skipped daily slot could not be read".to_owned(),
+                skip.reason.clone(),
+            );
+        } else if let Some(skip) = &skipped {
+            add(
+                Warning,
+                "A daily slot was skipped".to_owned(),
+                skip.detail(),
+            );
+        }
+        if let Some(inbox) = &self.inbox {
+            if !inbox.ok {
+                add(
+                    Warning,
+                    "The last inbox poll could not be read".to_owned(),
+                    inbox.reason.clone(),
+                );
+            } else if let Some(err) = text(&inbox.error) {
+                add(
+                    Warning,
+                    "The last inbox poll failed".to_owned(),
+                    Some(Self::bounded(err, 300)),
+                );
+            } else if inbox.bad > 0 || inbox.unreadable > 0 {
+                add(
+                    Warning,
+                    "The last inbox poll left files unread".to_owned(),
+                    Some(inbox.summary()),
+                );
+            }
+        }
+
+        // A notice this app cannot read is never a quiet day: say so.
+        if let Some(NoticeWire::Unsupported(why)) = &run.notice {
+            add(Warning, "Run notices are off".to_owned(), Some(why.clone()));
+        }
+
+        let settled = run
+            .boards
+            .as_ref()
+            .filter(|_| run.state != PipelineStatusLastRunState::Running);
+        // A board that failed or was skipped is a warning even on a run that
+        // succeeded: its postings silently stop updating otherwise.
+        if let Some(b) = settled.filter(|b| b.unread_count() > 0) {
+            let names = b
+                .problems(3)
+                .into_iter()
+                .map(|l| l.board)
+                .collect::<Vec<_>>()
+                .join(", ");
+            let n = b.unread_count();
+            add(
+                Warning,
+                format!("{n} board{} could not be read last run", plural(n)),
+                (!names.is_empty()).then_some(names),
+            );
+        }
+
+        // An ongoing board problem is attention, never a failure (it does not
+        // reach `has_failures`): boards no good read has touched for over 36 hours
+        // (cmd/vani/boardhealth.go), whose postings stop being refreshed.
+        if let Some(b) = settled.filter(|b| b.stale_count > 0) {
+            let n = b.stale_count;
+            add(
+                Warning,
+                format!("{n} board{} with no good read for over 36 hours", plural(n)),
+                Some("their postings are not being refreshed; vani status names them".to_owned()),
+            );
+        }
+
+        if !self.schedule.ok {
+            add(
+                Warning,
+                "The schedule could not be read".to_owned(),
+                self.schedule.reason.clone(),
+            );
+        }
+        // A schedule nothing fires reads as fine everywhere else: say it. Quiet
+        // only when nothing is overdue and nothing waits; the schedule row still
+        // says it is not kept.
+        if self.schedule.is_unkept() {
+            // `kept: false` without its details is a vani we cannot qualify: warn.
+            let u = self
+                .schedule
+                .unkept
+                .clone()
+                .unwrap_or_else(|| PipelineStatusScheduleUnkept {
+                    overdue: Some(true),
+                    ..Default::default()
+                });
+            if u.overdue == Some(true) || u.awaiting_triage.unwrap_or(0) > 0 {
+                add(
+                    Warning,
+                    "The daily schedule is not being kept".to_owned(),
+                    Some(u.summary(self.schedule.daily_at.as_deref(), now)),
+                );
+            }
+        }
+        // A daemon started without the decision key keeps the schedule and triages nothing.
+        if let Some(m) = self
+            .daemon
+            .as_ref()
+            .filter(|d| d.running)
+            .and_then(|d| d.model.as_ref())
+            .filter(|m| !m.enabled)
+        {
+            add(
+                Warning,
+                "The daemon's decision model is off".to_owned(),
+                m.reason.clone(),
+            );
+        }
+        if !self.backends.ok {
+            add(
+                Warning,
+                "Spend and caps are unknown".to_owned(),
+                self.backends.reason.clone(),
+            );
+        }
+        for b in &self.backends.items {
+            if !b.ok {
+                add(
+                    Warning,
+                    format!("Today's spend on {} could not be read", b.name),
+                    b.reason.clone(),
+                );
+            } else if b.exhausted == Some(true) {
+                add(
+                    Warning,
+                    format!("{}'s daily budget is spent", b.name),
+                    Some("Postings wait for tomorrow's cap or another backend.".to_owned()),
+                );
+            }
+        }
+        out.sort_by_key(|i| std::cmp::Reverse(i.severity));
+        out
     }
 
     pub fn health(&self, now: OffsetDateTime) -> PipelineHealth {
-        todo!()
+        match self.issues(now).iter().map(|i| i.severity).max() {
+            Some(PipelineIssueSeverity::Problem) => PipelineHealth::Problem,
+            Some(PipelineIssueSeverity::Warning) => PipelineHealth::Warning,
+            None => PipelineHealth::Healthy,
+        }
     }
 
     /// "5 min", "3 h", "2 days": the coarsest unit that is not zero.
     pub fn age(seconds: f64) -> String {
-        todo!()
+        let s = seconds.max(0.0);
+        let whole = |unit: f64| (s / unit).round() as i64;
+        if s < 90.0 {
+            "under 2 min".to_owned()
+        } else if s < 5400.0 {
+            format!("{} min", whole(60.0))
+        } else if s < 172_800.0 {
+            format!("{} h", whole(3600.0))
+        } else {
+            format!("{} days", whole(86400.0))
+        }
     }
 
     /// "1 eligible posting", "2639 eligible postings": plain numbers, as the
     /// Ledger section and the Jobs tab print them.
     pub(crate) fn postings(n: i64, adjective: &str) -> String {
-        todo!()
+        format!("{n} {adjective} posting{}", plural(n))
     }
 
     /// Untrusted text made fit for one line: whitespace, control and format
     /// characters (newlines, bidi overrides) become single spaces, and anything
     /// past `max` characters is cut with an ellipsis.
     pub fn bounded(s: &str, max: usize) -> String {
-        todo!()
+        let mut out = String::new();
+        let mut space = false;
+        for ch in s.graphemes(true) {
+            let blank = ch.starts_with(char::is_whitespace)
+                || ch.chars().any(|c| {
+                    matches!(
+                        c.general_category(),
+                        GeneralCategory::Control
+                            | GeneralCategory::Format
+                            | GeneralCategory::LineSeparator
+                            | GeneralCategory::ParagraphSeparator
+                    )
+                });
+            if blank {
+                space = !out.is_empty();
+                continue;
+            }
+            if space {
+                out.push(' ');
+                space = false;
+            }
+            out.push_str(ch);
+        }
+        if out.graphemes(true).nth(max).is_none() {
+            return out;
+        }
+        let kept: String = out.graphemes(true).take(max.saturating_sub(1)).collect();
+        kept + "…"
     }
 }
 
@@ -466,7 +804,42 @@ impl PipelineStatusLastRun {
     /// a short listing's hold and deaths that wait a read are shown and are not
     /// failures.
     pub fn has_failures(&self) -> bool {
-        todo!()
+        use PipelineStatusLastRunBoardsItemOutcome::{Failed, RateLimited};
+        if !self.ok {
+            return false;
+        }
+        let boards_failed = self.boards.as_ref().is_some_and(|b| {
+            b.failed > 0
+                || b.pay_failed > 0
+                || b.clock_behind > 0
+                || b.mass_dead > 0
+                || b.items
+                    .iter()
+                    .any(|i| matches!(i.outcome, Failed | RateLimited))
+        });
+        matches!(
+            self.state,
+            PipelineStatusLastRunState::Failed | PipelineStatusLastRunState::Interrupted
+        ) || text(&self.error).is_some()
+            || boards_failed
+            || text(&self.impressions_error).is_some()
+            || self.log_dropped > 0
+            || self.shadow.as_ref().is_some_and(|x| x.is_failure())
+            || self.exclusions.as_ref().is_some_and(|x| x.is_failure())
+            || self.logos.as_ref().is_some_and(|x| x.is_failure())
+            || self.near_dup.as_ref().is_some_and(|x| x.is_failure())
+            || self.semantic.as_ref().is_some_and(|x| x.is_failure())
+            || self.semantic_pre.as_ref().is_some_and(|x| x.is_failure())
+            || text(&self.digest_warning).is_some()
+            || self.explain.as_ref().is_some_and(|x| x.is_failure())
+            || self
+                .advance
+                .as_ref()
+                .is_some_and(|a| a.fail_open.is_failure() || a.notes.is_failure())
+            || self
+                .backend_errors
+                .as_ref()
+                .is_some_and(|e| !e.causes.is_empty() || e.unrecorded > 0)
     }
 
     /// Postings the run added to the ledger (a ledger-derived difference, not
@@ -477,7 +850,18 @@ impl PipelineStatusLastRun {
 
     /// What the run changed, by status: only statuses whose count moved.
     pub fn status_changes(&self) -> Vec<(String, i64)> {
-        todo!()
+        let (Some(before), Some(after)) = (&self.counts_before, &self.counts_after) else {
+            return Vec::new();
+        };
+        let statuses: BTreeSet<&String> = before.keys().chain(after.keys()).collect();
+        statuses
+            .into_iter()
+            .filter_map(|s| {
+                let count = |m: &BTreeMap<String, i64>| m.get(s).copied().unwrap_or(0);
+                let delta = count(after).saturating_sub(count(before));
+                (delta != 0).then(|| (s.clone(), delta))
+            })
+            .collect()
     }
 }
 
@@ -668,59 +1052,209 @@ impl PipelineStatusLastRunProgress {
 
     /// Parallelism during board scraping or triage. Empty when sequential or unreported.
     pub fn parallel_note(&self) -> String {
-        todo!()
+        match self.stage.as_str() {
+            "listing" if self.ok && self.in_flight > 1 => {
+                format!("{} boards in flight", self.in_flight)
+            }
+            "advance" if self.ok && self.workers > 1 => {
+                format!("{} parallel workers", self.workers)
+            }
+            _ => String::new(),
+        }
     }
 
     /// The banner title while this snapshot can be trusted. Empty when it
     /// cannot, so the banner keeps "A run is going".
     pub fn headline(&self) -> String {
-        todo!()
+        if !self.ok {
+            return String::new();
+        }
+        match self.stage.as_str() {
+            "listing" => self.listing_headline(),
+            "advance" => "Triaging postings".to_owned(),
+            "starting" => "Starting".to_owned(),
+            "preparing" => "Preparing the run".to_owned(),
+            "inbox" => "Reading saved listings".to_owned(),
+            "near_dup" => "Checking near-duplicates".to_owned(),
+            "exclusions" => "Applying exclusions".to_owned(),
+            "logos" => "Fetching company icons".to_owned(),
+            "warm" => "Warming the knowledge base".to_owned(),
+            "backfill" => "Filling in earlier readings".to_owned(),
+            "digest" => "Writing the digest".to_owned(),
+            stage => PipelineStatus::bounded(stage, 80),
+        }
     }
 
     /// The banner's second line: place and counts. Empty when there is
     /// nothing to add under the title.
     pub fn line(&self) -> String {
-        todo!()
+        match self.stage.as_str() {
+            "listing" if self.ok => self.listing_line(),
+            "advance" if self.ok => self.advance_line(),
+            _ => String::new(),
+        }
     }
 
     /// One row for the last-run panel.
     pub fn now_text(&self) -> String {
-        todo!()
+        if !self.ok {
+            return format!(
+                "Live progress could not be read: {}",
+                PipelineStatus::bounded(self.reason.as_deref().unwrap_or("unreadable"), 300)
+            );
+        }
+        [self.headline(), self.portal_id(), self.line()]
+            .into_iter()
+            .filter(|p| !p.is_empty())
+            .collect::<Vec<_>>()
+            .join(" · ")
     }
 
     pub fn meter(&self) -> Option<PipelineStatusLastRunProgressMeter> {
-        todo!()
+        let (done, total) = match self.stage.as_str() {
+            "listing" if self.ok => (self.index, self.total),
+            "advance" if self.ok => (self.attempted, self.limit),
+            _ => return None,
+        };
+        (total > 0).then(|| PipelineStatusLastRunProgressMeter {
+            done: done.clamp(0, total),
+            total,
+        })
     }
 
     /// "2 of 5", "5 boards", or the triage fraction. Empty when this stage has no place.
     pub fn place_text(&self) -> String {
-        todo!()
+        match self.stage.as_str() {
+            "listing" if self.ok && self.total > 0 => {
+                if self.index > 0 {
+                    format!("{} of {}", self.index, self.total)
+                } else {
+                    format!("{} boards", self.total)
+                }
+            }
+            "advance" if self.ok => self.advance_line(),
+            _ => String::new(),
+        }
     }
 
     /// Counts only, so a bar can carry the fraction beside them.
     pub fn counts_text(&self) -> String {
-        todo!()
+        if self.ok && self.stage == "listing" {
+            self.count_parts().join(" · ")
+        } else {
+            String::new()
+        }
     }
 
     /// The board id under a company title. Empty when the title already is that id.
     pub fn portal_id(&self) -> String {
-        todo!()
+        if self.ok && !self.company.is_empty() {
+            self.board_id()
+        } else {
+            String::new()
+        }
     }
 
     /// Set while a board's listings are being saved, which can sit there a while.
     pub fn phase_note(&self) -> String {
-        todo!()
+        if self.ok && self.stage == "listing" && self.phase == "reconciling" {
+            "saving the listing".to_owned()
+        } else {
+            String::new()
+        }
     }
 
     pub fn attention(&self) -> PipelineStatusLastRunProgressAttention {
-        todo!()
+        use PipelineStatusLastRunProgressAttention::{Calm, Caution, Problem};
+        match self.outcome.as_str() {
+            _ if !self.ok => Problem,
+            "failed" => Problem,
+            "rate_limited" => Caution,
+            _ => Calm,
+        }
     }
 
     /// How long this snapshot has been the current one. Empty when it
     /// cannot be trusted or names no time. Under five seconds is "just
     /// now", so a clock that is a little ahead does not print a negative age.
     pub fn updated_text(&self, now: OffsetDateTime) -> String {
-        todo!()
+        let Some(updated_at) = self.updated_at.filter(|_| self.ok) else {
+            return String::new();
+        };
+        let s = seconds_between(updated_at, now);
+        if s < 5.0 {
+            "Updated just now.".to_owned()
+        } else if s < 90.0 {
+            format!("Updated {} s ago.", s as i64)
+        } else {
+            format!("Updated {} ago.", PipelineStatus::age(s))
+        }
+    }
+
+    fn count_parts(&self) -> Vec<String> {
+        [
+            (self.read, "read"),
+            (self.failed, "failed"),
+            (self.rate_limited, "rate-limited"),
+            (self.skipped, "skipped"),
+            (self.listed, "listed"),
+        ]
+        .into_iter()
+        .filter(|(n, _)| *n > 0)
+        .map(|(n, word)| format!("{n} {word}"))
+        .collect()
+    }
+
+    /// "gh:acme", or the ats alone. Empty when no board is named.
+    fn board_id(&self) -> String {
+        if self.ats.is_empty() || self.token.is_empty() {
+            self.ats.clone()
+        } else {
+            format!("{}:{}", self.ats, self.token)
+        }
+    }
+
+    fn listing_headline(&self) -> String {
+        let verb = match (self.phase.as_str(), self.outcome.as_str()) {
+            ("reconciling", _) => "Saving",
+            ("done", "failed") => "Could not read",
+            ("done", "rate_limited") => "Rate-limited",
+            ("done", "skipped") => "Skipped",
+            ("done", _) => "Read",
+            _ => "Reading",
+        };
+        let name = if self.company.is_empty() {
+            self.board_id()
+        } else {
+            self.company.clone()
+        };
+        if !name.is_empty() {
+            format!("{verb} {name}")
+        } else if self.index == 0 {
+            "Reading boards".to_owned()
+        } else {
+            "Reading a board".to_owned()
+        }
+    }
+
+    fn listing_line(&self) -> String {
+        [self.phase_note(), self.place_text()]
+            .into_iter()
+            .filter(|p| !p.is_empty())
+            .chain(self.count_parts())
+            .collect::<Vec<_>>()
+            .join(" · ")
+    }
+
+    fn advance_line(&self) -> String {
+        if self.limit <= 0 {
+            return String::new();
+        }
+        let mut s = format!("{} of {}", self.attempted, self.limit);
+        if self.eligible > self.limit {
+            s += &format!(" · {} eligible", self.eligible);
+        }
+        s
     }
 }
 
@@ -841,7 +1375,28 @@ impl PipelineStatusLastRunNearDup {
     }
 
     pub fn summary(&self) -> String {
-        todo!()
+        let bounded = |s: &str| PipelineStatus::bounded(s, 200);
+        if self.is_failure() {
+            let mut parts = Vec::new();
+            if self.partial || self.similarity_errors > 0 {
+                parts.push(format!(
+                    "partial={}, {} similarity error(s)",
+                    self.partial, self.similarity_errors
+                ));
+            }
+            parts.extend(
+                [&self.note, &self.similarity_off, &self.worked_on_unread]
+                    .into_iter()
+                    .filter_map(text)
+                    .map(bounded),
+            );
+            return parts.join(": ");
+        }
+        let mut line = format!("finished ({} compared)", self.compared);
+        if let Some(note) = text(&self.similarity_note) {
+            line += &format!("; {}", bounded(note));
+        }
+        line
     }
 }
 
@@ -882,7 +1437,16 @@ impl PipelineStatusLastRunExclusions {
     }
 
     pub fn summary(&self) -> String {
-        todo!()
+        if self.is_failure() {
+            format!(
+                "{} description(s) could not be read back, {} location check(s) could not run",
+                self.body_unavailable, self.unread
+            )
+        } else if self.dropped == 0 && self.reopened == 0 {
+            "finished".to_owned()
+        } else {
+            format!("{} dropped, {} reopened", self.dropped, self.reopened)
+        }
     }
 }
 
@@ -917,7 +1481,17 @@ impl PipelineStatusLastRunLogos {
     }
 
     pub fn summary(&self) -> String {
-        todo!()
+        if !self.is_failure() {
+            return format!("{} fetched, {} fresh", self.fetched, self.fresh);
+        }
+        let mut line = format!("{} failed", self.failed);
+        if let Some(example) = text(&self.example) {
+            line += &format!(": {}", PipelineStatus::bounded(example, 200));
+        }
+        if let Some(reset) = text(&self.state_reset) {
+            line += &format!("; state reset: {}", PipelineStatus::bounded(reset, 200));
+        }
+        line
     }
 }
 
@@ -958,7 +1532,23 @@ impl PipelineStatusLastRunShadow {
     }
 
     pub fn summary(&self) -> String {
-        todo!()
+        let mut parts = Vec::new();
+        if let Some(local) = text(&self.local) {
+            parts.push(format!(
+                "Local decision model not started: {}",
+                PipelineStatus::bounded(local, 200)
+            ));
+        }
+        if let Some(note) = text(&self.note) {
+            parts.push(PipelineStatus::bounded(note, 200));
+        }
+        if self.errors > 0 || self.busy_skips > 0 {
+            parts.push(format!(
+                "{} call(s) or slot(s) failed, {} sampled posting(s) skipped while busy",
+                self.errors, self.busy_skips
+            ));
+        }
+        parts.join("; ")
     }
 }
 
@@ -992,11 +1582,30 @@ impl PipelineStatusLastRunSemanticReport {
     /// A warm that did not do what it was asked. Spending the warm
     /// budget is not one of these.
     pub fn is_failure(&self) -> bool {
-        todo!()
+        if self.unavailable || self.failed > 0 || self.canceled {
+            return true;
+        }
+        let note = self.note.as_deref().unwrap_or_default().to_lowercase();
+        [
+            "not run",
+            "stopped early",
+            "stored description unreadable",
+            "marks could not be read",
+        ]
+        .iter()
+        .any(|s| note.contains(s))
     }
 
     pub fn summary(&self) -> String {
-        todo!()
+        if let Some(note) = text(&self.note) {
+            PipelineStatus::bounded(note, 200)
+        } else if self.is_failure() {
+            format!("scored {}, failed {}", self.scored, self.failed)
+        } else if self.scored == 0 && self.cached == 0 {
+            "finished".to_owned()
+        } else {
+            format!("scored {}, cached {}", self.scored, self.cached)
+        }
     }
 }
 
@@ -1030,7 +1639,15 @@ impl PipelineStatusLastRunExplain {
     }
 
     pub fn summary(&self) -> String {
-        todo!()
+        if let Some(note) = text(&self.note) {
+            return PipelineStatus::bounded(note, 500);
+        }
+        match self.mode.as_deref() {
+            Some("off") => "Notes off",
+            Some("paused") => "Notes paused",
+            _ => "Notes",
+        }
+        .to_owned()
     }
 }
 
@@ -1158,13 +1775,75 @@ impl PipelineStatusLastRunBoards {
 
     /// "17 of 18 boards read; 412 postings listed"
     pub fn summary(&self) -> String {
-        todo!()
+        format!(
+            "{} of {} board{} read; {} posting{} listed",
+            self.read,
+            self.configured,
+            plural(self.configured),
+            self.listed,
+            plural(self.listed)
+        )
     }
 
     /// Detail and pay counts, or `None` when this listing fetched everything
     /// it listed. Pay failures are the only part that is a failure.
     pub fn fetch_summary(&self) -> Option<String> {
-        todo!()
+        let mut parts = Vec::new();
+        let mut add = |n: i64, words: String| {
+            if n > 0 {
+                parts.push(format!("{n} {words}"));
+            }
+        };
+        add(self.deferred, "deferred".to_owned());
+        add(self.pay_failed, "pay failed".to_owned());
+        add(self.pay_skipped, "pay skipped".to_owned());
+        add(self.gone, "gone".to_owned());
+        add(
+            self.prefiltered,
+            "new rows prefiltered (never stored)".to_owned(),
+        );
+        add(
+            self.mass,
+            format!(
+                "mass absence{}, {} posting{} held",
+                plural(self.mass),
+                self.mass_marked,
+                plural(self.mass_marked)
+            ),
+        );
+        add(
+            self.clock_behind,
+            format!(
+                "board{} not aged: events stamped ahead of the clock",
+                plural(self.clock_behind)
+            ),
+        );
+        add(
+            self.mass_dead,
+            format!("posting{} died after a mass hold", plural(self.mass_dead)),
+        );
+        add(
+            self.short_dead,
+            format!(
+                "posting{} died after a short listing held them (expected: their boards list short)",
+                plural(self.short_dead)
+            ),
+        );
+        add(
+            self.deaths_deferred,
+            format!("death{} wait one more read", plural(self.deaths_deferred)),
+        );
+        add(
+            self.mass_held_postings,
+            format!(
+                "posting{} on {} board{} in a mass hold",
+                plural(self.mass_held_postings),
+                self.mass_held_count,
+                plural(self.mass_held_count)
+            ),
+        );
+        add(self.short, "counted but not listed".to_owned());
+        (!parts.is_empty()).then(|| parts.join(", "))
     }
 
     /// Boards that listed fewer jobs than they count, at most `MAX_SHORT_BOARDS`
@@ -1173,22 +1852,112 @@ impl PipelineStatusLastRunBoards {
     /// `None` when no board listed short. Not a failure: the listing is kept,
     /// but stored postings it left out are held as a mass absence.
     pub fn short_summary(&self) -> Option<String> {
-        todo!()
+        if self.short <= 0 {
+            return None;
+        }
+        // Largest first, ties in watchlist order (the sort is stable): routine one-row
+        // gaps on many boards must not push a large one past the bound.
+        let mut short: Vec<_> = self.items.iter().filter(|i| i.short > 0).collect();
+        short.sort_by_key(|i| std::cmp::Reverse(i.short));
+        let (named, more) = short.split_at(short.len().min(Self::MAX_SHORT_BOARDS));
+        let mut parts: Vec<String> = named
+            .iter()
+            .map(|i| format!("{}: {}", i.name(), i.short))
+            .collect();
+        let more_rows = sum(more.iter().map(|i| i.short));
+        if !more.is_empty() {
+            parts.push(format!(
+                "{} more board{}: {more_rows}",
+                more.len(),
+                plural(more.len() as i64)
+            ));
+        }
+        let rest = self
+            .short
+            .saturating_sub(sum(short.iter().map(|i| i.short)));
+        if rest > 0 {
+            parts.push(format!("{rest} on boards the record does not keep"));
+        }
+        Some(format!(
+            "{} counted job{} not listed: {}",
+            self.short,
+            plural(self.short),
+            parts.join(", ")
+        ))
     }
 
     /// How the boards that were not read went, or `None` when every board was read.
     pub fn outcome(&self) -> Option<String> {
-        todo!()
+        let mut parts = Vec::new();
+        if self.failed > 0 {
+            // A rate-limited board is counted in `failed`; name the part that is
+            // the host throttling vani rather than the board being broken.
+            let limited = self.rate_limited.clamp(0, self.failed);
+            parts.push(if limited > 0 {
+                format!(
+                    "{} failed ({limited} rate limited, tried again next run)",
+                    self.failed
+                )
+            } else {
+                format!("{} failed", self.failed)
+            });
+        }
+        if self.skipped > 0 {
+            parts.push(format!("{} skipped", self.skipped));
+        }
+        if self.not_reached > 0 {
+            parts.push(format!("{} not reached", self.not_reached));
+        }
+        (!parts.is_empty()).then(|| {
+            format!(
+                "{}; their postings were left as they were",
+                parts.join(", ")
+            )
+        })
     }
 
     /// The first `limit` boards that were not read, in vani's order.
     pub fn problems(&self, limit: usize) -> Vec<PipelineStatusLastRunBoardsLine> {
-        todo!()
+        use PipelineStatusLastRunBoardsItemOutcome as Outcome;
+        self.items
+            .iter()
+            .filter(|i| i.outcome != Outcome::Read)
+            .take(limit)
+            .map(|item| {
+                let place = format!("{} {}", item.ats, item.token);
+                let board = match text(&item.company) {
+                    Some(name) => format!("{name} ({place})"),
+                    None => place,
+                };
+                PipelineStatusLastRunBoardsLine {
+                    board: PipelineStatus::bounded(&board, 80),
+                    outcome: match &item.outcome {
+                        Outcome::Read => "read".to_owned(),
+                        Outcome::Failed => "failed".to_owned(),
+                        Outcome::RateLimited => "rate limited".to_owned(),
+                        Outcome::Skipped => "skipped".to_owned(),
+                        Outcome::Unknown(raw) => PipelineStatus::bounded(raw, 30),
+                    },
+                    error: PipelineStatus::bounded(
+                        item.error.as_deref().unwrap_or_default(),
+                        Self::MAX_ERROR,
+                    ),
+                    copy_text: item.copy_line(),
+                }
+            })
+            .collect()
     }
 
     /// What `problems` left out, or `None` when it shows every board not read.
     pub fn more_note(&self, limit: usize) -> Option<String> {
-        todo!()
+        let shown = self
+            .items
+            .iter()
+            .filter(|i| i.outcome != PipelineStatusLastRunBoardsItemOutcome::Read)
+            .take(limit)
+            .count();
+        let hidden = self.unread_count().saturating_sub(shown as i64);
+        (hidden > 0).then(|| format!("{hidden} more board{} not read", plural(hidden)))
     }
 }
 
@@ -1301,7 +2070,20 @@ impl PipelineStatusLastRunBoardsItem {
     /// vani's, never worded here. The error is untrusted text, kept to one line
     /// of `FailureReport::MAX_LINE` characters.
     pub fn copy_line(&self) -> String {
-        todo!()
+        let why = PipelineStatus::bounded(
+            self.error.as_deref().unwrap_or_default(),
+            FailureReport::MAX_LINE,
+        );
+        let why = if why.is_empty() { "none" } else { &why };
+        PipelineStatus::bounded(&format!("{}: {why}", self.name()), FailureReport::MAX_LINE)
+    }
+
+    /// "wd:acme/External (Acme)", as vani names a board.
+    fn name(&self) -> String {
+        match text(&self.company) {
+            Some(company) => format!("{}:{} ({company})", self.ats, self.token),
+            None => format!("{}:{}", self.ats, self.token),
+        }
     }
 }
 
@@ -1322,10 +2104,9 @@ impl WireStruct for PipelineStatusLastRunBoardsItem {
             pay_error: c.optional("pay_error")?,
             gone: c.optional("gone")?.unwrap_or(0),
             short: c.optional("short")?.unwrap_or(0),
-            reconcile_new: match c.optional::<ReconcileWire>("reconcile")? {
-                Some(wire) => Some(wire.new.unwrap_or(0)),
-                None => None,
-            },
+            reconcile_new: c
+                .optional::<ReconcileWire>("reconcile")?
+                .map(|wire| wire.new.unwrap_or(0)),
         })
     }
 }
@@ -1411,7 +2192,9 @@ impl PipelineStatusLastRunAdvance {
 
     /// Parallel triage workers when more than one worker ran.
     pub fn parallel_note(&self) -> Option<String> {
-        todo!()
+        self.workers
+            .filter(|w| *w > 1)
+            .map(|w| format!("Triaged across {w} parallel workers."))
     }
 
     /// Attempted postings that moved on: neither unread nor failed.
@@ -1424,17 +2207,58 @@ impl PipelineStatusLastRunAdvance {
 
     /// "300 of 2639 eligible postings attempted this run; 2339 wait for the next run"
     pub fn summary(&self) -> String {
-        todo!()
+        if self.eligible == 0 {
+            return "No posting was waiting for a stage".to_owned();
+        }
+        let mut line = format!(
+            "{} of {} attempted this run",
+            self.attempted,
+            PipelineStatus::postings(self.eligible, "eligible")
+        );
+        if self.deferred > 0 {
+            line += &format!("; {} wait for the next run", self.deferred);
+        }
+        line
     }
 
     /// How the attempted postings went, or `None` when every one advanced.
     pub fn outcome(&self) -> Option<String> {
-        todo!()
+        if self.unread <= 0 && self.failed <= 0 {
+            return None;
+        }
+        let mut line = format!("{} advanced", self.advanced());
+        if self.unread > 0 {
+            line += &format!(", {} unread by every decision backend", self.unread);
+        }
+        if self.failed > 0 {
+            line += &format!(", {} failed a stage", self.failed);
+        }
+        Some(line + "; those stay for the next run")
     }
 
     /// Why the phase ended early, or `None` when it worked through everything.
     pub fn stop_note(&self) -> Option<String> {
-        todo!()
+        use PipelineStatusLastRunAdvanceStop as Stop;
+        Some(match self.stopped.as_ref()? {
+            Stop::Cap => format!(
+                "Stopped at the per-run cap of {} (advance_per_run).",
+                self.limit
+            ),
+            Stop::UnreadStreak => {
+                "Stopped early: no decision backend could read several postings in a row."
+                    .to_owned()
+            }
+            Stop::NoneRead => "Stopped: no decision backend read any posting.".to_owned(),
+            Stop::FailStreak => {
+                "Stopped early: several postings in a row failed a stage (scoring or explaining)."
+                    .to_owned()
+            }
+            Stop::NoneAdvanced => {
+                "Stopped: no posting advanced; each failed a stage or went unread.".to_owned()
+            }
+            Stop::Cancelled => "Stopped: the run was cancelled.".to_owned(),
+            Stop::Unknown(raw) => format!("Stopped: {}.", PipelineStatus::bounded(raw, 60)),
+        })
     }
 }
 
@@ -1521,7 +2345,19 @@ impl PipelineStatusLastRunAdvanceFailOpen {
     }
 
     pub fn summary(&self) -> Option<String> {
-        todo!()
+        let parts: Vec<String> = [
+            (self.empty_description, "empty description"),
+            (self.title_unread, "title unread"),
+            (self.location_unreadable, "location unreadable"),
+            (self.prescore_failed, "prescore failed"),
+            (self.coverage_unknown, "coverage unknown"),
+            (self.other, "other"),
+        ]
+        .into_iter()
+        .filter(|(n, _)| *n > 0)
+        .map(|(n, label)| format!("{n} {label}"))
+        .collect();
+        (!parts.is_empty()).then(|| format!("Could not check: {}", parts.join(", ")))
     }
 }
 
@@ -1562,7 +2398,16 @@ impl PipelineStatusLastRunAdvanceNotes {
     }
 
     pub fn summary(&self) -> Option<String> {
-        todo!()
+        let parts: Vec<String> = [
+            (self.below_floor, "below the floor"),
+            (self.unknown_relevance, "relevance unknown"),
+            (self.budget_spent, "notes budget spent"),
+        ]
+        .into_iter()
+        .filter(|(n, _)| *n > 0)
+        .map(|(n, label)| format!("{n} {label}"))
+        .collect();
+        (!parts.is_empty()).then(|| format!("Notes gate: {}", parts.join(", ")))
     }
 }
 
@@ -1596,22 +2441,49 @@ impl PipelineStatusLastRunBackendErrors {
 
     /// Every failed call, recorded cause or not.
     pub fn total_calls(&self) -> i64 {
-        todo!()
+        sum(self.causes.iter().map(|c| c.count)).saturating_add(self.unrecorded)
     }
 
     /// "22 failed calls to decision backends"
     pub fn summary(&self) -> String {
-        todo!()
+        let n = self.total_calls();
+        format!("{n} failed call{} to decision backends", plural(n))
     }
 
     /// The first `limit` causes, in vani's order (most frequent first).
     pub fn lines(&self, limit: usize) -> Vec<PipelineStatusLastRunBackendErrorsLine> {
-        todo!()
+        self.causes
+            .iter()
+            .take(limit)
+            .map(|c| PipelineStatusLastRunBackendErrorsLine {
+                backend: PipelineStatus::bounded(&c.backend, 60),
+                count: c.count,
+                example: PipelineStatus::bounded(&c.example, Self::MAX_EXAMPLE),
+            })
+            .collect()
     }
 
     /// What `lines` left out, or `None` when it shows everything.
     pub fn more_note(&self, limit: usize) -> Option<String> {
-        todo!()
+        let mut parts = Vec::new();
+        let hidden = self.causes.get(limit..).unwrap_or_default();
+        if !hidden.is_empty() {
+            let calls = sum(hidden.iter().map(|c| c.count));
+            parts.push(format!(
+                "{} more cause{} ({calls} call{})",
+                hidden.len(),
+                plural(hidden.len() as i64),
+                plural(calls)
+            ));
+        }
+        if self.unrecorded > 0 {
+            parts.push(format!(
+                "{} call{} with causes not recorded",
+                self.unrecorded,
+                plural(self.unrecorded)
+            ));
+        }
+        (!parts.is_empty()).then(|| parts.join("; "))
     }
 }
 
@@ -1732,7 +2604,41 @@ impl PipelineStatusScheduleUnkept {
     /// "schedule not kept" in one sentence for the Pipeline warning: no
     /// daemon, how long since the last run, and the backlog in runs.
     pub fn summary(&self, daily_at: Option<&str>, now: OffsetDateTime) -> String {
-        todo!()
+        let mut parts = vec![format!(
+            "No daemon is running, so nothing fires the {} run.",
+            daily_at.unwrap_or("daily")
+        )];
+        if let Some(last) = self.last_run_at {
+            let overdue = if self.overdue == Some(true) {
+                " and the scheduled run is overdue"
+            } else {
+                ""
+            };
+            parts.push(format!(
+                "Last run {} ago{overdue}.",
+                PipelineStatus::age(seconds_between(last, now))
+            ));
+        } else if self.overdue == Some(true) {
+            parts.push("No run is recorded, so the scheduled run is overdue.".to_owned());
+        }
+        if let Some(n) = self.awaiting_triage.filter(|n| *n > 0) {
+            let mut line = format!(
+                "{n} posting{} triage",
+                if n == 1 { " awaits" } else { "s await" }
+            );
+            if let (Some(runs), Some(cap)) = (self.runs_needed, self.advance_per_run) {
+                line += &format!(
+                    " (about {runs} run{} at advance_per_run {cap})",
+                    plural(runs)
+                );
+            }
+            parts.push(line + ".");
+        }
+        parts.push(
+            "Turn on Run on schedule in the Pipeline tab, or use Run Now with a higher advance cap."
+                .to_owned(),
+        );
+        parts.join(" ")
     }
 }
 
@@ -1795,7 +2701,19 @@ impl PipelineStatusBackend {
     /// The kind as the Pipeline tab names it. An unknown kind is shown as itself, never as
     /// another provider's.
     pub fn kind_label(&self) -> String {
-        todo!()
+        let base = self.kind.strip_suffix("_notes");
+        let name = match base.unwrap_or(&self.kind) {
+            "llm" => "LLM",
+            "openrouter" => "OpenRouter",
+            "subq" => "SubQ",
+            "gemini" => "Gemini Decision",
+            other => other,
+        };
+        if base.is_some() {
+            format!("{name} notes")
+        } else {
+            name.to_owned()
+        }
     }
 
     pub fn id(&self) -> String {
@@ -1804,7 +2722,8 @@ impl PipelineStatusBackend {
 
     /// Fraction of the cap spent, 0...1, or `None` when the spend is unknown.
     pub fn fraction_spent(&self) -> Option<f64> {
-        todo!()
+        let spent = self.spent_usd.filter(|_| self.ok && self.cap_usd > 0.0)?;
+        Some((spent / self.cap_usd).clamp(0.0, 1.0))
     }
 }
 
@@ -1866,7 +2785,16 @@ pub struct PipelineStatusSkip {
 impl PipelineStatusSkip {
     /// Why the slot was skipped, as one line. The error vani stored, or how late it was.
     pub fn detail(&self) -> Option<String> {
-        todo!()
+        if let Some(error) = text(&self.error) {
+            Some(error.to_owned())
+        } else if self.late_sec > 0 {
+            Some(format!(
+                "It was {} late, past the window.",
+                PipelineStatus::age(self.late_sec as f64)
+            ))
+        } else {
+            self.reason.clone()
+        }
     }
 }
 
@@ -1922,7 +2850,48 @@ pub struct PipelineStatusInbox {
 impl PipelineStatusInbox {
     /// Counts and the last error, or why the poll could not be read.
     pub fn summary(&self) -> String {
-        todo!()
+        if !self.ok {
+            return match text(&self.reason) {
+                Some(reason) => format!("Could not be read: {reason}"),
+                None => "Could not be read".to_owned(),
+            };
+        }
+        let mut parts: Vec<String> = self.at.map(local_date_time).into_iter().collect();
+        let mut add = |n: i64, words: &str| {
+            if n != 0 {
+                parts.push(format!("{n} {words}"));
+            }
+        };
+        add(self.bad.max(0), "bad");
+        add(self.unreadable.max(0), "unreadable");
+        add(self.remaining.max(0), "remaining");
+        add(self.folded.max(0), "folded");
+        if self.jobs > 0 {
+            // A vani that writes the split: the job counts add up to `jobs`.
+            add(self.jobs, "jobs");
+            add(self.new_count.max(0), "new");
+            add(self.known.max(0), "already known");
+            add(self.listed_duplicate.max(0), "duplicate of a stored job");
+            add(self.invalid.max(0), "invalid");
+            add(self.repeated.max(0), "repeated in a batch");
+            // Negative when the counts overrun, and said then too.
+            add(self.unaccounted, "unaccounted");
+            add(
+                self.duplicate.saturating_sub(self.listed_duplicate).max(0),
+                "other records marked duplicate",
+            );
+        } else {
+            add(self.new_count.max(0), "new");
+            add(self.duplicate.max(0), "duplicate");
+        }
+        add(self.live.max(0), "live");
+        if let Some(error) = text(&self.error) {
+            parts.push(PipelineStatus::bounded(error, 200));
+        }
+        if parts.is_empty() {
+            return "Last poll recorded nothing to fold".to_owned();
+        }
+        parts.join(", ")
     }
 
     /// A poll that failed, could not be read, or left files it could not take.
@@ -2020,13 +2989,35 @@ impl PipelineClient {
     }
 
     pub fn status(&self) -> anyhow::Result<PipelineStatus> {
-        todo!()
+        let value: PipelineStatus = self.call(
+            &["status", "--json"],
+            Self::MAX_OUTPUT_BYTES,
+            "this vani is too old for the Pipeline tab; rebuild the app",
+        )?;
+        if value.version != PipelineStatus::SUPPORTED_VERSION {
+            return Err(BankError::new(
+                format!(
+                    "vani reports status version {}; this app reads version {}. Rebuild the app.",
+                    value.version,
+                    PipelineStatus::SUPPORTED_VERSION
+                ),
+                None,
+            )
+            .into());
+        }
+        Ok(value)
     }
 
     /// Ask the running daemon for a manual run (`vani run-request --json`).
     /// No key is read: the daemon makes the run with its own.
     pub fn request_run(&self, options: &ManualRunOptions) -> anyhow::Result<RunRequestReply> {
-        todo!()
+        let mut args = options.arguments("run-request")?;
+        args.push("--json".to_owned());
+        self.call(
+            &args,
+            Self::MAX_OUTPUT_BYTES,
+            "this vani cannot hand a run to the daemon; rebuild the app",
+        )
     }
 
     /// The latest run's failure report (`vani runs failures --json`), the one text
@@ -2035,12 +3026,43 @@ impl PipelineClient {
     /// carries it. An older vani has no such command (exit 2) and says so; a reply
     /// with no text is an error, never an empty copy.
     pub fn failure_report(&self) -> anyhow::Result<FailureReport> {
-        todo!()
+        let report: FailureReport = self.call(
+            &["runs", "failures", "--json"],
+            FailureReport::MAX_REPLY_BYTES,
+            "this vani cannot report failures; rebuild the app",
+        )?;
+        if report.text.is_empty() {
+            return Err(BankError::new("vani sent an empty failure report", None).into());
+        }
+        Ok(report)
     }
 
     /// Writes a free, local, redacted diagnostic bundle (`vani support bundle --json --out <path>`).
     pub fn support_bundle(&self, out_path: &str) -> anyhow::Result<SupportBundleReply> {
-        todo!()
+        self.call(
+            &["support", "bundle", "--json", "--out", out_path],
+            SupportBundleReply::MAX_REPLY_BYTES,
+            "this vani cannot build a diagnostic bundle; rebuild the app",
+        )
+    }
+
+    fn call<T: DeserializeOwned + 'static>(
+        &self,
+        args: &[impl AsRef<str>],
+        max_output_bytes: usize,
+        too_old: &str,
+    ) -> anyhow::Result<T> {
+        vani_process::call(
+            &self.vani_binary,
+            args,
+            self.config_path.as_deref(),
+            self.state_dir.as_deref(),
+            None,
+            self.timeout,
+            max_output_bytes,
+            too_old,
+            None,
+        )
     }
 }
 
@@ -2147,3 +3169,6 @@ pub const SUPPORT_GUIDE: &str = "https://github.com/bharathvbcr/vani/blob/main/S
 pub const REPORT_BUG: &str =
     "https://github.com/bharathvbcr/vani/issues/new?template=bug_report.yml";
 pub const SECURITY_POLICY: &str = "https://github.com/bharathvbcr/vani/blob/main/SECURITY.md";
+
+#[cfg(test)]
+mod tests;
