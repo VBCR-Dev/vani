@@ -16,6 +16,8 @@ use vani_kit::resume_studio::{ResumeFailure, ResumeStudioClient, ResumeStudioCli
 use super::ResumeStudioEditor;
 use crate::jobs_fixture::{A, FakeVani, eventually, wait_for_processes};
 use crate::resume_studio_model::ResumeStudioModel;
+use crate::resume_studio_views::ResumeStudioWindow;
+use crate::test_app::{self, TestApp};
 
 // argv is always `jobs resume VERB ...`: dispatch on the verb, never on text an owner typed (an instruction that
 // says "show" or "v2" must not look like a verb or a version).
@@ -317,6 +319,12 @@ impl Rig {
         self.read(|e| e.failure().cloned())
     }
 
+    /// The Studio window on this editor.
+    pub async fn studio(&mut self, app: &TestApp, size: (f32, f32)) -> Shown {
+        let (e, mut cx) = (self.e.clone(), self.cx.clone());
+        Shown::new(app, size, &mut cx, |window, cx| cx.new(|cx| ResumeStudioWindow::over(e, window, cx))).await
+    }
+
     pub async fn until(&mut self, what: &str, done: impl Fn(&ResumeStudioEditor, &App) -> bool) {
         let e = self.e.clone();
         eventually(&mut self.cx, what, |cx| done(e.read(cx), cx)).await;
@@ -328,8 +336,85 @@ impl Rig {
     }
 }
 
-/// The words on the window: every text it painted in its last frame, a line for each.
+/// The words on the window's last frame, a line for each: the texts it painted, then what its headings, buttons and
+/// fields are called or hold.
 pub(crate) fn words(window: AnyWindowHandle, cx: &mut TestAppContext) -> String {
-    let texts = cx.update_window(window, |_, window, _| gpui_kit::base::test_support::texts(window)).unwrap();
-    texts.iter().map(gpui_kit::base::test_support::TextSnapshot::text).collect::<Vec<_>>().join("\n")
+    use gpui_kit::base::test_support::{ElementSnapshot, TextSnapshot, texts};
+    use gpui_kit::test::TestQueryExt as _;
+    let (texts, elements) = cx.update_window(window, |_, window, _| (texts(window), window.elements())).unwrap();
+    let said = |e: &ElementSnapshot| [e.label().map(ToOwned::to_owned), e.value().map(ToOwned::to_owned)];
+    let texts = texts.iter().map(TextSnapshot::text).map(ToOwned::to_owned);
+    let named = elements.iter().flat_map(said).flatten().filter(|s| !s.is_empty());
+    texts.chain(named).collect::<Vec<_>>().join("\n")
+}
+
+/// A window under test, with what the tests do to it over and over.
+pub(crate) struct Shown {
+    pub window: AnyWindowHandle,
+    pub cx: TestAppContext,
+}
+
+impl Shown {
+    pub async fn new<V: gpui_kit::Render>(
+        app: &TestApp,
+        size: (f32, f32),
+        cx: &mut TestAppContext,
+        build: impl FnOnce(&mut gpui_kit::Window, &mut App) -> Entity<V> + 'static,
+    ) -> Self {
+        let (window, _) = app.window(size, cx, build).await;
+        Self { window, cx: cx.clone() }
+    }
+
+    pub fn act<R>(&mut self, f: impl FnOnce(&mut gpui_kit::Window, &mut App) -> R) -> R {
+        test_app::act(self.window, &mut self.cx, f)
+    }
+
+    pub fn click(&mut self, id: impl Into<gpui_kit::ElementId>) {
+        use gpui_kit::test::TestWindowExt as _;
+        self.act(|window, cx| window.click(id, cx));
+    }
+
+    pub fn find(
+        &mut self,
+        id: impl Into<gpui_kit::ElementId>,
+    ) -> Option<gpui_kit::base::test_support::ElementSnapshot> {
+        use gpui_kit::test::TestWindowExt as _;
+        self.act(|window, _| window.try_find(id))
+    }
+
+    /// The accessible name of the element, which is a button's words.
+    #[track_caller]
+    pub fn label(&mut self, id: impl Into<gpui_kit::ElementId>) -> String {
+        self.find(id).and_then(|e| e.label().map(ToString::to_string)).unwrap_or_default()
+    }
+
+    /// Whether the element is there and takes a click.
+    pub fn enabled(&mut self, id: impl Into<gpui_kit::ElementId>) -> bool {
+        self.find(id).is_some_and(|e| e.disabled() != Some(true))
+    }
+
+    pub fn words(&mut self) -> String {
+        self.act(|_, _| ());
+        words(self.window, &mut self.cx)
+    }
+
+    #[track_caller]
+    pub fn says(&mut self, texts: &[&str]) {
+        let words = self.words();
+        for text in texts {
+            assert!(words.contains(text), "{text:?} is not in:\n{words}");
+        }
+    }
+
+    #[track_caller]
+    pub fn does_not_say(&mut self, texts: &[&str]) {
+        let words = self.words();
+        for text in texts {
+            assert!(!words.contains(text), "{text:?} is in:\n{words}");
+        }
+    }
+
+    pub fn is_open(&mut self) -> bool {
+        self.cx.update_window(self.window, |_, _, _| ()).is_ok()
+    }
 }

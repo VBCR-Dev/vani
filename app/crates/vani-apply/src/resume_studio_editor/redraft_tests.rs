@@ -7,7 +7,7 @@
 
 use ResumeStudioEditorComparison as Comparison;
 use ResumeStudioEditorHandOff as HandOff;
-use gpui_kit::TestAppContext;
+use gpui_kit::{AppContext as _, TestAppContext};
 use serde_json::{Value, json};
 use vani_kit::resume_studio::ResumeDryRun;
 use vani_kit::resume_studio_words::ResumeConfirmation;
@@ -169,7 +169,9 @@ async fn an_instruction_that_looks_like_a_verb_or_a_version_is_only_a_value(cx: 
 }
 
 #[gpui_kit::test]
-async fn an_estimate_vani_refuses_comes_back_on_the_form_with_what_was_typed_and_nothing_spent(cx: &mut TestAppContext) {
+async fn an_estimate_vani_refuses_comes_back_on_the_form_with_what_was_typed_and_nothing_spent(
+    cx: &mut TestAppContext,
+) {
     let mut r = opened(cx).await;
     let refusal = "the instruction looks like it holds a phone number; leave contact details out";
     r.fails("dry", "bad_instruction", refusal);
@@ -194,10 +196,8 @@ async fn a_scope_refusal_after_the_build_reopens_the_sheet(cx: &mut TestAppConte
     let mut r = opened(cx).await;
     r.fails("build", "scope", "the model changed a part that was kept");
     let cost = json!({"usd": 0.2, "complete": true, "turns": 2});
-    let reply = with(
-        crate::jobs_fixture::read_json(&r.f.path("build.json")),
-        &json!({"cost": cost, "attempt_recorded": true}),
-    );
+    let reply =
+        with(crate::jobs_fixture::read_json(&r.f.path("build.json")), &json!({"cost": cost, "attempt_recorded": true}));
     r.f.write("build.json", &reply);
     fill_form(&mut r);
     ask_cost(&mut r).await;

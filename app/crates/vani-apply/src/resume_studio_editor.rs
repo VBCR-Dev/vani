@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui_kit::{App, AppContext as _, AsyncApp, Context, Entity, WeakEntity};
+use gpui_kit::{App, AsyncApp, Context, Entity, WeakEntity};
 use vani_kit::demo_mode;
 use vani_kit::jobs::Job;
 use vani_kit::resume_binding;
@@ -24,7 +24,9 @@ use vani_kit::resume_edit::{
 };
 use vani_kit::resume_preview_file;
 use vani_kit::resume_store::ResumeStore;
-use vani_kit::resume_studio::{ResumeChecks, ResumeFailure, ResumeOutcome, ResumeShown, ResumeStudioClient, ResumeVersion};
+use vani_kit::resume_studio::{
+    ResumeChecks, ResumeFailure, ResumeOutcome, ResumeShown, ResumeStudioClient, ResumeVersion,
+};
 use vani_kit::resume_studio_replies::{ResumeCoverage, ResumeDiff, ResumeGaps};
 use vani_kit::resume_studio_words::{self as words, ResumeCheckWord, ResumeFailureText, ResumeOffer};
 use vani_kit::resume_versions::{
@@ -390,7 +392,8 @@ impl ResumeStudioEditor {
     /// "Company, Role", `None` when the posting is not known or has neither.
     pub fn job_name(&self, cx: &App) -> Option<String> {
         let job = self.job(cx)?;
-        let name: Vec<&str> = [job.company.as_str(), job.title.as_str()].into_iter().filter(|s| !s.is_empty()).collect();
+        let name: Vec<&str> =
+            [job.company.as_str(), job.title.as_str()].into_iter().filter(|s| !s.is_empty()).collect();
         (!name.is_empty()).then(|| name.join(", "))
     }
 
@@ -541,7 +544,8 @@ impl ResumeStudioEditor {
             });
         }
         if self.pool.is_none() {
-            let paused = "Editing is paused: your knowledge base could not be checked, so what may go where is not known.";
+            let paused =
+                "Editing is paused: your knowledge base could not be checked, so what may go where is not known.";
             return Some(paused.into());
         }
         match self.step {
@@ -574,8 +578,11 @@ impl ResumeStudioEditor {
     pub fn candidates(&self, place: &ResumeDraftPlace) -> Vec<(ResumePoolBullet, Vec<String>)> {
         let (Some(draft), Some(pool)) = (&self.draft, &self.pool) else { return Vec::new() };
         let terms = self.keyword_terms();
-        let mut all: Vec<(ResumePoolBullet, Vec<String>)> =
-            draft.candidates(place, pool).into_iter().map(|b| (b.clone(), resume_edit::hits(&b.text, &terms))).collect();
+        let mut all: Vec<(ResumePoolBullet, Vec<String>)> = draft
+            .candidates(place, pool)
+            .into_iter()
+            .map(|b| (b.clone(), resume_edit::hits(&b.text, &terms)))
+            .collect();
         all.sort_by_key(|(_, hits)| std::cmp::Reverse(hits.len()));
         all
     }
@@ -1293,7 +1300,8 @@ impl ResumeStudioEditor {
     /// Why Redraft cannot be asked for now; `None` when it can. A redraft starts from the version as saved.
     pub fn redraft_blocked_reason(&self, cx: &App) -> Option<String> {
         let Some(v) = self.version() else {
-            let none = "There is no saved version to redraft yet. Fit your draft first, or build one from the Jobs tab.";
+            let none =
+                "There is no saved version to redraft yet. Fit your draft first, or build one from the Jobs tab.";
             return Some(none.into());
         };
         if self.pool.is_none() {
@@ -1547,9 +1555,10 @@ impl ResumeStudioEditor {
     pub fn select_bullet(&mut self, id: &str, cx: &mut Context<Self>) {
         cx.notify();
         let has = |rows: &[resume_edit::ResumeDraftBulletRow]| rows.iter().any(|b| b.id == id);
-        let present = self.draft.as_ref().is_some_and(|d| {
-            d.sections.iter().any(|s| has(&s.bullets) || s.entries.iter().any(|e| has(&e.bullets)))
-        });
+        let present = self
+            .draft
+            .as_ref()
+            .is_some_and(|d| d.sections.iter().any(|s| has(&s.bullets) || s.entries.iter().any(|e| has(&e.bullets))));
         if !present {
             self.edit_note = Some(format!(
                 "That bullet is not on the page you are editing (it is on v{} as saved).",
@@ -1667,6 +1676,6 @@ fn said(e: &(dyn std::error::Error + 'static)) -> String {
 #[cfg(test)]
 pub(crate) mod fixture;
 #[cfg(test)]
-mod tests;
-#[cfg(test)]
 pub(crate) mod redraft_tests;
+#[cfg(test)]
+mod tests;

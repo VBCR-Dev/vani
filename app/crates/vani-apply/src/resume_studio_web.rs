@@ -18,8 +18,8 @@ use gpui_kit::component::{ActiveTheme as _, ElementExt as _, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, Context, Entity, Image, ImageFormat, InteractiveElement as _, IntoElement, ParentElement as _, PinchEvent,
-    Render, Role, ScrollDelta, ScrollHandle, ScrollEvent, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, div, img, px,
+    Render, Role, ScrollDelta, ScrollEvent, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Window, div, img, px,
 };
 use vani_kit::vani_process::{self, CancelFlag};
 
@@ -125,9 +125,13 @@ fn pane<V: 'static>(
         .on_prepaint(move |bounds, _, cx| {
             let now = f32::from(bounds.size.width);
             if (known - now).abs() > 0.5 {
-                sized.update(cx, |v, cx| {
-                    fit_of(v).pane = now;
-                    cx.notify();
+                // After this frame: a change made while it is drawn asks for no other one.
+                let sized = sized.clone();
+                cx.defer(move |cx| {
+                    sized.update(cx, |v, cx| {
+                        fit_of(v).pane = now;
+                        cx.notify();
+                    });
                 });
             }
         })
@@ -143,6 +147,12 @@ pub struct ResumeHTMLView {
     page: SharedPage,
     typeface: Option<SharedString>,
     fit: PageFit,
+}
+
+impl Default for ResumeHTMLView {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl ResumeHTMLView {
@@ -445,7 +455,9 @@ impl Render for ResumePDFView {
                             .semantic_foreground(SemanticTone::Warning, cx),
                     )
                     .child(
-                        Button::new("studio.pdf.open").label("Open the PDF").on_click(move |_, window, cx| open(window, cx)),
+                        Button::new("studio.pdf.open")
+                            .label("Open the PDF")
+                            .on_click(move |_, window, cx| open(window, cx)),
                     )
                     .into_any_element();
             }
@@ -471,10 +483,12 @@ impl Render for ResumePDFView {
             }))
             .when(drawn.more, |this| {
                 this.child(
-                    Label::new(format!("Only the first {count} pages are drawn here. Open the PDF outside to see the rest."))
-                        .id("studio.pdf.more")
-                        .font_callout()
-                        .semantic_foreground(SemanticTone::Warning, cx),
+                    Label::new(format!(
+                        "Only the first {count} pages are drawn here. Open the PDF outside to see the rest."
+                    ))
+                    .id("studio.pdf.more")
+                    .font_callout()
+                    .semantic_foreground(SemanticTone::Warning, cx),
                 )
             });
         let label = Self::ACCESSIBILITY_LABEL_TEXT;

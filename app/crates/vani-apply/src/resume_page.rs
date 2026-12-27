@@ -11,7 +11,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, FontStyle, FontWeight, HighlightStyle, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, Rgba, Role, SharedString, StatefulInteractiveElement as _, StyledText, Styled as _, div, px,
+    ParentElement as _, Rgba, Role, SharedString, StatefulInteractiveElement as _, Styled as _, StyledText, div, px,
     relative,
 };
 

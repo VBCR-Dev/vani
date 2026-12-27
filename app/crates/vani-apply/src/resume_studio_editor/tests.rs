@@ -7,7 +7,7 @@ use std::path::Path;
 
 use ResumeStudioEditorPending as Pending;
 use ResumeStudioEditorStep as Step;
-use gpui_kit::TestAppContext;
+use gpui_kit::{AppContext as _, TestAppContext};
 use serde_json::{Value, json};
 use vani_kit::resume_studio::ResumeSaved;
 use vani_kit::resume_studio_words::{KNOWN_CODES, ResumeCheckLevel};
