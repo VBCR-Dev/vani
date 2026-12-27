@@ -416,14 +416,6 @@ pub(crate) fn exact_int(v: Option<&Value>) -> Option<i64> {
     v.and_then(Value::as_i64)
 }
 
-pub(crate) fn is_bool(v: Option<&Value>) -> bool {
-    v.is_some_and(Value::is_boolean)
-}
-
-pub(crate) fn is_number(v: Option<&Value>) -> bool {
-    v.is_some_and(Value::is_number)
-}
-
 /// How long one request spent in vani, as this process measured it, and what answered it. It rides on the op's reply
 /// as `"timing":{"ms","via"[,"warm"]}`; the extension's background reads it into the fill report (ms.similar) and
 /// strips it before the page sees the reply. Never in a log line.

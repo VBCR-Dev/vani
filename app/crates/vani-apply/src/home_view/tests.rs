@@ -52,6 +52,7 @@ async fn it_shows_what_is_new_and_opens_each_pane(cx: &mut TestAppContext) {
     let f = JobsFixture::new();
     let activity = r#"{"at":"not a time","counts":{"filled":3,"missed":0},"event":"fill","host":"jobs.example.com","source":"chrome"}"#;
     let app = TestApp::over(|d| std::fs::write(d.join("activity.jsonl"), format!("{activity}\n")).unwrap(), cx).await;
+    std::fs::write(app.path(vani_kit::agent::HELPER_NAME), "").unwrap();
     app.answer_from(&f);
     write_json(&app.path("status.json"), &status(|_| {}));
     let window = home(&app, cx).await;
@@ -73,7 +74,11 @@ async fn it_shows_what_is_new_and_opens_each_pane(cx: &mut TestAppContext) {
             "time unknown",
         ],
     );
-    assert!(!text.contains("Drafting agent"), "no agent of this app's is there to register");
+    // The browser host starts it there, so it is nothing to do. Where nothing can, Home says what is missing.
+    assert_eq!(text.contains("Drafting agent"), !cfg!(target_os = "linux"));
+    std::fs::remove_file(app.path(vani_kit::agent::HELPER_NAME)).unwrap();
+    app.models.app.update(cx, |_, cx| cx.notify());
+    assert_says(&screen_text(window, cx), &["Drafting agent"]);
     assert!(!shows(window, "home.guided_setup", cx));
 
     let rows: Vec<_> = act(window, cx, |window, _| {

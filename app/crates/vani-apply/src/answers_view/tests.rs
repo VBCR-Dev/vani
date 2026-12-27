@@ -1,7 +1,7 @@
 //! The pane and its two sheets. The rules of an answer are tested in the kit (`editing`), the writes in `app_model`.
 
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AnyWindowHandle, TestAppContext};
+use gpui_kit::{AnyWindowHandle, MouseButton, TestAppContext};
 use vani_kit::bank::FieldKind;
 
 use super::*;
@@ -80,7 +80,7 @@ async fn a_double_click_edits_and_an_answer_cannot_be_saved_empty(cx: &mut TestA
     act(window, cx, |window, cx| {
         let row =
             gpui_kit::base::test_support::texts(window).iter().find(|t| t.text() == "Exampleton").unwrap().bounds();
-        click_twice(window, row.center(), cx);
+        press_at(window, MouseButton::Left, row.center(), 2, cx);
     });
     until_shown(window, "answers.edit.save", cx).await;
     let text = said(window, cx);
@@ -107,14 +107,13 @@ async fn a_double_click_edits_and_an_answer_cannot_be_saved_empty(cx: &mut TestA
     until_gone(window, "answers.edit.save", cx).await;
 }
 
-fn click_twice(window: &mut Window, at: gpui_kit::Point<Pixels>, cx: &mut App) {
-    use gpui_kit::{MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput};
-    for click_count in 1..=2 {
+fn press_at(window: &mut Window, button: MouseButton, position: gpui_kit::Point<Pixels>, times: usize, cx: &mut App) {
+    use gpui_kit::{MouseDownEvent, MouseUpEvent, PlatformInput};
+    for click_count in 1..=times {
         let modifiers = Default::default();
-        let down =
-            MouseDownEvent { button: MouseButton::Left, position: at, modifiers, click_count, first_mouse: false };
+        let down = MouseDownEvent { button, position, modifiers, click_count, first_mouse: false };
         window.dispatch_event(PlatformInput::MouseDown(down), cx);
-        let up = MouseUpEvent { button: MouseButton::Left, position: at, modifiers, click_count };
+        let up = MouseUpEvent { button, position, modifiers, click_count };
         window.dispatch_event(PlatformInput::MouseUp(up), cx);
     }
 }
@@ -148,6 +147,35 @@ async fn the_selection_is_deleted_once_the_owner_says_so(cx: &mut TestAppContext
     feedback.update(cx, |f, cx| f.confirm_pending(cx)).unwrap().await;
     assert_eq!(shown(&view, cx).len(), 1);
     view.read_with(cx, |v, cx| assert!(v.selection(cx).is_empty()));
+}
+
+#[gpui_kit::test]
+async fn a_menu_deletes_the_answer_it_was_opened_on_when_the_rows_move(cx: &mut TestAppContext) {
+    let (app, window, view) = open(&sample(), cx).await;
+    let at = |words: &'static str, cx: &mut TestAppContext| {
+        act(window, cx, |window, _| {
+            gpui_kit::base::test_support::texts(window).iter().find(|t| t.text() == words).unwrap().bounds().center()
+        })
+    };
+    let row = at("gender", cx);
+    act(window, cx, |window, cx| press_at(window, MouseButton::Right, row, 1, cx));
+    // A browser saves an answer that sorts first.
+    let store = app.models.app.read_with(cx, |m, _| m.store().unwrap().clone());
+    let new = answer("age", FieldKind::Text, &["x"], Sensitivity::Standard);
+    store.update(|bank| Ok(drop(bank.answers.insert(new.key.clone(), new.clone())))).unwrap();
+    app.models.app.update(cx, |m, cx| m.reload(cx)).await;
+    assert_eq!(shown(&view, cx), ["age", "city", "gender", "why us"]);
+
+    // The menu's "Delete" is the last: the toolbar has one too.
+    let delete = act(window, cx, |window, _| {
+        use gpui_kit::test::TestQueryExt as _;
+        let elements = window.elements();
+        elements.iter().rfind(|e| e.label() == Some("Delete")).unwrap().bounds().center()
+    });
+    act(window, cx, |window, cx| press_at(window, MouseButton::Left, delete, 1, cx));
+    let feedback = app.models.feedback.clone();
+    feedback.update(cx, |f, cx| f.confirm_pending(cx)).unwrap().await;
+    assert_eq!(shown(&view, cx), ["age", "city", "why us"]);
 }
 
 #[gpui_kit::test]

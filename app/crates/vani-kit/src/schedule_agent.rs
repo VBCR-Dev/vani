@@ -14,6 +14,8 @@
 //! the daemon (listing, scoring and the digest need no model); the daemon starts
 //! without the key and says so in daemon.json, which status and the Pipeline tab show.
 
+mod unit;
+
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -33,6 +35,8 @@ use crate::drafting::{
 };
 use crate::model_switch::{ModelChoices, ModelSwitchClient};
 use crate::vani_process::{self, LaunchedJob};
+
+pub use unit::ScheduleUnit;
 
 // MARK: ScheduleAgentConstants
 
@@ -155,6 +159,7 @@ pub fn inspect(bundle: &Path) -> ScheduleAgentBundleCopy {
 }
 
 /// What the agent plist holds at its top.
+#[cfg_attr(not(any(test, target_os = "macos")), allow(dead_code, reason = "only a Mac reads a plist"))]
 pub(crate) enum PlistContents {
     NotAPropertyList,
     NotADictionary,
@@ -668,6 +673,7 @@ impl ScheduleSupervisor {
         }
     }
 
+    #[cfg(test)]
     /// Why the running daemon should be replaced, or `None`. Each check is bounded.
     /// A check that does not return is not a change: a hang must not restart the
     /// daemon and must not hold up `stop()`. A `None` fingerprint (settings unreadable)

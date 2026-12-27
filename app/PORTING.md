@@ -67,11 +67,15 @@ Anything that differs by system sits behind one function in the module that owns
 | Vani config, state | as Go's `pathsFor` (`internal/config/config.go`) | same | same |
 | Bank (`app_group`) | the App Group container, as Swift | `$XDG_DATA_HOME/vani/apply` | `%LocalAppData%\Vani\apply` |
 | Keys | login Keychain, same service and account | Secret Service | Credential Manager |
-| Login items | `launchd` | `systemd --user` | not offered |
-| Browser to agent | XPC mach service | Unix socket in `$XDG_RUNTIME_DIR`, peer uid checked | host runs jobs itself |
+| "Run on schedule" | `launchd`; not offered yet | a `systemd --user` unit the switch writes (`ScheduleUnit`) | not offered |
+| The browsers' agent | `launchd`; not registered yet | started by the browser host when a job is asked for (`OnDemandAgent`) | not offered |
+| Browser to agent | XPC mach service | Unix socket in `$XDG_RUNTIME_DIR`, peer uid checked | none: Chrome cannot be connected yet |
 | Chrome host manifest | as Swift | `~/.config/<browser>/NativeMessagingHosts` | registry; not offered yet |
 
 A feature a system lacks is hidden or says so; it is never a silent no-op.
+
+The two macOS login items need an app bundle with the plists of `macos/Support/LaunchAgents`, which nothing under `app/`
+builds, and the `SMAppService` calls of `AppModel.swift`. Until both are there the app says it cannot register them.
 
 ## Go and Rust in one process: gusset
 

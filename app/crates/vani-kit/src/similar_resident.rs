@@ -120,6 +120,7 @@ impl SimilarResident {
         self.state().starts_count
     }
 
+    #[cfg(test)]
     /// The running process's pid, for tests.
     pub(crate) fn pid(&self) -> Option<u32> {
         self.state().running.as_ref().map(|r| locked(&r.process).id())
@@ -708,6 +709,7 @@ pub(crate) enum SimilarResidentLinesNext {
 }
 
 impl SimilarResidentLines {
+    #[cfg(test)]
     pub(crate) fn new() -> Self {
         Self::default()
     }

@@ -80,7 +80,6 @@ impl CoverStore {
     pub const MAX_BYTES: usize = 512 * 1024;
     pub const MAX_TEXT_BYTES: usize = 32 * 1024;
     pub const MAX_ENTRIES: usize = 200;
-    pub(crate) const MAX_NAME_CHARS: usize = ResumeStore::MAX_NAME_CHARS;
     pub const DEFAULT_LOCK_WAIT: Duration = Duration::from_secs(5);
 
     pub fn new(directory: impl Into<PathBuf>, lock_wait: Duration) -> Self {

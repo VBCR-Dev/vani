@@ -111,6 +111,8 @@ pub(crate) fn announcer(cx: &mut App) -> Option<RunAnnouncer> {
     }
     let folder = vani_kit::app_group::store_directory().ok()?;
     cx.on_system_notification_response(|_, cx| show_jobs(cx));
+    // Now and not with the first notice, which macOS drops while the owner has not answered.
+    vani_kit::run_notice::request_permission();
     let poster = SystemNotificationPoster::new(cx);
     // A launch by the daemon to announce a run also announces the run that just finished.
     let arguments: Vec<String> = std::env::args_os().map(|a| a.to_string_lossy().into_owned()).collect();

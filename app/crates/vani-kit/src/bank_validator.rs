@@ -191,14 +191,6 @@ pub fn validate_bank(bank: &Bank) -> Result<BankValidatorResult, BankError> {
     validate(&raw)
 }
 
-pub(crate) fn is_bool(x: Option<&Value>) -> bool {
-    matches!(x, Some(Value::Bool(_)))
-}
-
-pub(crate) fn is_number(x: Option<&Value>) -> bool {
-    matches!(x, Some(Value::Number(_)))
-}
-
 /// The one parser for an integer read from an untrusted message: a number that is integral, finite
 /// and within i64 range (1.0 is 1). 1.9 is None, never 1; 1e300 and 2^64-1 are None.
 pub(crate) fn strict_int(x: Option<&Value>) -> Option<i64> {

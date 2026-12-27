@@ -368,3 +368,87 @@ fn an_unconfigured_contacts_frame_is_unsupported() {
         assert_eq!(reply[JARVIS_OWNS_CONTACTS_KEY], false, "{reply}");
     }
 }
+
+/// Stands in for vani-apply-agent when the script of that name runs it: keeps jobs and answers them, and stops by itself.
+#[cfg(not(target_os = "macos"))]
+#[test]
+#[ignore = "run by a_job_starts_the_agent_when_none_runs"]
+fn stand_in_agent() {
+    use std::sync::Arc;
+    use vani_kit::agent::{self, AgentDataReply, AgentJobs, AgentJobsResult, AgentXPC};
+    struct Agent(AgentJobs);
+    impl AgentXPC for Agent {
+        fn start(&self, kind: &str, request: &[u8], reply: Box<dyn FnOnce(Option<String>, Option<String>) + Send>) {
+            match self.0.start(kind, request) {
+                Ok(job) => reply(Some(job), None),
+                Err(error) => reply(None, Some(error)),
+            }
+        }
+        fn result(&self, job: &str, reply: Box<dyn FnOnce(Option<Vec<u8>>, bool, Option<String>) + Send>) {
+            match self.0.result(job) {
+                AgentJobsResult::Data(data) => reply(Some(data), false, None),
+                AgentJobsResult::Pending => reply(None, true, None),
+                AgentJobsResult::Error(error) => reply(None, false, Some(error)),
+            }
+        }
+        fn find(&self, _: &str, _: AgentDataReply) {}
+        fn mark_applied(&self, _: &str, _: Box<dyn FnOnce(Option<String>) + Send>) {}
+        fn ingest(&self, _: &[u8], _: AgentDataReply) {}
+        fn similar(&self, _: &[u8], _: AgentDataReply) {}
+        fn contacts(&self, _: &[u8], _: AgentDataReply) {}
+        fn export_diagnostic_bundle(&self, _: &[u8], _: AgentDataReply) {}
+        fn identity(&self, _: Box<dyn FnOnce(String) + Send>) {}
+    }
+    let leaked = std::env::var("ANTHROPIC_API_KEY").is_ok();
+    let jobs = AgentJobs::live(Arc::new(move |_, _| json!({ "ok": true, "leaked": leaked }).to_string().into_bytes()));
+    agent::listen(&agent::mach_service(), Arc::new(Agent(jobs))).unwrap();
+    std::thread::sleep(Duration::from_secs(10));
+}
+
+/// Each request is a host process of its own, as the extension sends jobs: the job outlives the host that started it.
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn a_job_starts_the_agent_when_none_runs() {
+    let (store, bin, run_dir) = (Dir::new(), Dir::new(), Dir::new());
+    fs::set_permissions(&run_dir.0, fs::Permissions::from_mode(0o700)).unwrap();
+    // The host looks for the agent beside itself.
+    let host = bin.0.join("vani-apply-host");
+    assert!(Command::new("cp").arg(env!("CARGO_BIN_EXE_vani-apply-host")).arg(&host).status().unwrap().success());
+    let ask = |request: Value| -> Value {
+        let mut child = Command::new(&host);
+        child.args([&origin(), "--store-dir", store.str(), "--no-keychain"]).env("VANI_NO_KEYCHAIN", "1");
+        child.env("XDG_RUNTIME_DIR", &run_dir.0).env("ANTHROPIC_API_KEY", "leaked-key");
+        child.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut child = Host(child.spawn().unwrap());
+        child.0.stdin.take().unwrap().write_all(&frames(&[request])).unwrap();
+        // To the end of its output: an agent holding the host's pipe would keep the browser waiting.
+        let (send, all) = mpsc::channel();
+        let mut stdout = child.0.stdout.take().unwrap();
+        std::thread::spawn(move || {
+            let mut out = Vec::new();
+            stdout.read_to_end(&mut out).unwrap();
+            let _ = send.send(out);
+        });
+        let out = all.recv_timeout(Duration::from_secs(8)).expect("the host's output did not end");
+        assert_eq!(child.exit_code(), Some(0));
+        serde_json::from_slice(&read_message(&mut out.as_slice()).unwrap().unwrap()).unwrap()
+    };
+    let start = json!({ "op": "jobStart", "kind": "suggest", "request": { "fields": [] } });
+    let missing = ask(start.clone());
+    assert_eq!(missing["code"], "agent", "{missing}");
+    assert!(!missing["error"].as_str().unwrap().contains("Settings"), "Settings has no switch for it: {missing}");
+
+    let this = std::env::current_exe().unwrap();
+    bin.script("vani-apply-agent", &format!("#!/bin/sh\nexec '{}' --exact stand_in_agent --ignored\n", this.display()));
+    let started = ask(start);
+    let job = started["job"].as_str().unwrap_or_else(|| panic!("{started}")).to_owned();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let done = loop {
+        let reply = ask(json!({ "op": "jobResult", "job": job }));
+        if reply["pending"] != true {
+            break reply;
+        }
+        assert!(Instant::now() < deadline);
+    };
+    assert_eq!(done, json!({ "done": true, "reply": { "ok": true, "leaked": false } }));
+}
