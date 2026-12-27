@@ -162,3 +162,52 @@ async fn the_grid_follows_its_width(cx: &mut TestAppContext) {
         });
     }
 }
+
+/// Drawn only when something asks for it: a frame the test forced would hide a grid that asked for none.
+#[gpui_kit::test]
+async fn a_window_made_narrower_steps_the_grid_down_by_itself(cx: &mut TestAppContext) {
+    let app = TestApp::new(cx).await;
+    let (window, _) = app.window((1180., 520.), cx, |_, cx| cx.new(|_| Tiles)).await;
+    act(window, cx, |_, _| {});
+    cx.simulate_window_resize(window, gpui_kit::size(px(220.), px(520.)));
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, _| {
+        assert!(window.find(("tile", 1usize)).bounds().top() > window.find(("tile", 0usize)).bounds().top());
+    })
+    .unwrap();
+}
+
+struct Question {
+    answers: usize,
+    ask_focus: gpui_kit::FocusHandle,
+}
+
+impl Sheet for Question {
+    fn submit(&mut self, _: &mut Window, _: &mut Context<Self>) {
+        self.answers += 1;
+    }
+}
+
+impl Render for Question {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        AdaptiveModalSheet::new("question", "A question", self, cx)
+            .child(div().id("text").track_focus(&self.ask_focus).child("Enter answers it"))
+            .primary_action(Button::new("question.ask").label("Ask"))
+    }
+}
+
+#[gpui_kit::test]
+async fn enter_that_no_control_takes_does_what_the_primary_action_does(cx: &mut TestAppContext) {
+    let app = TestApp::new(cx).await;
+    let (window, _) = app.window((820., 520.), cx, |_, cx| cx.new(|_| Page)).await;
+    let sheet = cx.new(|cx| Question { answers: 0, ask_focus: cx.focus_handle() });
+    let shown = sheet.clone();
+    act(window, cx, |window, cx| {
+        open_sheet(&shown, window, cx);
+        let focus = shown.read(cx).ask_focus.clone();
+        window.focus(&focus, cx);
+    });
+    act(window, cx, |window, cx| window.press("enter", cx));
+    assert_eq!(sheet.read_with(cx, |s, _| s.answers), 1);
+    assert!(cx.update(|cx| is_sheet_open(sheet.entity_id(), cx)), "the sheet closes itself, when it is done");
+}

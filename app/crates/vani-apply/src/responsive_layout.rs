@@ -94,9 +94,13 @@ impl RenderOnce for AdaptiveMetricGrid {
             .on_prepaint(move |bounds, _, cx| {
                 let now = column_count(bounds.size.width.into(), min, max, spacing);
                 if *columns.read(cx) != now {
-                    columns.update(cx, |columns, cx| {
-                        *columns = now;
-                        cx.notify();
+                    // GPUI drops a notification made while it draws, so the change waits until it has drawn.
+                    let columns = columns.clone();
+                    cx.defer(move |cx| {
+                        columns.update(cx, |columns, cx| {
+                            *columns = now;
+                            cx.notify();
+                        });
                     });
                 }
             })
@@ -227,6 +231,10 @@ pub trait Sheet: Render + Sized {
         true
     }
 
+    /// Enter was pressed and neither the focused control nor a handler in the sheet took it: what the primary action
+    /// does, when it can be done now.
+    fn submit(&mut self, _: &mut Window, _: &mut Context<Self>) {}
+
     /// Where an error of the app raised while the sheet is up is put, so it is shown in the sheet. A sheet with no
     /// slot leaves it to the main window's alert.
     fn error_slot(&mut self) -> Option<&mut Option<String>> {
@@ -257,7 +265,7 @@ pub fn open_sheet<V: Sheet>(view: &Entity<V>, window: &mut Window, cx: &mut App)
     let shown = view.clone();
     let dialog = window.open_dialog(cx, move |dialog, window, cx| {
         let size = shown.read(cx).size().fitting(window.viewport_size());
-        let dismissed = shown.clone();
+        let (dismissed, submitted) = (shown.clone(), shown.clone());
         dialog
             .w(size.width)
             .p_0()
@@ -268,8 +276,11 @@ pub fn open_sheet<V: Sheet>(view: &Entity<V>, window: &mut Window, cx: &mut App)
                 request_dismiss(&dismissed, window, cx);
                 false
             })
-            // Enter is the primary action's, which the sheet binds itself.
-            .on_ok(|_, _, _| false)
+            // The sheet closes when its action is done, not because Enter was pressed.
+            .on_ok(move |_, window, cx| {
+                submitted.update(cx, |v, cx| v.submit(window, cx));
+                false
+            })
             .child(div().w_full().h(size.height).child(shown.clone()))
     });
     let has_slot = view.update(cx, |v, _| v.error_slot().is_some());

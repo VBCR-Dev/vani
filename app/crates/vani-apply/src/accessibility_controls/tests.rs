@@ -168,6 +168,7 @@ async fn controls_are_read_by_name_and_state(cx: &mut TestAppContext) {
     }
     let (_app, window, _page) = page(cx).await;
     act(window, cx, |window, _| {
+        assert!(window.is_a11y_active(), "or this test reads no tree");
         assert_eq!(window.find("icon").label(), Some("Settings"));
         assert_eq!(window.find("order.up").label(), Some("Move entry up"));
         assert_eq!(window.find("off").disabled(), Some(true));
