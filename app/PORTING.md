@@ -73,6 +73,34 @@ Anything that differs by system sits behind one function in the module that owns
 
 A feature a system lacks is hidden or says so; it is never a silent no-op.
 
+## Go and Rust in one process: gusset
+
+On macOS and Linux the app is one program, and Go is its host: `vani app` (`cmd/vani`, build tag `vaniapp`)
+links `app/engine`, the umbrella `libgusset.a` holding gusset and this workspace, and runs the window on the
+main thread. gusset calls go from Go to Rust only (`nocallback`), so the window's requests are *pulled*: Go
+parks a worker in `OP_NEXT` until the window has a request line, runs it on the `jobsServer` that also answers
+`vani jobs serve`, and hands each response line back with `OP_ANSWER`. The lines are serve's NDJSON, unchanged.
+
+- `vani_kit::bridge` holds the queues and knows nothing of gusset; `app/engine` registers the opcodes on it.
+- `JobsServeClient` starts its serve through a `ServeLauncher`: a child process, or the bridge.
+- What spends, what must be killable and what needs a key stays a child process with a built environment:
+  runs, the daemon, drafts, retriage, résumé work. The binding never carries a key.
+- Windows has no gusset (it refuses the target), so there the Rust binary is the host and serve is a child.
+  The same binary is the quick way to run the app in development.
+- One Rust archive per Go binary: a `-tags tessl` build takes tessl's engine from this umbrella too. Opcodes
+  0 to 0x7fff_ffff that tessl uses are never reused; the app's start at 0x5641_0000.
+
+## Decisions
+
+- **Patterns** use `regex` with ASCII classes (`(?-u:\b)`) where JavaScript or Swift means ASCII.
+- **Whole numbers**: `2.0` reads as 2 and `1.9` is refused, as Swift's decoder does. Decode through `wire`.
+- **Preferences** (`UserDefaults` in Swift) are one 0600 `preferences.json` in the store folder, read and written
+  through `preferences`; an unreadable file reads as empty and is not overwritten until a value is set.
+- **Site sign-ins on macOS** are internet-password items in the Data Protection Keychain under the access group,
+  through Security.framework; elsewhere they are items of the platform store plus one index item.
+- **A demo build** is told by its bundle id on macOS and by an executable named `vani-apply-demo` elsewhere.
+- **Agent socket framing** off macOS: a little-endian `u32` length and one JSON object, 1 MiB at most, each way.
+
 ## Tests
 
 `src/foo.rs` has its tests in `src/foo/tests.rs` (`#[cfg(test)] mod tests;`). Port the assertions of the Swift

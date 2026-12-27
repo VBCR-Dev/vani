@@ -15,6 +15,9 @@ time.workspace = true
 unicode-normalization.workspace = true
 unicode-segmentation.workspace = true
 url.workspace = true
+regex.workspace = true
+unicode-properties.workspace = true
+serde_path_to_error.workspace = true
 keyring = { version = "3", default-features = false, features = ["apple-native", "windows-native", "async-secret-service", "async-io", "crypto-rust"] }
 
 [target.'cfg(unix)'.dependencies]
@@ -24,6 +27,12 @@ libc.workspace = true
 [target.'cfg(target_os = "macos")'.dependencies]
 rusqlite = "0.32"
 plist = "1"
+# XPC, the App Group container, bookmarks and the Data Protection Keychain. All are in gpui-kit's tree too.
+block2 = "0.6"
+core-foundation = "0.10"
+security-framework-sys = "2"
+objc2 = "0.6"
+objc2-foundation = "0.3"
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 rusqlite = { version = "0.32", features = ["bundled"] }

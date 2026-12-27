@@ -3,6 +3,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+exclude = ["engine"]
 
 [workspace.package]
 version = "0.1.0"
@@ -23,6 +24,11 @@ unicode-segmentation = "1"
 url = "2"
 tempfile = "3"
 anyhow = "1"
+# Already in the lock file through gpui-kit: the classifier's patterns, and general categories std lacks.
+regex = "1"
+unicode-properties = "0.1"
+# Names the field a reply failed on without quoting its value.
+serde_path_to_error = "0.1"
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
