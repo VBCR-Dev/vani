@@ -405,7 +405,7 @@ const MODEL_SERVICE_SUFFIX: &str = "-api-key";
 pub const MAX_MODEL_KEY_BYTES: usize = 4096;
 
 /// What this system calls the place model keys are kept in.
-pub(crate) const KEY_STORE: &str = if cfg!(target_os = "macos") {
+pub const KEY_STORE: &str = if cfg!(target_os = "macos") {
     "Keychain"
 } else if cfg!(windows) {
     "Credential Manager"
@@ -414,7 +414,7 @@ pub(crate) const KEY_STORE: &str = if cfg!(target_os = "macos") {
 };
 
 /// `KEY_STORE` where the words say whose it is.
-const LOGIN_KEY_STORE: &str = if cfg!(target_os = "macos") { "login Keychain" } else { KEY_STORE };
+pub const LOGIN_KEY_STORE: &str = if cfg!(target_os = "macos") { "login Keychain" } else { KEY_STORE };
 
 /// The login name every item is kept under (`NSUserName()`), as Go's `user.Current` gives it.
 #[cfg(unix)]
