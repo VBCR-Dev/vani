@@ -371,7 +371,6 @@ fn the_announced_key_persists_beside_the_other_settings() {
     }
     reopened.set_last_announced(None);
     assert_eq!(DefaultsAnnouncedRuns::new(file).last_announced(), None);
-    let left = fs::read_dir(dir.path()).unwrap().count();
     assert!(
         fs::read_dir(dir.path()).unwrap().all(|f| !f.unwrap().file_name().to_string_lossy().contains("tmp")),
         "no temporary file is left behind"

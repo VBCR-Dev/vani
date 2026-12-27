@@ -67,7 +67,7 @@ pub struct ResumeSection {
 }
 
 impl ResumeSection {
-    pub fn new(job: Rc<Job>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(job: Rc<Job>, _: &mut Window, cx: &mut Context<Self>) -> Self {
         // Its changes and those of `resume` and `cover`, which it passes on.
         cx.observe(&jobs(cx), |_, _, cx| cx.notify()).detach();
         Self { job, previewing: false, preview_error: None }

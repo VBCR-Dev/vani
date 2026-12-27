@@ -68,8 +68,7 @@ pub mod window_key_monitor;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI32, Ordering};
 
-use gpui_kit::component::label::Label;
-use gpui_kit::{App, Entity, Global, IntoElement, ParentElement as _, Styled as _, application, assets, div, init};
+use gpui_kit::{Entity, Global, application, assets, init};
 #[cfg(target_os = "macos")]
 use vani_kit::app_kit;
 use vani_kit::bridge;
@@ -83,7 +82,6 @@ use crate::exclusions_model::ExclusionsModel;
 use crate::feedback_coordinator::FeedbackCoordinator;
 use crate::jobs_model::JobsModel;
 use crate::pipeline_model::PipelineModel;
-use crate::vani_chrome::TextStyles as _;
 
 /// The app-wide models, reached with `cx.global::<AppModels>()`. `vani_apply_app::start` makes them.
 #[derive(Clone)]
@@ -98,18 +96,6 @@ pub struct AppModels {
 }
 
 impl Global for AppModels {}
-
-/// What a view shows until it is ported.
-pub(crate) fn not_ported(name: &str, cx: &App) -> impl IntoElement + use<> {
-    let id = gpui_kit::SharedString::from(format!("notPorted.{name}"));
-    div()
-        .size_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .p_4()
-        .child(Label::new(format!("Not ported yet: {name}")).id(id).text_secondary(cx))
-}
 
 /// Runs the app on this thread, which must be the process's main one, and gives the process's exit code.
 ///
