@@ -5,9 +5,9 @@
 //! canonical posting URL keys (`resume_page_key::posting_key`) that the extension queries via
 //! `coverInfo`, `coverGet`, and `coverOpen`.
 
-use crate::bank_store::{BankStore, Source};
+use crate::bank_store::{ActivityEntryEvent, BankStore, Source};
 use crate::cover_store::{CoverStore, CoverStoreEntry, CoverStoreFailure};
-use crate::resume_binding::{ResumeBindingKeyFailure, ResumeBindingTargets};
+use crate::resume_binding::{ResumeBindingKeyFailure, ResumeBindingTargets, distinct, log_chosen};
 
 /// The name a letter is bound under when the caller has none of its own.
 pub const DEFAULT_NAME: &str = "Cover_Letter.pdf";
@@ -51,7 +51,24 @@ pub fn bind(
     store: Option<&BankStore>,
     source: Source,
 ) -> Result<CoverBindingOutcome, CoverStoreFailure> {
-    todo!()
+    let keys = distinct(keys);
+    if keys.is_empty() {
+        return Err(CoverStoreFailure::new("bad_request", "there is no page key to save the cover letter under"));
+    }
+    let mut bound = Vec::new();
+    let mut failures = Vec::new();
+    for key in keys {
+        match letters.put(key, name, pdf, body) {
+            Ok(entry) => bound.push(CoverBindingBound { key: key.clone(), entry }),
+            Err(f) => failures.push(CoverBindingKeyFailure { key: key.clone(), code: f.code, message: f.message }),
+        }
+    }
+    if bound.is_empty() {
+        let first = failures.remove(0);
+        return Err(CoverStoreFailure::new(first.code, first.message));
+    }
+    log_chosen(store, source, ActivityEntryEvent::Cover);
+    Ok(CoverBindingOutcome { bound, failures })
 }
 
 /// Bind a used cover letter under the job's page keys. Refuses when no valid http(s) address exists,
@@ -65,11 +82,28 @@ pub fn bind_used(
     store: Option<&BankStore>,
     source: Source,
 ) -> Result<CoverBindingOutcome, CoverStoreFailure> {
-    todo!()
+    if targets.keys.is_empty() {
+        let none = "this job has no address a browser cover letter can be saved under";
+        return Err(CoverStoreFailure::new("bad_request", targets.skipped.first().map_or(none, String::as_str)));
+    }
+    bind(name, pdf, body, &targets.keys, letters, store, source)
 }
 
 /// What was bound, in a sentence, and every address that was not. A clean bind keeps the app's
 /// long-standing sentence; a partial one names how many addresses were bound and why the rest were not.
 pub fn note(outcome: &CoverBindingOutcome, targets: &ResumeBindingTargets, version: i64) -> String {
-    todo!()
+    if outcome.failures.is_empty() && targets.skipped.is_empty() {
+        return format!("v{version} is the letter the browser may attach.");
+    }
+    let addresses = match outcome.bound.len() {
+        1 => "1 address".to_owned(),
+        n => format!("{n} addresses"),
+    };
+    let mut parts = vec![format!("v{version} is the letter the browser may attach under {addresses} of this job.")];
+    parts.extend(outcome.failures.iter().map(|f| format!("One address was not saved: {}", f.message)));
+    parts.extend(targets.skipped.iter().cloned());
+    parts.join(" ")
 }
+
+#[cfg(test)]
+mod tests;
