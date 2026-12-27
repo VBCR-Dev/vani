@@ -61,21 +61,47 @@ pub struct ResumeStudioModel {
 pub enum ResumeStudioModelPhase {
     Idle,
     /// Asking vani what a build would cost (`build --dry-run`). Spends nothing.
-    Estimating { key: String },
+    Estimating {
+        key: String,
+    },
     /// The estimate is in: waiting for the owner to confirm. Nothing is spent yet.
-    Confirming { key: String, dry: ResumeDryRun },
+    Confirming {
+        key: String,
+        dry: ResumeDryRun,
+    },
     /// Opus is being asked (or, with `allow_base`, the base selection built). `cancelling`: Stop was
     /// pressed and the child is being ended.
-    Building { key: String, allow_base: bool, cancelling: bool },
+    Building {
+        key: String,
+        allow_base: bool,
+        cancelling: bool,
+    },
     /// A version was saved (a build or a revalidation).
-    Built { key: String, saved: ResumeSaved },
+    Built {
+        key: String,
+        saved: ResumeSaved,
+    },
     /// Dropping what went stale and rebuilding, with no model.
-    Revalidating { key: String, version: i64, cancelling: bool },
+    Revalidating {
+        key: String,
+        version: i64,
+        cancelling: bool,
+    },
     /// `use` is checking the version, then the browsers' copy is being saved.
-    Using { key: String, version: i64 },
+    Using {
+        key: String,
+        version: i64,
+    },
     /// The version is bound; `note` says where, and any address that was left out.
-    Used { key: String, version: i64, note: String },
-    Failed { key: String, failure: ResumeFailure },
+    Used {
+        key: String,
+        version: i64,
+        note: String,
+    },
+    Failed {
+        key: String,
+        failure: ResumeFailure,
+    },
 }
 
 impl ResumeStudioModelPhase {
@@ -254,8 +280,7 @@ impl ResumeStudioModel {
         self.active_redraft = redraft.clone();
         self.confirmation_host = host;
         let key = job.key.clone();
-        let (flag, generation) =
-            self.begin(ResumeStudioModelPhase::Estimating { key: key.clone() }, Op::Estimate, cx);
+        let (flag, generation) = self.begin(ResumeStudioModelPhase::Estimating { key: key.clone() }, Op::Estimate, cx);
         let c = client(cx);
         let asked = key.clone();
         let work = blocking(cx, move || c.estimate(&asked, redraft.as_ref(), Some(&flag)));
@@ -396,11 +421,8 @@ impl ResumeStudioModel {
                 let changed = match result {
                     UseResult::Bound(used, note) => {
                         let version = used.version;
-                        let known = ResumeStudioModelKnownPDF {
-                            version,
-                            path: used.pdf_path,
-                            sha256: Some(used.pdf_sha256),
-                        };
+                        let known =
+                            ResumeStudioModelKnownPDF { version, path: used.pdf_path, sha256: Some(used.pdf_sha256) };
                         m.known_pdf.insert(key.clone(), known);
                         m.set_phase(ResumeStudioModelPhase::Used { key: key.clone(), version, note }, cx);
                         true

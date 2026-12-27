@@ -34,7 +34,9 @@ pub enum DoctorModelPhase {
     /// The estimate is in: waiting for the owner. Nothing is spent yet.
     Confirming(DoctorReply),
     /// The model is being asked. `cancelling`: Stop was pressed and vani is being ended.
-    Running { cancelling: bool },
+    Running {
+        cancelling: bool,
+    },
     /// vani exited 0: a complete review, or nothing to ask.
     Finished(DoctorReply),
     Failed(DoctorModelFailure),
@@ -239,9 +241,7 @@ impl DoctorModel {
         let max = DoctorClient::MAX_BUDGET_USD;
         let worst = doctor::usd(plan.worst_case_usd);
         if plan.nothing_to_ask() {
-            return Some(
-                "Nothing to ask: no board tripped a signal and no dropped posting was sampled.".to_owned(),
-            );
+            return Some("Nothing to ask: no board tripped a signal and no dropped posting was sampled.".to_owned());
         }
         if doctor::suggested_budget(plan.worst_case_usd).is_none() {
             return Some(format!("The worst case, {worst}, is over the ${max:.0} a review may spend."));

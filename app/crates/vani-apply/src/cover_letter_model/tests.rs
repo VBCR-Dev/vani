@@ -157,6 +157,12 @@ fn job() -> Job {
     job_at(A, Some(POSTING), None)
 }
 
+/// Any change will do: it writes the bank, and its lock with it.
+fn ask_self_id(bank: &mut vani_kit::bank::Bank) -> anyhow::Result<()> {
+    bank.settings.capture_self_id = true;
+    Ok(())
+}
+
 fn lock(path: &Path) -> std::fs::File {
     let file = std::fs::File::options().create(true).truncate(false).write(true).read(true).open(path).unwrap();
     file.lock().unwrap();
@@ -384,7 +390,7 @@ async fn a_hung_child_times_out_off_the_ui_thread_and_frees_the_model(cx: &mut T
 async fn a_held_lock_does_not_block_the_ui_thread_during_use(cx: &mut TestAppContext) {
     for held in ["bank/bank.lock", "bank/letters/index.lock"] {
         let r = Rig::new();
-        r.store().update(|bank| Ok(bank.settings.capture_self_id = true)).unwrap();
+        r.store().update(ask_self_id).unwrap();
         std::fs::create_dir_all(r.0.path("bank/letters")).unwrap();
         let mut m = r.model(cx);
         let lock = lock(&r.0.path(held));
@@ -416,8 +422,12 @@ async fn models_using_letters_at_once_leave_a_consistent_store(cx: &mut TestAppC
 #[gpui_kit::test]
 async fn unreadable_text_is_never_bound(cx: &mut TestAppContext) {
     let over = vec![b'a'; CoverStore::MAX_TEXT_BYTES + 1];
-    let cases: [(&str, Option<&[u8]>); 4] =
-        [("oversized", Some(&over)), ("not UTF-8", Some(&[0xff, 0xfe, 0xfd, 0x80])), ("empty", Some(b"")), ("missing", None)];
+    let cases: [(&str, Option<&[u8]>); 4] = [
+        ("oversized", Some(&over)),
+        ("not UTF-8", Some(&[0xff, 0xfe, 0xfd, 0x80])),
+        ("empty", Some(b"")),
+        ("missing", None),
+    ];
     for (what, text) in cases {
         let r = Rig::with(text, None);
         assert_eq!(r.model(cx).used(&job()).await, UNREADABLE, "{what}");
@@ -482,7 +492,7 @@ async fn a_letter_that_cannot_be_kept_is_reported_and_not_logged(cx: &mut TestAp
 async fn a_failed_log_does_not_undo_the_use(cx: &mut TestAppContext) {
     let r = Rig::new();
     let store = r.store_waiting(Duration::from_millis(200));
-    store.update(|bank| Ok(bank.settings.capture_self_id = true)).unwrap();
+    store.update(ask_self_id).unwrap();
     let lock = lock(&r.0.path("bank/bank.lock"));
     let status = r.model_over(Rc::new(move |_| Some(Arc::clone(&store))), cx).used(&job()).await;
     assert_eq!(status, USED);

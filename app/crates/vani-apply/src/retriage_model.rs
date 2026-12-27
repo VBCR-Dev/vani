@@ -40,15 +40,36 @@ pub struct RetriageModel {
 pub enum RetriageModelPhase {
     Idle,
     /// Asking vani what it would cost (`--dry-run`). Spends nothing.
-    Estimating { key: String },
+    Estimating {
+        key: String,
+    },
     /// The estimate is in: waiting for the owner to confirm. Nothing is spent yet.
-    Confirming { key: String, dry: RetriageDryRun },
+    Confirming {
+        key: String,
+        dry: RetriageDryRun,
+    },
     /// Sonnet is being asked. `cancelling`: Stop was pressed and the child is being ended.
-    Running { key: String, cancelling: bool },
-    Succeeded { key: String, result: RetriageResult, at: OffsetDateTime },
-    Failed { key: String, failure: RetriageFailure },
-    Clearing { key: String },
-    Cleared { key: String, result: RetriageCleared, relevance_before: Option<f64> },
+    Running {
+        key: String,
+        cancelling: bool,
+    },
+    Succeeded {
+        key: String,
+        result: RetriageResult,
+        at: OffsetDateTime,
+    },
+    Failed {
+        key: String,
+        failure: RetriageFailure,
+    },
+    Clearing {
+        key: String,
+    },
+    Cleared {
+        key: String,
+        result: RetriageCleared,
+        relevance_before: Option<f64>,
+    },
 }
 
 impl RetriageModelPhase {

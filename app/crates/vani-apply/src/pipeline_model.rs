@@ -332,17 +332,18 @@ impl PipelineModel {
                 self.error = None;
                 self.settle_request(&status, cx);
                 let started = status.last_run.started_at;
-                if self.run_unverified_since.is_some_and(|since| started.is_some_and(|s| s >= since - Self::START_SLACK)) {
+                if self
+                    .run_unverified_since
+                    .is_some_and(|since| started.is_some_and(|s| s >= since - Self::START_SLACK))
+                {
                     // The record is readable now: the Last run section reports the run.
                     self.run_unverified = None;
                     self.run_unverified_since = None;
                 }
                 let (last_run, state_dir) = (status.last_run.clone(), status.state_dir.clone());
                 self.status = Some(status);
-                let announced = with(
-                    Box::new(move |a| drop(a.consider(&last_run, &state_dir, OffsetDateTime::now_utc()))),
-                    cx,
-                );
+                let announced =
+                    with(Box::new(move |a| drop(a.consider(&last_run, &state_dir, OffsetDateTime::now_utc()))), cx);
                 if interactive {
                     self.announce("Pipeline status refreshed.", cx);
                 }
@@ -511,8 +512,7 @@ impl PipelineModel {
         // Kept until it is asked for, so an exit that lands before `manual_run` is set is not missed.
         let exits: Inbox<i32> = Inbox::default();
         let exited = exits.clone();
-        let work =
-            blocking(cx, move || launcher.start(&options, &state_dir, Arc::new(move |code| exited.put(code))));
+        let work = blocking(cx, move || launcher.start(&options, &state_dir, Arc::new(move |code| exited.put(code))));
         run(cx, async move |this, cx| {
             let result = work.await;
             let ended = this.update(cx, |m, cx| {
@@ -671,13 +671,12 @@ impl PipelineModel {
             let Ok(recorded) = recorded else { return };
             let why = if code != 0 && !recorded {
                 let log = job.log.clone();
-                let said = cx.background_executor().spawn(vani_kit::blocking_work::value(move || {
-                    vani_process::last_vani_line(&log, 300)
-                }));
+                let said = cx
+                    .background_executor()
+                    .spawn(vani_kit::blocking_work::value(move || vani_process::last_vani_line(&log, 300)));
                 Some(said.await.unwrap_or_else(|| {
                     let home = home_directory();
-                    let log =
-                        DemoMode::shown(&job.log.to_string_lossy(), DemoMode::root(), &home.to_string_lossy());
+                    let log = DemoMode::shown(&job.log.to_string_lossy(), DemoMode::root(), &home.to_string_lossy());
                     format!("vani run-once exited {code}; see {log}")
                 }))
             } else {

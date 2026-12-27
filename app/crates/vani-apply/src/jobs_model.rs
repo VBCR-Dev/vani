@@ -13,11 +13,11 @@ use vani_kit::cover_letter::CoverLetterClient;
 use vani_kit::exclusions::ExclusionListsField;
 use vani_kit::impressions::{ImpressionSurface, ImpressionsOptions};
 use vani_kit::job_list_presentation::JobsPageIndex;
-use vani_kit::jobs_gaps::JobsGaps;
 use vani_kit::jobs::{
     Job, JobFilter, JobMark, JobSort, JobStage, JobView, JobsAlreadyExported, JobsClient, JobsExport,
     JobsExportOptions, JobsExportRepeatPrompt, JobsExportScope, JobsListOptions, JobsPage, JobsStats,
 };
+use vani_kit::jobs_gaps::JobsGaps;
 use vani_kit::labels;
 use vani_kit::pipeline::local_offset;
 use vani_kit::resume_studio::ResumeStudioClient;
@@ -31,9 +31,7 @@ use vani_kit::watchlist::WatchlistEntry;
 use crate::cover_letter_model::CoverLetterModel;
 use crate::exclusions_model::ExclusionsModel;
 use crate::feedback_coordinator::FeedbackCoordinator;
-use crate::model_work::{
-    Action, Completion, SavePanel, blocking, mapped, present_error, run, run_app, show_undo,
-};
+use crate::model_work::{Action, Completion, SavePanel, blocking, mapped, present_error, run, run_app, show_undo};
 use crate::resume_studio_model::{ResumeStudioModel, ResumeStudioModelConfirmationHost};
 use crate::retriage_batch_model::RetriageBatchModel;
 use crate::retriage_model::RetriageModel;
@@ -153,22 +151,14 @@ impl JobsModel {
     /// How long a quit waits for open note drafts to be saved.
     pub const QUIT_FLUSH_TIMEOUT: Duration = Duration::from_secs(5);
 
-    pub fn new(
-        client: Rc<dyn Fn(&App) -> JobsClient>,
-        options: JobsModelOptions,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    pub fn new(client: Rc<dyn Fn(&App) -> JobsClient>, options: JobsModelOptions, cx: &mut Context<Self>) -> Self {
         let JobsModelOptions { retriage, resume, cover, bank_store, save_panel } = options;
         let resume = cx.new(|_| ResumeStudioModel::new(resume, Rc::clone(&bank_store)));
         let cover = cx.new(|_| CoverLetterModel::new(cover, bank_store, save_panel, None));
         let batch_client = retriage.clone().map(|make| -> Rc<dyn Fn(&App) -> RetriageBatchClient> {
             Rc::new(move |cx| {
                 let one = make(cx);
-                RetriageBatchClient::new(
-                    one.runner,
-                    RetriageClient::RUN_TIMEOUT,
-                    RetriageClient::QUICK_TIMEOUT,
-                )
+                RetriageBatchClient::new(one.runner, RetriageClient::RUN_TIMEOUT, RetriageClient::QUICK_TIMEOUT)
             })
         });
         let retriage = cx.new(|_| RetriageModel::new(retriage, None));
@@ -257,9 +247,7 @@ impl JobsModel {
             detail_generation: 0,
             notes: Notes::default(),
             flush_outstanding: Rc::default(),
-            labels_note: Some(
-                "Vani's label table has not been read yet; showing built-in labels.".to_owned(),
-            ),
+            labels_note: Some("Vani's label table has not been read yet; showing built-in labels.".to_owned()),
             labels_loaded: false,
             impressions_error: None,
             impressions_user_error: None,
@@ -430,10 +418,7 @@ impl JobsModel {
 
     /// The posting as last shown, else its row.
     fn known(&self, key: &str) -> Option<&Job> {
-        self.detail
-            .as_ref()
-            .filter(|d| d.key == key)
-            .or_else(|| self.page_index.by_key.get(key).map(Arc::as_ref))
+        self.detail.as_ref().filter(|d| d.key == key).or_else(|| self.page_index.by_key.get(key).map(Arc::as_ref))
     }
 
     /// The posting's row, else the posting as last shown.
@@ -698,8 +683,7 @@ impl JobsModel {
                     Err(e) => {
                         labels::use_fallback();
                         let why = mapped(&e).message;
-                        m.labels_note =
-                            Some(format!("Showing built-in labels: vani labels could not be read ({why})"));
+                        m.labels_note = Some(format!("Showing built-in labels: vani labels could not be read ({why})"));
                     }
                 }
                 cx.notify();
@@ -1101,12 +1085,7 @@ impl JobsModel {
     }
 
     /// A yes is written at once; a maybe or a no first asks what kept it from a yes.
-    pub fn choose_would_apply(
-        &mut self,
-        key: &str,
-        verdict: AuditVerdict,
-        cx: &mut Context<Self>,
-    ) -> Completion<()> {
+    pub fn choose_would_apply(&mut self, key: &str, verdict: AuditVerdict, cx: &mut Context<Self>) -> Completion<()> {
         if self.would_apply.contains_key(key) || self.would_apply_in_flight.contains(key) {
             return Completion::ready(());
         }
@@ -1175,8 +1154,7 @@ impl JobsModel {
                         m.would_apply.insert(key, JobsModelWouldApplyState::AlreadyAnswered);
                     }
                     Err(e) => {
-                        let retry =
-                            Self::retrying(cx, move |m, cx| m.answer_would_apply(&key, verdict, reason, cx));
+                        let retry = Self::retrying(cx, move |m, cx| m.answer_would_apply(&key, verdict, reason, cx));
                         m.report_action_error(&e, "", retry, cx);
                     }
                 }
@@ -1449,9 +1427,7 @@ impl JobsModel {
 
     fn prune_notes(&mut self) {
         let (index, detail) = (&self.page_index, &self.detail);
-        self.notes.prune(|key| {
-            index.by_key.contains_key(key) || detail.as_ref().is_some_and(|d| d.key == key)
-        });
+        self.notes.prune(|key| index.by_key.contains_key(key) || detail.as_ref().is_some_and(|d| d.key == key));
     }
 
     /// Keep what is typed in the note box for `key` as its draft (nothing when it equals the saved note).

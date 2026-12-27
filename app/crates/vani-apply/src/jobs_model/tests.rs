@@ -325,6 +325,42 @@ async fn a_superseded_list_is_stopped(cx: &mut TestAppContext) {
     assert_eq!(jobs.error(), None);
 }
 
+/// The stopped list ends while the newer one still runs, which is still shown as loading.
+#[gpui_kit::test]
+async fn a_superseded_list_does_not_end_the_newer_ones_progress(cx: &mut TestAppContext) {
+    let f = JobsFixture::new();
+    let mut jobs = Jobs::plain(&f, cx);
+    f.slow_next_list(None);
+    let slow = jobs.refresh();
+    jobs.eventually("the slow list", |_| f.exists("slow.started")).await;
+    f.slow_next_list(Some(0.5));
+    let newer = jobs.refresh();
+    slow.await;
+    assert!(jobs.read(JobsModel::loading), "the newer list is still running");
+    assert_eq!(jobs.error(), None);
+    newer.await;
+    assert_eq!(jobs.keys(), standard_order());
+}
+
+/// Each write puts the quiet re-list off again.
+#[gpui_kit::test]
+async fn a_second_write_within_the_delay_makes_one_quiet_relist(cx: &mut TestAppContext) {
+    let f = JobsFixture::new();
+    let mut jobs = Jobs::plain(&f, cx);
+    jobs.update(|m, _| m.set_reconcile_delay(Duration::from_millis(1000)));
+    jobs.refresh().await;
+    f.set_write_reply(A, &json!({"mark": "saved"}));
+    f.set_write_reply(B, &json!({"mark": "saved"}));
+    let lists = f.calls_to("jobs list").len();
+    jobs.update(|m, cx| m.set_mark(A, Some(JobMark::Saved), cx)).await;
+    jobs.pause(500).await;
+    jobs.update(|m, cx| m.set_mark(B, Some(JobMark::Saved), cx)).await;
+    jobs.pause(700).await;
+    assert_eq!(f.calls_to("jobs list").len(), lists, "the first write's delay is over, the second's is not");
+    jobs.eventually("the reconcile", |m| !m.reconciling()).await;
+    assert_eq!(f.calls_to("jobs list").len(), lists + 1);
+}
+
 #[gpui_kit::test]
 async fn an_oversized_note_is_refused_before_vani_runs(cx: &mut TestAppContext) {
     let f = JobsFixture::new();
@@ -581,7 +617,12 @@ async fn a_maybe_waits_for_its_reason_then_writes_it(cx: &mut TestAppContext) {
     jobs.update(|m, cx| m.choose_would_apply(A, AuditVerdict::Maybe, cx)).await;
     assert_eq!(jobs.read(|m| m.would_apply_pending().get(A).copied()), Some(AuditVerdict::Maybe));
     assert!(f.calls_to("audit answer").is_empty(), "nothing is written until the reason is given");
-    jobs.update(|m, cx| m.give_would_apply_reason(A, Some(AuditReason::Domain), cx)).await;
+    let give =
+        |m: &mut JobsModel, cx: &mut Context<JobsModel>| m.give_would_apply_reason(A, Some(AuditReason::Domain), cx);
+    let (first, double) = (jobs.update(give), jobs.update(give));
+    first.await;
+    double.await;
+    assert_eq!(f.calls_to("audit answer").len(), 1, "a second press while it is written writes nothing");
     let sent = "audit answer --json --shown --key=fx:alpha:1 --verdict=maybe --reason=domain";
     assert_eq!(f.calls_to("audit answer"), [sent]);
     jobs.read(|m| {

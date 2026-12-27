@@ -105,10 +105,9 @@ impl CoverLetterModel {
                 CoverLetterClientOutcome::Success(saved) if saved.pdf => {
                     UseStatus { message: format!("Saved v{}.", saved.version), is_warning: false }
                 }
-                CoverLetterClientOutcome::Success(saved) => UseStatus::warning(&format!(
-                    "Saved the text of v{}. The PDF could not be drawn.",
-                    saved.version
-                )),
+                CoverLetterClientOutcome::Success(saved) => {
+                    UseStatus::warning(&format!("Saved the text of v{}. The PDF could not be drawn.", saved.version))
+                }
                 CoverLetterClientOutcome::Failure { message, .. } => UseStatus::warning(&agent::sentence(&message)),
             };
             let _ = this.update(cx, |m, cx| m.ended(&status, cx));
@@ -243,8 +242,7 @@ fn use_letter(
         return UseStatus::warning("The used letter could not be read.");
     };
     let (name, letters) = (cover_binding::DEFAULT_NAME, letters(store));
-    let bound =
-        cover_binding::bind_used(name, pdf.as_deref(), &body, targets, &letters, Some(store), Source::App);
+    let bound = cover_binding::bind_used(name, pdf.as_deref(), &body, targets, &letters, Some(store), Source::App);
     match bound {
         Ok(outcome) => UseStatus {
             message: cover_binding::note(&outcome, targets, used.version),

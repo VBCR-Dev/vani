@@ -2,9 +2,7 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use gpui_kit::{App, Context, Entity};
-use vani_kit::audit::{
-    AuditCard, AuditClient, AuditOverlays, AuditPick, AuditReason, AuditSession, AuditVerdict,
-};
+use vani_kit::audit::{AuditCard, AuditClient, AuditOverlays, AuditPick, AuditReason, AuditSession, AuditVerdict};
 use vani_kit::impressions::{ImpressionSurface, ImpressionsOptions};
 use vani_kit::preferences::Preferences;
 use vani_kit::user_facing_error::UserFacingError;
@@ -50,8 +48,8 @@ impl AuditModel {
 
     pub fn new(client: Rc<dyn Fn(&App) -> AuditClient>, defaults: Preferences) -> Self {
         // A key never written is vani's default, not 0.
-        let stored = [Self::DISAGREE_KEY, Self::NEIGHBOURS_KEY, Self::ENGINEERING_KEY]
-            .map(|key| (key, defaults.integer(key)));
+        let stored =
+            [Self::DISAGREE_KEY, Self::NEIGHBOURS_KEY, Self::ENGINEERING_KEY].map(|key| (key, defaults.integer(key)));
         let [(_, sd), (_, sn), (_, se)] = stored;
         let disagree = sd.unwrap_or(AuditClient::DEFAULT_DISAGREE).clamp(0, AuditClient::MAX_DISAGREE);
         let neighbours = sn.unwrap_or(AuditClient::DEFAULT_NEIGHBOURS);

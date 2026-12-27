@@ -41,7 +41,10 @@ impl Fake {
     fn new() -> Self {
         let f = Self(FakeVani::new(
             r#"
-case " $* " in *" --dry-run "*) cat "$d/dry.json"; exit 0 ;; esac
+case " $* " in *" --dry-run "*)
+    if [ -f "$d/dry.wait" ]; then i=0; while [ ! -f "$d/dry.go" ] && [ $i -lt 200 ]; do sleep 0.05; i=$((i+1)); done; fi
+    cat "$d/dry.json"; exit 0 ;;
+esac
 if [ "$3" = build ] && [ -f "$d/slow" ]; then echo $$ > "$d/pid.new"; mv "$d/pid.new" "$d/pid"; exec sleep 30; fi
 if [ -f "$d/$3.json" ]; then cat "$d/$3.json"; else echo '{"version":3}'; fi
 [ -f "$d/$3.fail" ] && exit 1
@@ -49,13 +52,19 @@ exit 0
 "#,
         ));
         std::fs::write(f.pdf(), pdf(b'A')).unwrap();
-        f.0.write("dry.json", &json!({"key": A, "dry_run": true, "model": "claude-opus-5-5", "opus_usable": true, "current": 0,
+        f.0.write(
+            "dry.json",
+            &json!({"key": A, "dry_run": true, "model": "claude-opus-5-5", "opus_usable": true, "current": 0,
             "budget": {"daily_cap_usd": 20, "spent_usd": 1.25, "remaining_usd": 18.75},
             "estimate": {"turns": 2, "input_tokens": 18400, "max_output_tokens": 24000, "max_usd": 0.42,
-                "price_source": "rates", "cap_reached": false}}));
+                "price_source": "rates", "cap_reached": false}}),
+        );
         f.saves("build", 3, &json!({}));
-        f.0.write("use.json", &json!({"key": A, "version": 3, "pdf_path": f.pdf(), "name": "Alpha_Resume.pdf",
-            "pdf_sha256": PDF_SHA}));
+        f.0.write(
+            "use.json",
+            &json!({"key": A, "version": 3, "pdf_path": f.pdf(), "name": "Alpha_Resume.pdf",
+            "pdf_sha256": PDF_SHA}),
+        );
         f.saves("revalidate", 4, &json!({"source": "revalidated", "dropped_stale": ["b7"]}));
         f
     }
@@ -139,7 +148,11 @@ impl Rig {
     }
 
     fn options(f: Option<&Fake>, bank: Option<Arc<BankStore>>) -> JobsModelOptions {
-        JobsModelOptions { resume: f.map(Fake::client), bank_store: Rc::new(move |_| bank.clone()), ..Default::default() }
+        JobsModelOptions {
+            resume: f.map(Fake::client),
+            bank_store: Rc::new(move |_| bank.clone()),
+            ..Default::default()
+        }
     }
 
     /// What `jobs show` says about the first role: its addresses and, when given, its `resume` summary.
@@ -414,6 +427,23 @@ async fn cancelling_a_build_stops_the_child_says_nothing_and_looks_for_the_versi
     assert_eq!(r.jobs.action_error(), None);
 }
 
+/// An estimate given up ends as "cancelled" while the next one runs, and must not end that one with it.
+#[gpui_kit::test]
+async fn an_estimate_given_up_does_not_end_the_next_one(cx: &mut TestAppContext) {
+    let f = Fake::new();
+    f.0.put("dry.wait", "");
+    let mut r = Rig::new(Some(&f), cx);
+    let job = r.first().await;
+    r.start(&job);
+    r.until("the first estimate", |_| f.dry_runs() == 1).await;
+    r.update(|m, cx| m.cancel(cx));
+    r.start(&job);
+    r.jobs.pause(500).await;
+    assert!(matches!(r.phase(), ResumeStudioModelPhase::Estimating { .. }), "{:?}", r.phase());
+    f.0.put("dry.go", "");
+    r.asked().await;
+}
+
 #[gpui_kit::test]
 async fn only_one_step_runs_at_a_time_and_vanis_busy_is_worded_with_nothing_spent(cx: &mut TestAppContext) {
     let f = Fake::new();
@@ -461,8 +491,11 @@ async fn a_studio_render_takes_the_one_slot(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 async fn when_opus_cannot_run_the_base_selection_is_only_an_explicit_choice(cx: &mut TestAppContext) {
     let f = Fake::new();
-    f.0.write("dry.json", &json!({"key": A, "dry_run": true, "model": "claude-opus-5-5", "opus_usable": false,
-        "no_model": "the model provider is not available", "budget": {"daily_cap_usd": 20}}));
+    f.0.write(
+        "dry.json",
+        &json!({"key": A, "dry_run": true, "model": "claude-opus-5-5", "opus_usable": false,
+        "no_model": "the model provider is not available", "budget": {"daily_cap_usd": 20}}),
+    );
     let mut r = Rig::new(Some(&f), cx);
     let job = r.first().await;
     r.ask(&job).await;
@@ -530,8 +563,11 @@ async fn retry_after_a_failed_build_goes_back_through_the_confirmation(cx: &mut 
 #[gpui_kit::test]
 async fn a_stale_version_on_use_offers_revalidate_and_that_rebuilds_it(cx: &mut TestAppContext) {
     let f = Fake::new();
-    f.fails("use", &json!({"error": "v3 is stale", "code": "stale",
-        "eligibility": {"state": "stale", "reworded": ["b1"], "gone": ["b2"]}}));
+    f.fails(
+        "use",
+        &json!({"error": "v3 is stale", "code": "stale",
+        "eligibility": {"state": "stale", "reworded": ["b1"], "gone": ["b2"]}}),
+    );
     let mut r = Rig::new(Some(&f), cx);
     r.has(summary(3, 0));
     let job = r.open().await;
@@ -664,9 +700,8 @@ async fn before_and_after_a_failed_show_the_jobs_resumes_are_unknown_never_none(
     r.list.remove(&format!("show-{A}.json"));
     r.jobs.select(Some(A));
     r.jobs.eventually("the show to fail", |m| m.detail_error().is_some()).await;
-    let known = |m: &JobsModel| {
-        ResumeKnowledge::of(m.detail(), m.selected().expect("a role"), m.detail_error().is_some())
-    };
+    let known =
+        |m: &JobsModel| ResumeKnowledge::of(m.detail(), m.selected().expect("a role"), m.detail_error().is_some());
     assert_eq!(r.jobs.read(known), ResumeKnowledge::Failed);
 
     // Once shown, a job with no resume is known to have none.

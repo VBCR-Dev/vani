@@ -44,11 +44,16 @@ pub struct RetriageBatchModel {
 pub enum RetriageBatchModelPhase {
     Idle,
     /// Asking vani what it would cost (`--dry-run`). Spends nothing.
-    Estimating { count: usize },
+    Estimating {
+        count: usize,
+    },
     /// The estimate is in: waiting for the owner. Nothing is spent yet.
     Confirming(RetriageBatchPlan),
     /// Sonnet is being asked. `cancelling`: Stop was pressed and vani is being ended.
-    Running { total: usize, cancelling: bool },
+    Running {
+        total: usize,
+        cancelling: bool,
+    },
     Finished(RetriageBatchSummary),
     Failed(RetriageFailure),
 }

@@ -84,7 +84,10 @@ pub(crate) struct FakeVani {
 impl FakeVani {
     pub fn new(body: &str) -> Self {
         let f = Self { folder: tempfile::tempdir().expect("a folder") };
-        script(&f.vani(), &format!("#!/bin/sh\nd=$(dirname \"$0\")\nprintf '%s\\n' \"$*\" >> \"$d/calls.log\"\n{body}"));
+        script(
+            &f.vani(),
+            &format!("#!/bin/sh\nd=$(dirname \"$0\")\nprintf '%s\\n' \"$*\" >> \"$d/calls.log\"\n{body}"),
+        );
         f
     }
 

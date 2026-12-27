@@ -73,3 +73,12 @@ async fn settings_are_written_in_the_order_they_were_set(cx: &mut TestAppContext
     assert_eq!(preferences.integer("n"), Some(19));
     assert_eq!(preferences.value("gone"), None);
 }
+
+/// The tests' pauses are real time: a pause that only moved the fake clock would prove nothing about a child.
+#[gpui_kit::test]
+async fn a_pause_is_real_time(cx: &mut TestAppContext) {
+    crate::jobs_fixture::wait_for_processes(cx);
+    let started = std::time::Instant::now();
+    crate::jobs_fixture::pause(cx, 200).await;
+    assert!(started.elapsed() >= std::time::Duration::from_millis(190), "{:?}", started.elapsed());
+}

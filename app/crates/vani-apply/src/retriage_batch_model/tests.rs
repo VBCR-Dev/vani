@@ -23,7 +23,8 @@ const PLAN: &str = r#"{"batch":true,"dry_run":true,"model":"claude-sonnet-5-5",
  "estimate":{"input_tokens":2200,"typical_usd":0.008,"max_usd":0.03,"daily_cap_usd":30,"spent_usd":1,"remaining_usd":29,"cap_reached":false,"postings":2,"fit_at_max":2},
  "estimate_unread":{"input_tokens":1100,"typical_usd":0.004,"max_usd":0.015,"daily_cap_usd":30,"spent_usd":1,"remaining_usd":29,"cap_reached":false,"postings":1,"fit_at_max":1}}"#;
 const START_ONE: &str = r#"{"event":"start","total":1}"#;
-const DONE_ONE: &str = r#"{"event":"done","summary":{"kept":1,"failed":0,"not_asked":0,"skipped":1,"changed":1,"usd":0.004}}"#;
+const DONE_ONE: &str =
+    r#"{"event":"done","summary":{"kept":1,"failed":0,"not_asked":0,"skipped":1,"changed":1,"usd":0.004}}"#;
 
 fn item(key: &str, after: &str) -> String {
     format!(
@@ -36,7 +37,9 @@ fn fake(run: &[&str], wait: bool) -> FakeVani {
     let f = FakeVani::new(
         r#"
 case " $* " in
-*" --dry-run "*) cat "$d/plan.json"; exit 0 ;;
+*" --dry-run "*)
+    if [ -f "$d/dry.wait" ]; then i=0; while [ ! -f "$d/dry.go" ] && [ $i -lt 200 ]; do sleep 0.05; i=$((i+1)); done; fi
+    cat "$d/plan.json"; exit 0 ;;
 esac
 cat "$d/first"
 if [ -f "$d/wait" ]; then i=0; while [ ! -f "$d/go" ] && [ $i -lt 200 ]; do sleep 0.05; i=$((i+1)); done; fi
@@ -284,6 +287,23 @@ async fn selecting_the_top_asks_for_the_cost_in_that_order(cx: &mut TestAppConte
     quiet.jobs.update(|m, cx| m.select_top_for_triage(100, &all, cx));
     assert_eq!(quiet.selected(), set(&standard_order()));
     assert_eq!(quiet.phase(), RetriageBatchModelPhase::Idle);
+}
+
+/// An estimate given up ends as "cancelled" while the next one runs, and must not end that one with it.
+#[gpui_kit::test]
+async fn an_estimate_given_up_does_not_end_the_next_one(cx: &mut TestAppContext) {
+    let f = fake(&[START_ONE, DONE_ONE], false);
+    f.put("dry.wait", "");
+    let mut t = Flow::new(Some(&f), cx).await;
+    t.select(&[A, C]);
+    t.jobs.update(|m, cx| m.start_batch_retriage(cx));
+    t.jobs.eventually("the first estimate", |_| f.calls().len() == 1).await;
+    t.update(|m, cx| m.cancel(cx));
+    t.jobs.update(|m, cx| m.start_batch_retriage(cx));
+    t.jobs.pause(500).await;
+    assert!(matches!(t.phase(), RetriageBatchModelPhase::Estimating { count: 2 }), "{:?}", t.phase());
+    f.put("dry.go", "");
+    t.until("the confirmation", |m| m.confirming().is_some()).await;
 }
 
 #[gpui_kit::test]

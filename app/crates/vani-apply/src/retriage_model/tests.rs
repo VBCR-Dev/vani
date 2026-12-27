@@ -24,7 +24,9 @@ fn fake(dry: &str, run: &str) -> FakeVani {
     let f = FakeVani::new(
         r#"
 case " $* " in
-*" --dry-run "*) cat "$d/dry.json"; exit 0 ;;
+*" --dry-run "*)
+    if [ -f "$d/dry.wait" ]; then i=0; while [ ! -f "$d/dry.go" ] && [ $i -lt 200 ]; do sleep 0.05; i=$((i+1)); done; fi
+    cat "$d/dry.json"; exit 0 ;;
 *" --clear "*) cat "$d/clear.json"; exit 0 ;;
 esac
 if [ -f "$d/slow" ]; then echo $$ > "$d/pid.new"; mv "$d/pid.new" "$d/pid"; exec sleep 30; fi
@@ -230,7 +232,8 @@ async fn cancelling_a_run_stops_the_child_says_nothing_and_looks_for_the_reading
 /// The owner stops a call after Sonnet answered and was paid: vani replies cancelled with the cost.
 #[gpui_kit::test]
 async fn a_stop_after_sonnet_was_paid_shows_what_it_cost_and_looks_for_the_reading(cx: &mut TestAppContext) {
-    let paid = r#"{"error":"cancelled","code":"cancelled","cost":{"input_tokens":1790,"output_tokens":212,"usd":0.0072}}"#;
+    let paid =
+        r#"{"error":"cancelled","code":"cancelled","cost":{"input_tokens":1790,"output_tokens":212,"usd":0.0072}}"#;
     let f = fake(DRY, paid);
     f.put("run.fail", "");
     let mut t = Flow::new(Some(&f), cx).await;
@@ -283,6 +286,22 @@ async fn an_estimate_given_up_never_opens_the_confirmation(cx: &mut TestAppConte
     assert_eq!(t.phase(), RetriageModelPhase::Idle);
     t.jobs.pause(300).await;
     assert_eq!(t.phase(), RetriageModelPhase::Idle);
+}
+
+/// An estimate given up ends as "cancelled" while the next one runs, and must not end that one with it.
+#[gpui_kit::test]
+async fn an_estimate_given_up_does_not_end_the_next_one(cx: &mut TestAppContext) {
+    let f = fake(DRY, RUN);
+    f.put("dry.wait", "");
+    let mut t = Flow::new(Some(&f), cx).await;
+    t.start();
+    t.jobs.eventually("the first estimate", |_| f.calls().len() == 1).await;
+    t.update(|m, cx| m.cancel(cx));
+    t.start();
+    t.jobs.pause(500).await;
+    assert_eq!(t.phase(), RetriageModelPhase::Estimating { key: A.to_owned() });
+    f.put("dry.go", "");
+    t.until("the confirmation", |p| matches!(p, RetriageModelPhase::Confirming { .. })).await;
 }
 
 #[gpui_kit::test]

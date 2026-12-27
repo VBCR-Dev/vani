@@ -45,9 +45,7 @@ impl ExclusionsModel {
             loop {
                 let told = match said.next().await {
                     Said::Changed => this.update(cx, |_, cx| cx.notify()),
-                    Said::Announced(message) => {
-                        this.update(cx, |m, cx| announce(m.feedback.as_ref(), &message, cx))
-                    }
+                    Said::Announced(message) => this.update(cx, |m, cx| announce(m.feedback.as_ref(), &message, cx)),
                     // Outside the model: what reloads Jobs may read it.
                     Said::Saved => this.update(cx, |_, _| ()).map(|()| cx.update(|cx| on_saved(cx))),
                 };

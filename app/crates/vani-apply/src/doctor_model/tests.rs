@@ -16,7 +16,9 @@ fn fake(run: &str, last: &str) -> FakeVani {
         r#"
 case " $* " in
 *" --last "*) cat "$d/last.json"; [ -f "$d/last.fail" ] && exit 1; exit 0 ;;
-*" --dry-run "*) cat "$d/plan.json"; exit 0 ;;
+*" --dry-run "*)
+    if [ -f "$d/dry.wait" ]; then i=0; while [ ! -f "$d/dry.go" ] && [ $i -lt 200 ]; do sleep 0.05; i=$((i+1)); done; fi
+    cat "$d/plan.json"; exit 0 ;;
 esac
 if [ -f "$d/wait" ]; then i=0; while [ ! -f "$d/go" ] && [ $i -lt 200 ]; do sleep 0.05; i=$((i+1)); done; fi
 cat "$d/run.json"
@@ -220,6 +222,22 @@ async fn stopping_a_review_shows_any_report_it_wrote(cx: &mut TestAppContext) {
 }
 
 /// The confirmation sheet closing after Run Review must not stop the review it started.
+/// An estimate given up ends as "cancelled" while the next one runs, and must not end that one with it.
+#[gpui_kit::test]
+async fn an_estimate_given_up_does_not_end_the_next_one(cx: &mut TestAppContext) {
+    let f = fake(&reply(true, true, None), "{}");
+    f.put("dry.wait", "");
+    let mut m = Doctor::over(&f, cx);
+    m.update(|m, cx| m.estimate(cx));
+    m.eventually("the first estimate", |_| f.calls().len() == 1).await;
+    m.update(|m, cx| m.cancel(cx));
+    m.update(|m, cx| m.estimate(cx));
+    m.pause(500).await;
+    assert!(matches!(m.phase(), DoctorModelPhase::Estimating), "{:?}", m.phase());
+    f.put("dry.go", "");
+    m.eventually("the confirmation", |m| m.confirming().is_some()).await;
+}
+
 #[gpui_kit::test]
 async fn closing_the_confirmation_does_not_stop_the_review(cx: &mut TestAppContext) {
     let f = fake(&reply(true, true, None), "{}");

@@ -22,6 +22,7 @@ case "$*" in
     echo '{"seed":"2026-W43","blind":true,"picks":[{"key":"gh:a:1","stratum":"decile:1","p_select":0.5},{"key":"gh:a:2","stratum":"decile:2","p_select":0.25}]}'; exit 0 ;;
 "impressions log"*) fails impressions 'disk full'; cat >> "$d/impressions.in"; echo '{"logged":1}'; exit 0 ;;
 "jobs show"*) fails show 'no such posting'
+    [ -f "$d/show.slow" ] && { rm "$d/show.slow"; sleep 0.5; echo '{"key":"gh:a:1","company":"Co","title":"Late","status":"live"}'; exit 0; }
     echo "{\"key\":\"$4\",\"company\":\"Co\",\"title\":\"Title $4\",\"status\":\"live\"}"; exit 0 ;;
 esac
 exit 2
@@ -317,6 +318,22 @@ async fn an_answer_before_any_card_is_ignored(cx: &mut TestAppContext) {
     let f = fake();
     Audit::over(&f, cx).answer(AuditVerdict::Yes).await;
     assert!(f.calls().is_empty(), "{:?}", f.calls());
+}
+
+/// A card read again before the first read landed: the first is dropped, and only the second is reported as seen.
+#[gpui_kit::test]
+async fn a_card_that_lands_after_a_newer_one_is_dropped(cx: &mut TestAppContext) {
+    let f = fake();
+    let mut m = Audit::over(&f, cx);
+    m.start().await;
+    let seen = f.calls_to("impressions log").len();
+    f.put("show.slow", "");
+    let late = m.update(|m, cx| m.load_card(cx));
+    m.eventually("the slow read", |_| !f.exists("show.slow")).await;
+    m.update(|m, cx| m.load_card(cx)).await;
+    late.await;
+    assert_eq!(m.title().as_deref(), Some("Title gh:a:1"));
+    assert_eq!(f.calls_to("impressions log").len(), seen + 1);
 }
 
 #[gpui_kit::test]
