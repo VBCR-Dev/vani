@@ -31,6 +31,7 @@ use crate::accessibility_controls::{
 use crate::app_model::AppModel;
 use crate::jobs_model::JobsModel;
 use crate::model_work;
+use crate::pipeline_board_view::PipelineBoardView;
 use crate::responsive_layout::AdaptiveMetricGrid;
 use crate::vani_apply_app::{Pane, show_pane};
 use crate::vani_chrome::{
@@ -38,7 +39,6 @@ use crate::vani_chrome::{
     status,
 };
 
-mod compact_board;
 
 const TOP_ROLE_COUNT: usize = 5;
 const ACTIVITY_COUNT: usize = 6;
@@ -487,7 +487,7 @@ impl HomeView {
             Reading::Ready(status) => {
                 let checked_at = model.read(cx).checked_at();
                 card.child(health_line(status, now, cx))
-                    .children(PipelineBoard::present(&status.last_run).map(|b| compact_board::compact_board(&b, cx)))
+                    .children(PipelineBoard::present(&status.last_run).map(|b| PipelineBoardView::new(b).compact()))
                     .children(issue_lines(status, now, cx))
                     .children(schedule_line(status, cx))
                     .children(checked_at.map(|at| {

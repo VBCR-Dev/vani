@@ -55,6 +55,7 @@ use crate::external;
 use crate::feedback_coordinator::{FeedbackAlertItem, InlineErrorBanner};
 use crate::insights_view::InsightsPanel;
 use crate::job_detail::JobDetail;
+use crate::retriage_batch_views::{RetriageBatchBanner, RetriageBatchConfirmSheet};
 use crate::jobs_model::{ExportMenuChoice, ExportPanels, JobsModel, OnScreenExport, export_jobs};
 use crate::jobs_pieces::{
     BackToTopButton, Chip, CompanyAvatar, JobBadge, ScoreBadge, StatePill, TriageNowButton, batch_tone,
@@ -189,6 +190,7 @@ pub struct JobsView {
     location_open: bool,
     detail: Entity<JobDetail>,
     insights: Option<Entity<InsightsPanel>>,
+    batch_banner: Entity<RetriageBatchBanner>,
     rows: Rows,
     list: ListState,
     list_focus: FocusHandle,
@@ -232,6 +234,8 @@ impl JobsView {
                     this.typed(cx);
                 }
             }),
+            // The cost of a batch, asked before anything is spent. `JobDetail` asks about the cost of one role.
+            RetriageBatchConfirmSheet::present(window, cx),
             cx.observe_window_activation(window, |this, window, cx| {
                 if window.is_window_active() {
                     this.models.jobs.update(cx, JobsModel::reload_after_activation);
@@ -245,6 +249,7 @@ impl JobsView {
             location_open: false,
             detail: cx.new(|cx| JobDetail::new(window, cx)),
             insights: None,
+            batch_banner: cx.new(|cx| RetriageBatchBanner::new(window, cx)),
             rows: Rows::default(),
             list: ListState::new(0, ListAlignment::Top, px(200.)),
             list_focus: cx.focus_handle().tab_stop(true),
@@ -281,10 +286,9 @@ impl JobsView {
             self.insights = None;
         } else if self.insights.is_none() {
             self.insights = Some(cx.new(|cx| InsightsPanel::new(window, cx)));
+            self.fit_insights(cx);
         }
         self.say_exported(cx);
-        // The window is busy with this change; a sheet goes up after it.
-        cx.defer_in(window, |this, window, cx| this.sync_confirmations(window, cx));
         cx.notify();
     }
 
@@ -480,41 +484,6 @@ impl JobsView {
         item.retry_label = SHOW_IN_FILES.into();
         item.on_retry = Some(reveal);
         self.models.feedback.update(cx, |f, cx| f.present_alert(item, cx));
-    }
-
-    /// The cost of a re-triage, of a batch of them or of a resume, asked about before anything is spent.
-    ///
-    /// The three sheets (`RetriageConfirmSheet`, `RetriageBatchConfirmSheet`, `ResumeConfirmSheet`) belong to the
-    /// views they are ported with: open each here with `open_sheet` while its model confirms. Until then the
-    /// question is withdrawn, which spends nothing, and the owner is told.
-    fn sync_confirmations(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        let (retriage, batch, resume) = {
-            let jobs = self.jobs(cx);
-            (jobs.retriage.clone(), jobs.batch.clone(), jobs.resume.clone())
-        };
-        let mut withdrawn = false;
-        if retriage.read(cx).confirming().is_some() {
-            retriage.update(cx, |m, cx| m.dismiss_confirmation(cx));
-            withdrawn = true;
-        }
-        if batch.read(cx).confirming().is_some() {
-            batch.update(cx, |m, cx| m.dismiss_confirmation(cx));
-            withdrawn = true;
-        }
-        if resume.read(cx).confirming_in_jobs() {
-            resume.update(cx, |m, cx| m.dismiss_confirmation(cx));
-            withdrawn = true;
-        }
-        if withdrawn {
-            self.models.feedback.update(cx, |f, cx| {
-                f.present_notice(
-                    "This build cannot show the cost to confirm yet, so nothing was asked and nothing was spent.",
-                    "Jobs",
-                    None,
-                    cx,
-                );
-            });
-        }
     }
 
     // MARK: Toolbar
@@ -907,7 +876,7 @@ impl JobsView {
             .test_support()
             .size_full()
             .min_w_0()
-            // `RetriageBatchBanner` goes here, above the stale banner, once `retriage_batch_views` has it.
+            .child(self.batch_banner.clone())
             .children(stale)
             .children(header)
             // Each state fills the column, so an empty tab keeps the list's height and the footer stays at the
@@ -1293,6 +1262,13 @@ impl JobsView {
             )
     }
 
+    fn fit_insights(&self, cx: &mut Context<Self>) {
+        let most = self.max_expanded_insights_height();
+        if let Some(insights) = &self.insights {
+            insights.update(cx, |panel, cx| panel.set_max_expanded_height(most, cx));
+        }
+    }
+
     fn max_expanded_insights_height(&self) -> f32 {
         let height = f32::from(self.pane_size.height);
         if height <= 0. { 360. } else { (height * 0.48).clamp(180., 480.) }
@@ -1305,15 +1281,7 @@ impl Render for JobsView {
             v_flex()
                 .flex_shrink_0()
                 .w_full()
-                .child(
-                    div()
-                        .w_full()
-                        .max_h(px(self.max_expanded_insights_height()))
-                        .flex()
-                        .flex_col()
-                        .min_h_0()
-                        .child(insights),
-                )
+                .child(insights)
                 .child(divider(cx))
         });
         let this = cx.weak_entity();
@@ -1327,6 +1295,7 @@ impl Render for JobsView {
                     let _ = this.update(cx, |this, cx| {
                         if this.pane_size != bounds.size {
                             this.pane_size = bounds.size;
+                            this.fit_insights(cx);
                             cx.notify();
                         }
                     });

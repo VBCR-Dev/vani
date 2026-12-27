@@ -560,20 +560,22 @@ async fn excluding_a_company_is_confirmed_first(cx: &mut TestAppContext) {
     assert!(pane.fake.calls_to("config exclude --set").is_empty());
 }
 
-/// Until the cost sheets are ported: the question is withdrawn and the owner told, and nothing is spent.
+/// The question of the cost goes up over the list, and closing it spends nothing.
 #[gpui_kit::test]
-async fn a_cost_this_build_cannot_ask_about_is_not_spent(cx: &mut TestAppContext) {
+async fn a_cost_is_asked_over_the_list_and_closing_it_spends_nothing(cx: &mut TestAppContext) {
     let pane = Pane::open(cx).await;
     pane.fake.put(
         "dry.json",
         r#"{"key":"fx:alpha:1","dry_run":true,"model":"claude-sonnet-5-5","estimate":{"input_tokens":1800,"typical_usd":0.0053,"max_usd":0.0164,"daily_cap_usd":20,"spent_usd":1.25,"remaining_usd":18.75,"cap_reached":false}}"#,
     );
     pane.fake.hook(r#"case "$1 $2" in"#, "\n\"jobs retriage\") exec cat \"$d/dry.json\" ;;");
-    let (jobs, feedback) = (pane.app.models.jobs.clone(), pane.app.models.feedback.clone());
+    let jobs = pane.app.models.jobs.clone();
     let job = pane.model(cx, |m| m.jobs()[0].clone());
     jobs.update(cx, |m, cx| m.start_retriage(&job, cx));
-    eventually(cx, "the notice", |cx| feedback.read(cx).current_alert().is_some()).await;
     let retriage = pane.model(cx, |m| m.retriage.clone());
+    eventually(cx, "the question", |cx| retriage.read(cx).confirming().is_some()).await;
+    until_shown(pane.window, "retriage.confirm", cx).await;
+    act(pane.window, cx, |window, cx| window.press("escape", cx));
     assert!(!retriage.read_with(cx, |m, _| m.is_busy()), "another may start");
     let calls = pane.fake.calls_to("jobs retriage");
     assert!(!calls.is_empty() && calls.iter().all(|c| c.contains("--dry-run")), "{calls:?}");

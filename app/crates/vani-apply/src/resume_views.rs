@@ -9,7 +9,7 @@ use gpui_kit::component::label::Label;
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement,
+    AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement,
     ParentElement, Render, Role, StatefulInteractiveElement, Styled, Window, div, px,
 };
 use vani_kit::jobs::Job;
@@ -62,7 +62,6 @@ fn cover(cx: &App) -> Entity<CoverLetterModel> {
 /// logic is `ResumeStudioModel`, `resume_card` and `resume_studio_words`; this only draws it.
 pub struct ResumeSection {
     job: Rc<Job>,
-    phase: Entity<ResumePhaseView>,
     previewing: bool,
     preview_error: Option<String>,
 }
@@ -71,8 +70,7 @@ impl ResumeSection {
     pub fn new(job: Rc<Job>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         // Its changes and those of `resume` and `cover`, which it passes on.
         cx.observe(&jobs(cx), |_, _, cx| cx.notify()).detach();
-        let phase = cx.new(|cx| ResumePhaseView::new(window, cx));
-        Self { job, phase, previewing: false, preview_error: None }
+        Self { job, previewing: false, preview_error: None }
     }
 
     pub fn set_job(&mut self, job: Rc<Job>, cx: &mut Context<Self>) {
@@ -373,7 +371,7 @@ impl Render for ResumeSection {
         holder.child(
             AccessibleSectionCard::new("resume.section", "Tailored resume")
                 .caption(format!("{}: you confirm the cost first", words::MODEL_NAME))
-                .when(has_phase, |this| this.child(self.phase.clone()))
+                .when(has_phase, |this| this.child(ResumePhaseView::new((*self.job).clone(), jobs(cx).read(cx).resume.clone())))
                 .children(body),
         )
     }
