@@ -2,6 +2,8 @@
 
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::Result;
 use gpui_kit::assets::IconName;
@@ -19,8 +21,11 @@ use gpui_kit::{
     SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, TitlebarOptions, Window,
     WindowBounds, WindowOptions, actions, div, px, size,
 };
-use vani_kit::demo_mode;
+#[cfg(any(target_os = "macos", test))]
+use vani_kit::app_kit::TerminateReply;
+use vani_kit::bridge::Bridge;
 use vani_kit::pipeline::{self, PipelineHealth};
+use vani_kit::{app_kit, demo_mode};
 
 use crate::AppModels;
 use crate::accessibility_controls::Disclosure;
@@ -44,7 +49,7 @@ use crate::resume_studio_views::ResumeStudioWindow;
 use crate::settings_view::SettingsView;
 use crate::studio_windows::StudioWindows;
 use crate::vani_chrome::{self, SemanticTone, TextStyles as _, divider};
-use crate::window_key_monitor::{bind_key, key_released};
+use crate::window_key_monitor::{self, bind_key};
 
 actions!(
     vani_apply,
@@ -144,6 +149,10 @@ struct Windows {
     /// One for each posting's key.
     studios: Vec<(SharedString, AnyWindowHandle)>,
     asking_to_quit: bool,
+    /// The system waits for the answer of the question that is open (`should_terminate`).
+    system_waits: bool,
+    /// Asked, and nothing is left to save: the app is ending.
+    may_end: bool,
     kept: Vec<Subscription>,
     poll: Option<Task<()>>,
 }
@@ -165,6 +174,7 @@ pub fn start(cx: &mut App) -> Task<Result<()>> {
 
 fn set_up(models: &AppModels, cx: &mut App) -> Task<Result<()>> {
     vani_chrome::install(cx);
+    window_key_monitor::install(cx);
     install_menus(cx);
     let closed = cx.on_window_closed(|cx, id| {
         window_closed(id, cx);
@@ -273,12 +283,66 @@ pub fn quit(cx: &mut App) {
     }
     cx.spawn(async move |cx| {
         let quits = may_quit(cx).await;
-        cx.update(|cx| {
-            cx.default_global::<Windows>().asking_to_quit = false;
-            if quits {
-                cx.quit();
+        cx.update(|cx| quit_answered(quits, cx));
+    })
+    .detach();
+}
+
+/// Ends the app, or tells the system that asked for it.
+fn quit_answered(quits: bool, cx: &mut App) {
+    let windows = cx.default_global::<Windows>();
+    windows.asking_to_quit = false;
+    windows.may_end |= quits;
+    if std::mem::take(&mut windows.system_waits) {
+        app_kit::reply_to_terminate(quits);
+    } else if quits {
+        cx.quit();
+    }
+}
+
+/// The answer to a quit that does not go through `quit`: the Dock's menu, a logout or a restart of the Mac. What
+/// `quit` asks and saves is asked and saved while the system waits.
+#[cfg(any(target_os = "macos", test))]
+pub fn should_terminate(cx: &mut App) -> TerminateReply {
+    let unsaved = demo_mode::root().is_none()
+        && !cx.default_global::<Windows>().may_end
+        && (StudioWindows::quit_prompt(cx).is_some()
+            || cx.try_global::<AppModels>().is_some_and(|models| models.jobs.read(cx).has_note_drafts()));
+    if !unsaved {
+        return TerminateReply::Now;
+    }
+    cx.default_global::<Windows>().system_waits = true;
+    quit(cx);
+    TerminateReply::Later
+}
+
+/// How long the notes have to be saved when the host asks: it ends the process 5 s after that
+/// (`appQuitGrace`, cmd/vani/app_host.go).
+const HOST_QUIT_FLUSH_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// Ends the app when the Go host asks for it. The host does not wait for an answer, so nothing is asked: the open note
+/// drafts are saved, and what is lost is said on stderr.
+pub fn quit_with_host(bridge: Arc<Bridge>, cx: &mut App) {
+    cx.spawn(async move |cx| {
+        bridge.quit_requested().await;
+        let flush = cx.update(|cx| {
+            let resumes = StudioWindows::dirty_jobs(cx).len();
+            if resumes > 0 {
+                eprintln!("vani: app: quitting with resume edits that were not fitted, in {resumes} Resume Studio(s)");
             }
+            let jobs = cx.try_global::<AppModels>()?.jobs.clone();
+            jobs.update(cx, |jobs, cx| {
+                jobs.has_note_drafts().then(|| jobs.flush_note_drafts(HOST_QUIT_FLUSH_TIMEOUT, cx))
+            })
         });
+        let unsaved = match flush {
+            Some(flush) => flush.await.len(),
+            None => 0,
+        };
+        if unsaved > 0 {
+            eprintln!("vani: app: quitting with {unsaved} note(s) that could not be saved");
+        }
+        cx.update(|cx| quit_answered(true, cx));
     })
     .detach();
 }
@@ -693,7 +757,6 @@ impl Render for ContentView {
             .size_full()
             .font_body()
             .relative()
-            .capture_key_up(|_, _, cx| key_released(cx))
             .children(self.top(window, cx))
             .child(
                 h_flex().flex_1().min_h_0().w_full().items_stretch().child(self.sidebar(cx)).child(

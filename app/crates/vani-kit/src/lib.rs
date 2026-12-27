@@ -6,6 +6,7 @@
 pub mod agent;
 pub mod agent_launch;
 pub mod app_group;
+pub mod app_kit;
 pub mod apply_kit;
 pub mod audit;
 pub mod bank;

@@ -82,6 +82,8 @@ use std::sync::atomic::{AtomicI32, Ordering};
 
 use gpui_kit::component::label::Label;
 use gpui_kit::{App, Entity, Global, IntoElement, ParentElement as _, Styled as _, application, assets, div, init};
+#[cfg(target_os = "macos")]
+use vani_kit::app_kit;
 use vani_kit::bridge;
 use vani_kit::demo_mode::{self, DemoMode};
 use vani_kit::preferences::Preferences;
@@ -147,14 +149,19 @@ pub fn run() -> i32 {
             vani_apply_app::reveal_main_window(cx);
         }
     });
+    #[cfg(target_os = "macos")]
+    if !app_kit::prepare() {
+        eprintln!("vani: app: a quit from the Dock or a logout will not ask about unsaved work");
+    }
     app.run(move |cx| {
         init(cx);
+        #[cfg(target_os = "macos")]
+        {
+            let app = cx.to_async();
+            app_kit::answer_terminate(move || app.update(vani_apply_app::should_terminate));
+        }
         if let Some(bridge) = bridge::installed() {
-            cx.spawn(async move |cx| {
-                bridge.quit_requested().await;
-                cx.update(|cx| cx.quit());
-            })
-            .detach();
+            vani_apply_app::quit_with_host(bridge, cx);
         }
         let opening = vani_apply_app::start(cx);
         cx.spawn(async move |cx| {

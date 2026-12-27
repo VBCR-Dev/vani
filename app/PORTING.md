@@ -154,6 +154,8 @@ each time it is shown, inside `vani_chrome::PaneScroll` (or its own virtual list
   `.text_secondary(cx)`, `.card_style(cx)`, `.semantic_surface(tone, bordered, cx)`.
 - **Keys**: `window_key_monitor::bind_key("secondary-f", Action, Some("KeyContext"), cx)` and `shortcut_text` for its
   label (`KeyBinding::new` refuses `secondary-`); `WindowKeyDownMonitor` for keys that yield to text and sheets.
+- **Quitting**: `vani_apply_app::quit(cx)`, never `cx.quit()`. A quit from the system comes in through
+  `vani_kit::app_kit` to `should_terminate`, and one from the Go host to `quit_with_host`; both save the note drafts.
 - **Tests**: `test_app::TestApp::new(cx).await` has the models over a temporary store and opens windows; `act` runs one
   step and draws. An own element is found by its id only with `.test_support()` (`gpui_kit::base::TestSupportExt`).
 
