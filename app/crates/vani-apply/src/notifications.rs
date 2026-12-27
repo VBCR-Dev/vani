@@ -144,7 +144,7 @@ impl SystemNotificationPoster {
                     cx.show_system_notification(SystemNotification {
                         tag: notice.key.into(),
                         title: notice.title.into(),
-                        body: notice.body.into(),
+                        body: body_text(&notice.body).into(),
                         actions: Vec::new(),
                     });
                 });
@@ -153,6 +153,15 @@ impl SystemNotificationPoster {
         .detach();
         Self(notices)
     }
+}
+
+/// The desktop notification service of Linux may read a body as markup, so what would be markup is escaped: a notice is
+/// plain text everywhere.
+fn body_text(body: &str) -> String {
+    if cfg!(any(target_os = "macos", windows)) {
+        return body.to_owned();
+    }
+    body.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
 
 impl NoticePoster for SystemNotificationPoster {
