@@ -11,7 +11,8 @@ use anyhow::anyhow;
 use gpui_kit::{App, Context, Entity, Task};
 use serde_json::{Map, Value, json};
 use time::OffsetDateTime;
-use vani_kit::agent::XPCAgentClient;
+use vani_kit::agent::{self, XPCAgentClient};
+use vani_kit::agent_launch::AgentLaunch;
 use vani_kit::audit::AuditClient;
 use vani_kit::bank::{Answer, Bank, FieldKind, MAX_BANK_BYTES, Settings, iso_now};
 use vani_kit::bank_store::{
@@ -32,11 +33,11 @@ use vani_kit::editing;
 use vani_kit::jobs::JobsClient;
 use vani_kit::manual_run::ManualRunLauncher;
 use vani_kit::pipeline::{PipelineClient, PipelineStatusDaemon};
-use vani_kit::preferences::Preferences;
+use vani_kit::preferences::{self, Preferences};
 use vani_kit::resume_studio::{ResumeStudioClient, ResumeStudioClientTimeouts};
 use vani_kit::retriage::RetriageClient;
-use vani_kit::schedule_agent::ScheduleAgentBundleCopy;
-use vani_kit::schedule_toggle::{ScheduleToggle, ScheduleToggleRegistration};
+use vani_kit::schedule_agent::{ScheduleAgentBundleCopy, ScheduleUnit};
+use vani_kit::schedule_toggle::{ScheduleToggle, ScheduleToggleEpoch, ScheduleToggleRegistration};
 use vani_kit::security_scoped_bookmarks::SecurityScopedBookmarksActiveScopes;
 use vani_kit::similar_labels::{SimilarLabels, SimilarLabelsOptions, SimilarResult};
 use vani_kit::target_summary::{TargetSummaryClient, TargetSummaryClientOptions};
@@ -78,13 +79,35 @@ pub struct AppModelOptions {
     pub auto_start_timer: bool,
     /// The vani to run instead of the app's own, for a test.
     pub vani: Option<PathBuf>,
+    /// What "Run on schedule" turns on. `AppModel::new` gives the app its own; a test names one or has no switch.
+    pub schedule: Option<ScheduleUnit>,
+    /// What the Swift app saved for a key, read where this app has saved nothing. `AppModel::new` gives the app's own.
+    pub swift_default: fn(&str) -> Option<Value>,
     pub seams: AppModelSeams,
 }
 
 impl Default for AppModelOptions {
     fn default() -> Self {
-        Self { feedback: None, auto_start_timer: true, vani: None, seams: AppModelSeams::default() }
+        Self {
+            feedback: None,
+            auto_start_timer: true,
+            vani: None,
+            schedule: None,
+            swift_default: |_| None,
+            seams: AppModelSeams::default(),
+        }
     }
+}
+
+/// The schedule agent's registration, as last read.
+struct Schedule {
+    unit: Option<ScheduleUnit>,
+    copy: ScheduleAgentBundleCopy,
+    registration: ScheduleToggleRegistration,
+    error: Option<String>,
+    is_busy: bool,
+    /// Invalidates a read that started before a change.
+    epoch: ScheduleToggleEpoch,
 }
 
 /// A checked import file, waiting for the owner to say yes.
@@ -120,6 +143,7 @@ pub struct AppModel {
     agent_answers: Option<bool>,
     /// A demo's schedule switch, which nothing stands behind.
     demo_schedule_on: bool,
+    schedule: Schedule,
     draft_settings: DraftSettings,
     draft_settings_problem: Option<String>,
     active_bookmark_scopes: SecurityScopedBookmarksActiveScopes,
@@ -161,9 +185,21 @@ impl AppModel {
     const TICK: Duration = Duration::from_secs(2);
 
     /// The shared store, with the settings and the bank being read.
-    pub fn new(options: AppModelOptions, cx: &mut Context<Self>) -> Self {
+    pub fn new(mut options: AppModelOptions, cx: &mut Context<Self>) -> Self {
+        let is_demo = demo_mode::root().is_some();
+        if !is_demo {
+            options.swift_default = preferences::swift_default;
+        }
         match BankStore::shared() {
-            Ok(store) => Self::with_store(Some(Arc::new(store)), options, cx),
+            Ok(store) => {
+                // A rig leaves the owner's login items alone.
+                let arguments: Vec<String> = std::env::args_os().map(|a| a.to_string_lossy().into_owned()).collect();
+                if !is_demo && AgentLaunch::from(&arguments).0 == AgentLaunch::Register {
+                    let vani = options.vani.clone().unwrap_or_else(vani_binary);
+                    options.schedule = ScheduleUnit::for_current_user(&vani, &store.directory);
+                }
+                Self::with_store(Some(Arc::new(store)), options, cx)
+            }
             Err(e) => {
                 let mut this = Self::with_store(None, options, cx);
                 this.store_failure = Some(Self::store_failure_for(&e));
@@ -205,11 +241,23 @@ impl AppModel {
             chrome_status: BTreeMap::new(),
             extension_id: preferences
                 .string(EXTENSION_ID_KEY)
+                .or_else(|| (options.swift_default)(EXTENSION_ID_KEY)?.as_str().map(str::to_owned))
                 .unwrap_or_else(|| ChromeConnector::DEFAULT_EXTENSION_ID.to_owned()),
-            allow_unpacked_chrome_extension: preferences.bool(ALLOW_UNPACKED_KEY).unwrap_or(false),
+            allow_unpacked_chrome_extension: preferences
+                .bool(ALLOW_UNPACKED_KEY)
+                .or_else(|| (options.swift_default)(ALLOW_UNPACKED_KEY)?.as_bool())
+                .unwrap_or(false),
             agent_answers: None,
             // Shown as a set up computer shows it.
             demo_schedule_on: true,
+            schedule: Schedule {
+                unit: options.schedule,
+                copy: ScheduleAgentBundleCopy::Ready,
+                registration: ScheduleToggleRegistration::NotRegistered,
+                error: None,
+                is_busy: false,
+                epoch: ScheduleToggleEpoch::new(),
+            },
             draft_settings: DraftSettings::default(),
             draft_settings_problem: None,
             active_bookmark_scopes: SecurityScopedBookmarksActiveScopes::new(),
@@ -516,8 +564,8 @@ impl AppModel {
         self.agent_answers
     }
 
-    /// Asks the login agent whether it is there. This app does not register it: neither launchd nor systemd is
-    /// asked for a login item, so an agent that answers was started by something else.
+    /// Asks the agent whether it is there. This app never starts it: on Linux the browser host does when a page asks for a
+    /// job, and on a Mac launchd would, for an app that registered it, which this one does not do yet.
     pub fn refresh_agent(&mut self, cx: &mut Context<Self>) -> Completion<()> {
         if demo_mode::root().is_some() {
             self.agent_answers = Some(true);
@@ -537,38 +585,100 @@ impl AppModel {
         })
     }
 
+    /// Whether browsers get drafts and suggestions with no agent running now: the host starts the one beside it.
+    pub fn agent_starts_on_demand(&self) -> bool {
+        cfg!(target_os = "linux") && self.vani.with_file_name(agent::HELPER_NAME).is_file()
+    }
+
     pub fn agent_summary(&self) -> &'static str {
         match self.agent_answers {
             Some(true) if cfg!(target_os = "macos") => {
                 "Running on demand: Safari and Chrome can ask for drafts and suggestions."
             }
             Some(true) => "Running on demand: Chrome can ask for drafts and suggestions.",
-            Some(false) => "Not registered. The browser host runs drafts and suggestions itself.",
+            Some(false) if self.agent_starts_on_demand() => {
+                "Not running now. It starts when Chrome asks for a draft or a suggestion."
+            }
+            Some(false) if cfg!(target_os = "macos") => {
+                "Not registered, and this version of the app cannot register it: browsers cannot ask for drafts and \
+                 suggestions."
+            }
+            Some(false) if cfg!(windows) => {
+                "Not available on Windows yet: browsers cannot ask for drafts and suggestions."
+            }
+            Some(false) => "Not found in this copy of the app: browsers cannot ask for drafts and suggestions.",
             None => "Checking…",
         }
     }
 
     // MARK: - Schedule agent
 
-    /// The switch that keeps `vani daemon` running, or nothing: this app has no way to register the login item, and
-    /// a switch that does nothing is not offered. A demo's is an ordinary one that nothing stands behind, and the
-    /// daemon follows it.
-    pub fn schedule_toggle(&self, _: Option<&PipelineStatusDaemon>) -> Option<ScheduleToggle> {
-        demo_mode::root()?;
-        let registration = if self.demo_schedule_on {
-            ScheduleToggleRegistration::Enabled
-        } else {
-            ScheduleToggleRegistration::NotRegistered
-        };
-        let daemon = PipelineStatusDaemon::new(self.demo_schedule_on);
-        Some(ScheduleToggle::make(registration, None, Some(&daemon), false, &ScheduleAgentBundleCopy::Ready))
+    /// Reads whether the schedule agent is on. Nothing where this app cannot turn it on.
+    pub fn refresh_schedule(&mut self, cx: &mut Context<Self>) -> Completion<()> {
+        let Some(unit) = self.schedule.unit.clone() else { return Completion::ready(()) };
+        let token = self.schedule.epoch.current();
+        run(cx, async move |this, cx| {
+            let read = cx.update(|cx| blocking(cx, move || unit.read()));
+            let (copy, registration) = read.await;
+            let _ = this.update(cx, |m, cx| {
+                // A change that started after this read, or one still in flight, owns the screen.
+                if m.schedule.epoch.is_current(token) && !m.schedule.is_busy {
+                    (m.schedule.copy, m.schedule.registration) = (copy, registration);
+                    cx.notify();
+                }
+            });
+        })
     }
 
-    pub fn set_schedule_enabled(&mut self, on: bool, cx: &mut Context<Self>) {
+    /// The switch that keeps `vani daemon` running, or nothing where this app has no way to register the login item: a
+    /// switch that does nothing is not offered. A demo's is an ordinary one that nothing stands behind, and the daemon
+    /// follows it.
+    pub fn schedule_toggle(&self, daemon: Option<&PipelineStatusDaemon>) -> Option<ScheduleToggle> {
+        if demo_mode::root().is_some() {
+            let registration = if self.demo_schedule_on {
+                ScheduleToggleRegistration::Enabled
+            } else {
+                ScheduleToggleRegistration::NotRegistered
+            };
+            let daemon = PipelineStatusDaemon::new(self.demo_schedule_on);
+            return Some(ScheduleToggle::make(registration, None, Some(&daemon), false, &ScheduleAgentBundleCopy::Ready));
+        }
+        let Schedule { unit, copy, registration, error, is_busy, .. } = &self.schedule;
+        unit.as_ref()?;
+        let toggle = ScheduleToggle::make(*registration, error.as_deref(), daemon, false, copy);
+        Some(ScheduleToggle { is_enabled: toggle.is_enabled && !is_busy, ..toggle })
+    }
+
+    /// Registers the schedule agent, or unregisters it, which ends the daemon first.
+    pub fn set_schedule_enabled(&mut self, on: bool, cx: &mut Context<Self>) -> Completion<()> {
         if demo_mode::root().is_some() {
             self.demo_schedule_on = on;
             cx.notify();
+            return Completion::ready(());
         }
+        let Some(unit) = self.schedule.unit.clone().filter(|_| !self.schedule.is_busy) else {
+            return Completion::ready(());
+        };
+        self.schedule.is_busy = true;
+        self.schedule.error = None;
+        // Drops a refresh that already read the old state.
+        self.schedule.epoch.begin();
+        cx.notify();
+        run(cx, async move |this, cx| {
+            let change = cx.update(|cx| {
+                blocking(cx, move || {
+                    let changed = if on { unit.register() } else { unit.unregister() };
+                    (changed, unit.read())
+                })
+            });
+            let (changed, (copy, registration)) = change.await;
+            let _ = this.update(cx, |m, cx| {
+                m.schedule.error = changed.err().map(|fault| fault.text().to_owned());
+                (m.schedule.copy, m.schedule.registration) = (copy, registration);
+                m.schedule.is_busy = false;
+                cx.notify();
+            });
+        })
     }
 
     // MARK: - Drafting

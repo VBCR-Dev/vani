@@ -364,7 +364,8 @@ impl TableDelegate for AnswersTable {
     ) -> PopupMenu {
         // The whole selection when the row is one of it, else the row alone.
         let Some(answer) = self.rows.get(row).cloned() else { return menu };
-        let view = self.view.clone();
+        // The rows may move while the menu is open, so it keeps the answer and not the row.
+        let (view, key) = (self.view.clone(), answer.key.clone());
         // The table is being changed while it makes this menu, so the choice waits until it is free.
         let table = cx.weak_entity();
         menu.item(PopupMenuItem::new("Edit…").on_click({
@@ -376,12 +377,12 @@ impl TableDelegate for AnswersTable {
         .item(PopupMenuItem::new("Delete").danger().on_click(move |_, _, cx| {
             let Some(table) = table.upgrade() else { return };
             let _ = view.update(cx, |view, cx| {
-                table.update(cx, |table, cx| {
-                    if !table.is_row_selected(row, cx) {
-                        table.set_selected_rows([row], cx);
-                    }
-                });
-                let keys = view.selection(cx);
+                let mut keys = view.selection(cx);
+                if !keys.contains(&key) {
+                    let Some(row) = table.read(cx).delegate().rows.iter().position(|a| a.key == key) else { return };
+                    table.update(cx, |table, cx| table.set_selected_rows([row], cx));
+                    keys = HashSet::from([key.clone()]);
+                }
                 view.confirm_delete(keys, cx);
             });
         }))

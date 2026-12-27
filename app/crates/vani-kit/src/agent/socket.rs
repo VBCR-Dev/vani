@@ -187,6 +187,11 @@ pub(super) fn call<T: Send + 'static>(
     reply.wait(timeout)
 }
 
+/// Whether an agent of this user's takes connections there. The connection is closed with nothing asked.
+pub(super) fn is_listening(path: &Path) -> bool {
+    UnixStream::connect(path).is_ok_and(|stream| same_user(&stream))
+}
+
 struct Agent {
     path: PathBuf,
     timeout: Duration,

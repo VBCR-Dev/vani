@@ -4,7 +4,7 @@ use std::fmt;
 
 use crate::agent::sentence;
 use crate::agent_launch::AgentLaunch;
-use crate::drafting::OPEN_ROUTER_SERVICE;
+use crate::drafting::{KEY_STORE, LOGIN_KEY_STORE, OPEN_ROUTER_SERVICE};
 use crate::pipeline::PipelineStatusDaemon;
 use crate::schedule_agent::ScheduleAgentBundleCopy;
 
@@ -124,7 +124,7 @@ impl ScheduleToggle {
             NotRegistered if daemon.is_some_and(|d| d.running) => plain(
                 false,
                 "Off here, but a daemon is running",
-                Some("A daemon started elsewhere (a shell, a launchd agent of your own) is keeping the schedule. Turning this on would start a second one, which the ledger lock refuses.".to_owned()),
+                Some(format!("A daemon started elsewhere (a shell, a {} of your own) is keeping the schedule. Turning this on would start a second one, which the ledger lock refuses.", if cfg!(target_os = "macos") { "launchd agent" } else { "service" })),
             ),
             NotRegistered => plain(false, "Off", Some("Nothing fires the daily run unless you start it.".to_owned())),
             Enabled => {
@@ -138,10 +138,11 @@ impl ScheduleToggle {
                     };
                 }
                 if !daemon.running {
-                    let next = "If this app was just replaced, register again. Otherwise the daemon's log is logs/vani.err.log in Vani's state folder.";
+                    let again = if cfg!(target_os = "macos") { "register again" } else { "turn this off and on" };
+                    let next = format!("If this app was just replaced, {again}. Otherwise the daemon's log is logs/vani.err.log in Vani's state folder.");
                     let detail = match &daemon.reason {
                         Some(reason) => format!("{reason} {next}"),
-                        None => next.to_owned(),
+                        None => next,
                     };
                     return ScheduleToggle {
                         tone: ScheduleToggleTone::Warning,
@@ -153,7 +154,7 @@ impl ScheduleToggle {
                 let pid = daemon.pid.map(|p| format!(" (pid {p})")).unwrap_or_default();
                 if let Some(model) = daemon.model.as_ref().filter(|m| !m.enabled) {
                     let detail = format!(
-                        "{} Add it to the login Keychain (service {}); Settings can paste it there. A key that was missing is picked up by a restart the agent makes by itself; after a refused or unanswered Keychain read, turn this off and on.",
+                        "{} Add it to the {LOGIN_KEY_STORE} (service {}); Settings can paste it there. A key that was missing is picked up by a restart the agent makes by itself; after a refused or unanswered {KEY_STORE} read, turn this off and on.",
                         model.reason.as_deref().unwrap_or("The decision key did not reach the daemon."),
                         model.service.as_deref().unwrap_or(OPEN_ROUTER_SERVICE)
                     );

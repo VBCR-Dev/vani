@@ -19,6 +19,7 @@ use gpui_kit::{
     px,
 };
 use time::OffsetDateTime;
+use vani_kit::drafting::LOGIN_KEY_STORE;
 use vani_kit::home_overview;
 use vani_kit::labels;
 use vani_kit::pipeline::{
@@ -107,6 +108,7 @@ impl PipelineView {
                 })
             })
         };
+        drop(app.update(cx, |app, cx| app.refresh_schedule(cx)));
         drop(pipeline.update(cx, |pipeline, cx| pipeline.refresh(true, cx)));
         // Another pane may have asked for the run sheet before it showed this one.
         cx.defer_in(window, |this, window, cx| this.sync(window, cx));
@@ -715,7 +717,7 @@ fn schedule_section(daemon: Option<&PipelineStatusDaemon>, cx: &App) -> impl Int
             .disabled(!is_enabled)
             .label(headline)
             .when_some(tint, |this, tone| this.text_color(tone.foreground(cx)))
-            .on_change(move |on, _, cx| app.update(cx, |app, cx| app.set_schedule_enabled(*on, cx))),
+            .on_change(move |on, _, cx| drop(app.update(cx, |app, cx| app.set_schedule_enabled(*on, cx)))),
     )
     .children(
         detail
@@ -725,8 +727,9 @@ fn schedule_section(daemon: Option<&PipelineStatusDaemon>, cx: &App) -> impl Int
     .child(
         quiet(
             "pipeline.schedule.note",
-            "Runs Vani's daemon in the background, so the daily run happens with this app closed. The decision key is read from your login Keychain and held only by that process; it is never written to a file."
-                .to_owned(),
+            format!(
+                "Runs Vani's daemon in the background, so the daily run happens with this app closed. The decision key is read from your {LOGIN_KEY_STORE} and held only by that process; it is never written to a file."
+            ),
         )
         .font_caption(),
     )

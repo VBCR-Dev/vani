@@ -96,7 +96,6 @@ impl Fixture {
         AppModelOptions {
             feedback: None,
             auto_start_timer: false,
-            vani: None,
             seams: AppModelSeams {
                 read_bank: Arc::new(move |store| {
                     reads.fetch_add(1, Ordering::SeqCst);
@@ -112,6 +111,7 @@ impl Fixture {
                 }),
                 ..AppModelSeams::default()
             },
+            ..AppModelOptions::default()
         }
     }
 
@@ -930,4 +930,43 @@ async fn a_problem_that_repeats_with_every_reload_is_one_alert(cx: &mut TestAppC
     }
     let raised = feedback.read_with(m.cx, |c, _| c.current_alert().iter().len() + c.pending_alerts().len());
     assert_eq!(raised, 1);
+}
+
+#[gpui_kit::test]
+async fn the_swift_apps_extension_is_kept_until_another_is_chosen(cx: &mut TestAppContext) {
+    let f = Fixture::new();
+    const THEIRS: &str = "abcdefghijklmnopabcdefghijklmnop";
+    let options = || AppModelOptions {
+        swift_default: |key| match key {
+            "chromeExtensionID" => Some(json!(THEIRS)),
+            "allowUnpackedChromeExtension" => Some(json!(true)),
+            _ => None,
+        },
+        ..f.options()
+    };
+    let chosen = |m: &AppModel| (m.extension_id().to_owned(), m.allow_unpacked_chrome_extension());
+    let m = f.model_with(open_store(&f.dir), options(), cx).await.m;
+    assert_eq!(m.read_with(cx, |m, _| chosen(m)), (THEIRS.to_owned(), true));
+    m.update(cx, |m, cx| {
+        m.set_extension_id(ChromeConnector::DEFAULT_EXTENSION_ID, cx);
+        m.set_allow_unpacked_chrome_extension(false, cx);
+    });
+    let saved = m.read_with(cx, |m, _| m.preferences().clone());
+    eventually(cx, "the save", |_| saved.bool(ALLOW_UNPACKED_KEY).is_some()).await;
+    let m = f.model_with(open_store(&f.dir), options(), cx).await.m;
+    let ours = (ChromeConnector::DEFAULT_EXTENSION_ID.to_owned(), false);
+    assert_eq!(m.read_with(cx, |m, _| chosen(m)), ours, "this app's own choice wins");
+}
+
+#[cfg(target_os = "linux")]
+#[gpui_kit::test]
+async fn the_agent_summary_promises_only_what_the_host_can_start(cx: &mut TestAppContext) {
+    let f = Fixture::new();
+    let options = AppModelOptions { vani: Some(f.dir.join("vani")), ..f.options() };
+    let m = f.model_with(open_store(&f.dir), options, cx).await.m;
+    m.update(cx, |m, _| m.agent_answers = Some(false));
+    let summary = |cx: &mut TestAppContext| m.read_with(cx, |m, _| m.agent_summary());
+    assert!(summary(cx).contains("browsers cannot ask"), "{}", summary(cx));
+    fs::write(f.dir.join(agent::HELPER_NAME), "").unwrap();
+    assert!(summary(cx).contains("starts when Chrome asks"), "{}", summary(cx));
 }

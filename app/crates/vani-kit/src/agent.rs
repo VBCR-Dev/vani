@@ -25,8 +25,12 @@ use time::OffsetDateTime;
 use unicode_properties::{GeneralCategory, UnicodeGeneralCategory};
 use unicode_segmentation::UnicodeSegmentation;
 
+#[cfg(all(unix, not(target_os = "macos")))]
+use crate::demo_mode::DemoMode;
 use crate::drafting::DraftRunner;
 use crate::jobs::JobsClient;
+#[cfg(all(unix, not(target_os = "macos")))]
+use crate::vani_process;
 
 // MARK: BundleMember
 
@@ -328,6 +332,8 @@ pub fn not_found_line(error: Option<&str>, plist_inside: bool) -> String {
 // MARK: AgentConstants
 
 pub const PLIST_NAME: &str = "dev.vbcr.vani.apply.agent.plist";
+/// The agent's program, beside the app's `vani`.
+pub const HELPER_NAME: &str = "vani-apply-agent";
 
 pub fn mach_service() -> String {
     format!("{}.agent", crate::app_group::identifier())
@@ -391,7 +397,7 @@ pub fn listen(service_name: &str, service: Arc<dyn AgentXPC>) -> anyhow::Result<
     #[cfg(not(unix))]
     {
         let _ = (service_name, service);
-        anyhow::bail!("the agent does not run on this system; the browser host runs jobs itself")
+        anyhow::bail!("the agent does not run on this system")
     }
 }
 
@@ -763,7 +769,7 @@ impl XPCAgentClient {
         let error = if cfg!(target_os = "macos") {
             "The Vani Apply agent isn't running. Open Vani Apply and allow it in System Settings > General > Login Items."
         } else {
-            "The Vani Apply agent isn't running. Open Vani Apply and turn it on in Settings."
+            "The Vani Apply agent isn't answering. Try again; if that does not help, reinstall Vani Apply."
         };
         let mut reply = Map::new();
         reply.insert("error".to_string(), Value::from(error));
@@ -828,6 +834,71 @@ impl AgentClient for XPCAgentClient {
             agent.result(job, Box::new(move |data, pending, error| reply.set(result_reply(data, pending, error))));
         })
         .unwrap_or_else(Self::unreachable)
+    }
+}
+
+/// The agent as a browser's host reaches it. On a Mac launchd starts it. On Linux the host does: the extension sends each
+/// request to a host of its own, so a job needs a process that outlives them, and the agent ends itself when idle.
+pub struct OnDemandAgent {
+    client: XPCAgentClient,
+    /// The agent's program.
+    helper: PathBuf,
+}
+
+impl OnDemandAgent {
+    /// Room for a cold start that leaves the call its own `JOB_CALL_TIMEOUT` within the extension's 15 s.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    const START_WAIT: Duration = Duration::from_secs(3);
+
+    /// `helpers` is the folder the agent's program is in.
+    pub fn new(helpers: &Path) -> OnDemandAgent {
+        OnDemandAgent { client: XPCAgentClient::default(), helper: helpers.join(HELPER_NAME) }
+    }
+
+    /// Starts the agent where nothing listens. One that listens and does not answer is not joined by a second.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    fn ensure_running(&self) {
+        use std::os::unix::process::CommandExt;
+        use std::process::{Command, Stdio};
+
+        let Ok(path) = socket::path(&self.client.service_name) else { return };
+        if socket::is_listening(&path) {
+            return;
+        }
+        let mut environment = vani_process::environment(None, None, None, DemoMode::root());
+        // What this app's own programs read, beside what a child needs.
+        let passed = |name: &str| {
+            name == "VANI_APPLY_STORE_DIR" || name == "VANI_NO_KEYCHAIN" || name.starts_with("VANI_JARVIS_")
+        };
+        environment.extend(vani_process::process_environment().into_iter().filter(|(name, _)| passed(name)));
+        let mut agent = Command::new(&self.helper);
+        agent.env_clear().envs(environment).current_dir("/");
+        // None of the host's pipes, whose end the browser waits for, and not its process group.
+        agent.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).process_group(0);
+        let Ok(mut agent) = agent.spawn() else { return };
+        // One that ends at once lost to another host's, which is about to listen.
+        let until = Instant::now() + Self::START_WAIT;
+        while !socket::is_listening(&path) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        std::thread::spawn(move || agent.wait());
+    }
+
+    #[cfg(not(all(unix, not(target_os = "macos"))))]
+    fn ensure_running(&self) {
+        let _ = &self.helper;
+    }
+}
+
+impl AgentClient for OnDemandAgent {
+    fn start(&self, kind: &str, request: &[u8]) -> Map<String, Value> {
+        self.ensure_running();
+        self.client.start(kind, request)
+    }
+
+    /// Starts nothing: a job whose agent is gone is gone with it.
+    fn result(&self, job: &str) -> Map<String, Value> {
+        self.client.result(job)
     }
 }
 

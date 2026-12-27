@@ -499,7 +499,11 @@ impl ContentView {
             // The draft settings file is edited by hand too: read it again when the app comes forward.
             cx.observe_window_activation(window, |this, window, cx| {
                 if window.is_window_active() {
-                    this.app.update(cx, AppModel::refresh_draft_settings);
+                    this.app.update(cx, |app, cx| {
+                        app.refresh_draft_settings(cx);
+                        // It can be switched outside this app too.
+                        drop(app.refresh_schedule(cx));
+                    });
                 }
             }),
         ];

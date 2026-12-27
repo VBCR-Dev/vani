@@ -118,5 +118,26 @@ impl Preferences {
     }
 }
 
+/// What the Swift app kept for `key` in its `UserDefaults`, on a Mac it ran on, and nothing anywhere else. A string, or a
+/// number as the yes or no it stands for.
+pub fn swift_default(key: &str) -> Option<Value> {
+    #[cfg(target_os = "macos")]
+    {
+        use objc2_foundation::{NSNumber, NSString, NSUserDefaults};
+        let domain = NSString::from_str(crate::similar_resident::SimilarResident::DEFAULTS_DOMAIN);
+        let saved = NSUserDefaults::standardUserDefaults().persistentDomainForName(&domain)?;
+        let value = saved.objectForKey(&NSString::from_str(key))?;
+        match value.downcast::<NSString>() {
+            Ok(text) => Some(Value::from(text.to_string())),
+            Err(value) => Some(Value::from(value.downcast::<NSNumber>().ok()?.boolValue())),
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = key;
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests;

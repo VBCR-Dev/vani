@@ -493,6 +493,62 @@ fn a_daemon_nobody_heard_from_is_not_a_running_one() {
     assert!(daemon_line(Some(&PipelineStatusDaemon::new(false))).starts_with("No daemon is running"));
 }
 
+/// A `systemctl` that keeps what is on in a file. With `refuse` there, turning it on fails.
+#[gpui_kit::test]
+async fn the_schedule_switch_turns_the_agent_on_and_off(cx: &mut TestAppContext) {
+    let pane = Pane::open(&status(), &[], cx).await;
+    assert!(!pane.there("pipeline.runOnSchedule", cx), "no switch where the app cannot do it");
+    assert!(pane.reads("pipeline.schedule.note", cx).contains("This app does not start it"));
+
+    let folder = pane.app.path("");
+    let at = |name: &str| folder.join(name);
+    script(
+        &at("systemctl"),
+        "#!/bin/sh\nd=$(dirname \"$0\")\ncase \"$2\" in\n\
+         is-enabled) [ -f \"$d/on\" ] && echo enabled || exit 1 ;;\n\
+         enable) [ -f \"$d/refuse\" ] && { echo 'no space left' >&2; exit 1; }; touch \"$d/on\" ;;\n\
+         disable) rm \"$d/on\" ;;\nesac\n",
+    );
+    script(&at("vani-schedule-agent"), "#!/bin/sh\n");
+    let unit = vani_kit::schedule_agent::ScheduleUnit {
+        systemctl: at("systemctl"),
+        units: at("units"),
+        helper: at("vani-schedule-agent"),
+        store: folder.clone(),
+    };
+    let model = pane.app.models.app.clone();
+    let store = model.read_with(cx, |m, _| m.store().cloned());
+    let options = crate::app_model::AppModelOptions {
+        auto_start_timer: false,
+        vani: Some(at("vani")),
+        schedule: Some(unit.clone()),
+        ..Default::default()
+    };
+    let app = cx.update(|cx| {
+        let app = cx.new(|cx| crate::app_model::AppModel::with_store(store, options, cx));
+        cx.set_global(AppModels { app: app.clone(), ..cx.global::<AppModels>().clone() });
+        app
+    });
+    app.update(cx, |app, cx| app.refresh_schedule(cx)).await;
+    let is_on = |cx: &App| app.read(cx).schedule_toggle(None).is_some_and(|t| t.is_on && t.is_enabled);
+    let (window, _) = pane.app.window((1000., 3000.), cx, |window, cx| cx.new(|cx| PipelineView::new(window, cx))).await;
+    let pane = Pane { window, ..pane };
+    pane.until("pipeline.runOnSchedule", cx).await;
+
+    std::fs::write(at("refuse"), "").unwrap();
+    pane.click("pipeline.runOnSchedule", cx);
+    let problem = |cx: &App| app.read(cx).schedule_toggle(None).and_then(|t| t.detail).unwrap_or_default();
+    eventually(cx, "the refusal", |cx| problem(cx).contains("no space left")).await;
+    assert!(!cx.update(|cx| is_on(cx)), "a refused switch is not on");
+    std::fs::remove_file(at("refuse")).unwrap();
+    pane.click("pipeline.runOnSchedule", cx);
+    eventually(cx, "the switch on", |cx| is_on(cx)).await;
+    assert!(unit.file().exists());
+    act(pane.window, cx, |_, _| {});
+    pane.click("pipeline.runOnSchedule", cx);
+    eventually(cx, "the switch off", |cx| !is_on(cx) && !unit.file().exists()).await;
+}
+
 #[test]
 fn long_words_and_odd_names_make_an_id() {
     assert_eq!(Row::new("", "é".repeat(500)).id("s").chars().count(), 62);

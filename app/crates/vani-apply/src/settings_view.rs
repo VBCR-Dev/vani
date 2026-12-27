@@ -396,21 +396,39 @@ impl SettingsView {
 
     fn add_exclusion(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         let field = self.exclusion_fields[ix].field.clone();
-        let (list, typed) = (self.exclusion_fields[ix].list, field.read(cx).value().to_string());
+        let typed = field.read(cx).value().to_string();
+        if !typed.trim().is_empty() && self.add_exclusions(ix, &typed, cx) {
+            set_text(&field, "", window, cx);
+        }
+    }
+
+    /// Adds the lines pasted into a list's field, an entry each, or says that it is one line for the field to take: the
+    /// field holds one line and would run them together.
+    fn paste_exclusions(&mut self, ix: usize, text: &str, cx: &mut Context<Self>) -> bool {
+        if text.lines().filter(|line| !line.trim().is_empty()).count() < 2 {
+            return false;
+        }
+        self.add_exclusions(ix, text, cx);
+        true
+    }
+
+    /// Adds each line of `text` to a list. False when one was refused, which is then said, or when the lists were never
+    /// read.
+    fn add_exclusions(&mut self, ix: usize, text: &str, cx: &mut Context<Self>) -> bool {
+        let list = self.exclusion_fields[ix].list;
         let model = self.exclusions.read(cx);
-        let Some(saved) = model.saved().filter(|_| !typed.trim().is_empty()) else { return };
+        let Some(saved) = model.saved() else { return false };
         let mut lists = model.lists();
         let refused =
-            ExclusionLists::add(&typed, lists.get_mut(list), Some(cap(list, &saved)), Some(saved.max_entry_bytes));
+            ExclusionLists::add(text, lists.get_mut(list), Some(cap(list, &saved)), Some(saved.max_entry_bytes));
         // The lines that were fine are kept, whatever was refused.
         if lists != model.lists() {
             self.exclusions.update(cx, |e, cx| e.set_lists(lists, cx));
         }
-        if refused.is_none() {
-            set_text(&field, "", window, cx);
-        }
+        let all = refused.is_none();
         self.exclusion_fields[ix].refused = refused;
         cx.notify();
+        all
     }
 
     fn remove_exclusion(&mut self, list: ExclusionListsField, entry: &str, cx: &mut Context<Self>) {
@@ -860,6 +878,7 @@ impl SettingsView {
             }))
         });
         let is_empty = field.read(cx).value().trim().is_empty();
+        let this = cx.weak_entity();
         labeled_row(
             words.label,
             v_flex()
@@ -877,7 +896,12 @@ impl SettingsView {
                                 Input::new(field)
                                     .id(part("field"))
                                     .aria_label(format!("Add to {}", words.label))
-                                    .disabled(is_off),
+                                    .disabled(is_off)
+                                    .on_paste(move |clipboard, _, cx| {
+                                        let Some(text) = clipboard.text() else { return false };
+                                        this.update(cx, |this, cx| this.paste_exclusions(ix, &text, cx))
+                                            .unwrap_or(false)
+                                    }),
                             ),
                         )
                         .child(
@@ -901,8 +925,7 @@ impl SettingsView {
             .footer(format!(
                 "Suggest in the browser panel sends the page's new free-text questions (labels only) to the decision \
                  model, then has the configured language model draft the ones it reads as essays, using the config \
-                 above. Visa, consent and self-identification questions never reach a model.{safari} This version of \
-                 the app does not register the agent itself."
+                 above. Visa, consent and self-identification questions never reach a model.{safari}"
             ))
             .child(value_row("settings.agent.summary", "Agent", self.app.read(cx).agent_summary()))
     }

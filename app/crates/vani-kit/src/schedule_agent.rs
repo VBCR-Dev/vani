@@ -14,6 +14,8 @@
 //! the daemon (listing, scoring and the digest need no model); the daemon starts
 //! without the key and says so in daemon.json, which status and the Pipeline tab show.
 
+mod unit;
+
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -33,6 +35,8 @@ use crate::drafting::{
 };
 use crate::model_switch::{ModelChoices, ModelSwitchClient};
 use crate::vani_process::{self, LaunchedJob};
+
+pub use unit::ScheduleUnit;
 
 // MARK: ScheduleAgentConstants
 

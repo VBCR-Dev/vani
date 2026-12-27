@@ -311,5 +311,34 @@ pub fn handoff_grace(arguments: &[String]) -> Duration {
     }
 }
 
+/// Asks the owner to allow notices, on a Mac, the one system that asks. macOS keeps the answer and asks once; Settings >
+/// Notifications is where it changes afterwards. Only for an app in a bundle: without one the notification center raises.
+pub fn request_permission() {
+    #[cfg(target_os = "macos")]
+    {
+        use objc2::rc::Retained;
+        use objc2::runtime::{AnyObject, Bool};
+        use objc2::{class, msg_send};
+        use objc2_foundation::NSError;
+
+        #[link(name = "UserNotifications", kind = "framework")]
+        unsafe extern "C" {}
+
+        // UNAuthorizationOptionSound | UNAuthorizationOptionAlert.
+        const SOUND_AND_ALERT: usize = 1 << 1 | 1 << 2;
+        let answered = block2::RcBlock::new(|_: Bool, error: *mut NSError| {
+            // SAFETY: the error is null or lives as long as the call.
+            if let Some(error) = unsafe { error.as_ref() } {
+                eprintln!("Vani Apply: notification permission: {}", error.localizedDescription());
+            }
+        });
+        // SAFETY: both selectors with the argument types UserNotifications declares; the center copies the block.
+        unsafe {
+            let center: Retained<AnyObject> = msg_send![class!(UNUserNotificationCenter), currentNotificationCenter];
+            let _: () = msg_send![&*center, requestAuthorizationWithOptions: SOUND_AND_ALERT, completionHandler: &*answered];
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests;

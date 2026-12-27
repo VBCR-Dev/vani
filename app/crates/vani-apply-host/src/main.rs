@@ -17,7 +17,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value};
-use vani_kit::agent::XPCAgentClient;
+use vani_kit::agent::{AgentClient, OnDemandAgent};
 use vani_kit::app_group;
 use vani_kit::bank_store::{BankStore, Source};
 use vani_kit::contacts;
@@ -87,10 +87,9 @@ fn main() {
     // Drafting runs the vani binary bundled beside this host, with the paths the
     // app saved in the group folder. `--vani <absolute path>` overrides the binary
     // (the process tests use it); Chrome never passes it.
-    let vani = path_after(&args, "--vani").unwrap_or_else(|| {
-        let executable = std::env::current_exe().ok();
-        helpers_directory(&args[0], executable.as_deref()).join(format!("vani{}", std::env::consts::EXE_SUFFIX))
-    });
+    let helpers = helpers_directory(&args[0], std::env::current_exe().ok().as_deref());
+    let vani = path_after(&args, "--vani")
+        .unwrap_or_else(|| helpers.join(format!("vani{}", std::env::consts::EXE_SUFFIX)));
     // An anthropic draft starts vani through anthropic-account, found where it is
     // installed; `--anthropic-account <absolute path>` overrides it (the process
     // tests use it). `--no-keychain` (tests only) supplies no key at all: vani
@@ -117,6 +116,7 @@ fn main() {
         ),
         open: Arc::new(system::open),
         store,
+        agent: Arc::new(OnDemandAgent::new(&helpers)),
         vani,
         keys,
     };
@@ -162,6 +162,7 @@ fn exit_when_idle(activity: Arc<Mutex<Activity>>) {
 
 struct Host {
     store: BankStore,
+    agent: Arc<OnDemandAgent>,
     vani: PathBuf,
     keys: DraftRunnerKeySource,
     diagnostic_bundle: Arc<dyn vani_kit::diagnostic_bundle::DiagnosticBundleBackend>,
@@ -176,7 +177,7 @@ impl Host {
         let dir = &self.store.directory;
         let drafter = DraftSettings::runner_loading_from(dir, &self.vani, self.keys.clone());
         let options = NativeProtocolOptions {
-            agent: Some(Arc::new(XPCAgentClient::default())),
+            agent: Some(Arc::clone(&self.agent) as Arc<dyn AgentClient>),
             jobs: Some(DraftSettings::jobs_backend(dir, &self.vani, JOBS_TIMEOUT, false, false)),
             similar: Some(DraftSettings::similar(dir, &self.vani, false, None)),
             contacts: contacts::client(dir, drafter.clone(), &process_environment()),

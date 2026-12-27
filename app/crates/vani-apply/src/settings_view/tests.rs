@@ -253,6 +253,33 @@ async fn an_exclusion_is_added_refused_removed_and_brought_back_in_its_place(cx:
 
 #[cfg(unix)]
 #[gpui_kit::test]
+async fn pasted_lines_are_an_exclusion_each(cx: &mut TestAppContext) {
+    let app = TestApp::new(cx).await;
+    fake_vani(&app);
+    let (window, view) = open(&app, cx).await;
+    until_shown(window, "settings.exclusions.saved", cx).await;
+    let titles = |cx: &App| cx.global::<AppModels>().exclusions.read(cx).lists().titles;
+    let paste = |text: &str, cx: &mut TestAppContext| {
+        cx.update(|cx| cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text.to_owned())));
+        act(window, cx, |window, cx| {
+            window.click("settings.exclusions.titles.field", cx);
+            window.press("secondary-v", cx);
+        });
+    };
+    paste("Intern\r\n\n  co-op \n", cx);
+    assert_eq!(cx.update(|cx| titles(cx)), ["intern", "co-op"]);
+    assert!(shows(window, "settings.exclusions.titles.refused", cx), "one was listed already");
+    // One line is text like any other, also with the line break it was copied with.
+    paste("night shift\n", cx);
+    assert_eq!(cx.update(|cx| titles(cx)).len(), 2);
+    let typed = view.read_with(cx, |v, cx| v.exclusion_fields[0].field.read(cx).value().to_string());
+    assert_eq!(typed.trim(), "night shift");
+    act(window, cx, |window, cx| window.press("enter", cx));
+    assert_eq!(cx.update(|cx| titles(cx)), ["intern", "co-op", "night shift"]);
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
 async fn exclusions_that_could_not_be_read_are_not_edited_and_say_so(cx: &mut TestAppContext) {
     let app = TestApp::new(cx).await;
     fake_vani(&app);

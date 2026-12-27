@@ -106,9 +106,9 @@ impl HomeView {
             home_overview::browser_link(&chrome, safari),
             agent,
         ));
-        // This app registers no agent of its own, and without one the browser host drafts by itself: an agent that is
-        // not there is nothing to do.
-        items.retain(|item| item.id != "agent" || agent);
+        // An agent that starts when a browser asks is nothing to do.
+        let starts = app.agent_starts_on_demand();
+        items.retain(|item| item.id != "agent" || agent || !starts);
         items
     }
 
