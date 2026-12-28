@@ -374,7 +374,7 @@ pub fn run(
         .stdin(input.map_or_else(Stdio::null, |_| Stdio::piped()))
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let mut child = match command.spawn() {
+    let mut child = match start(&mut command) {
         Ok(child) => child,
         Err(e) => return not_started(could_not_start(&e)),
     };
@@ -566,6 +566,33 @@ pub(crate) fn command(
         windows_sys::Win32::System::Threading::CREATE_NO_WINDOW,
     );
     command
+}
+
+/// Spawns `command`. On the Mac the standard library's spawn hands a file the system cannot run to /bin/sh, as a
+/// script; elsewhere that is an error. So a damaged vani is refused here before it is started.
+pub(crate) fn start(command: &mut Command) -> io::Result<std::process::Child> {
+    #[cfg(target_os = "macos")]
+    {
+        let mut head = Vec::new();
+        let read = std::fs::File::open(command.get_program())
+            .and_then(|file| io::Read::read_to_end(&mut io::Read::take(file, 4), &mut head));
+        // One that cannot be read may still run, and the system says why when it does not.
+        if read.is_ok() && !is_runnable_on_a_mac(&head) {
+            return Err(io::Error::from_raw_os_error(libc::ENOEXEC));
+        }
+    }
+    command.spawn()
+}
+
+/// Whether a file that begins with `head` (4 bytes, when it has as many) is a script that names its interpreter or a
+/// Mach-O program, for one architecture or several, in either byte order.
+#[cfg(any(target_os = "macos", test))]
+fn is_runnable_on_a_mac(head: &[u8]) -> bool {
+    const MACH_O: [u32; 4] = [0xfeed_face, 0xfeed_facf, 0xcafe_babe, 0xcafe_babf];
+    head.starts_with(b"#!")
+        || <[u8; 4]>::try_from(head).is_ok_and(|magic| {
+            MACH_O.contains(&u32::from_be_bytes(magic)) || MACH_O.contains(&u32::from_le_bytes(magic))
+        })
 }
 
 /// A moment to give up at; one too far off to count is never.
@@ -1203,11 +1230,9 @@ pub fn launch(
     let open = |e: io::Error| cannot("open the run log", log, &e);
     let out = open_private(&mut options, log).map_err(open)?;
     let err = out.try_clone().map_err(open)?;
-    let child = command(program, arguments, environment)
-        .stdin(Stdio::null())
-        .stdout(out)
-        .stderr(err)
-        .spawn()
+    let mut command = command(program, arguments, environment);
+    command.stdin(Stdio::null()).stdout(out).stderr(err);
+    let child = start(&mut command)
         .map_err(|e| BankError::new(could_not_start(&e), None))?;
     let process = Arc::new(ChildProcess::new(child));
     let waited = Arc::clone(&process);

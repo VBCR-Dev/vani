@@ -4,10 +4,11 @@ use std::collections::BTreeMap;
 
 use super::*;
 
-/// The store folder a process with these variables and this home gets.
+/// The store folder a process with these variables and this home gets when the system grants it no container: the Mac
+/// always names the user's real one, which no test may touch.
 fn store(vars: &[(&str, &Path)], home: &Path) -> Result<PathBuf, BankError> {
     let vars: BTreeMap<_, _> = vars.iter().map(|(k, v)| (*k, v.to_path_buf())).collect();
-    store_directory_for(&|name| vars.get(name).cloned(), home)
+    store_directory_for(&|name| vars.get(name).cloned(), home, None)
 }
 
 #[test]
@@ -34,6 +35,21 @@ fn the_store_folder_is_made_for_this_user_alone() {
         use std::os::unix::fs::PermissionsExt;
         assert_eq!(dir.metadata().unwrap().permissions().mode() & 0o777, 0o700);
     }
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn the_store_folder_is_the_containers_and_else_the_homes() {
+    let (home, container) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let granted = store_directory_for(&|_| None, home.path(), Some(container.path().to_owned())).unwrap();
+    assert_eq!(granted, container.path().join("apply"));
+    let groups = home.path().join("Library/Group Containers");
+    assert_eq!(store(&[], home.path()).unwrap(), groups.join(identifier()).join("apply"));
+
+    std::fs::remove_dir_all(&groups).unwrap();
+    std::fs::write(&groups, "").unwrap();
+    let support = home.path().join("Library/Application Support/Vani/apply");
+    assert_eq!(store(&[], home.path()).unwrap(), support);
 }
 
 #[test]

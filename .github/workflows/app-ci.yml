@@ -81,13 +81,15 @@ jobs:
         run: |
           set -o pipefail
           export VANI_TEST_BINARY="$PWD/build/vani" VANI_TEST_DEMO="$RUNNER_TEMP/demo"
-          cargo test --locked --manifest-path app/Cargo.toml --workspace -- --show-output | tee "$RUNNER_TEMP/app-tests.log"
+          cargo test --locked --manifest-path app/Cargo.toml --workspace --no-fail-fast -- --show-output | tee "$RUNNER_TEMP/app-tests.log"
           if grep -n 'SKIPPED' "$RUNNER_TEMP/app-tests.log"; then
             echo "a test did not run" >&2
             exit 1
           fi
 
+      # Also when a test failed: a Mac runner can take hours to come, so one run says all it can.
       - name: The app hosted by vani through gusset
+        if: ${{ !cancelled() }}
         run: app/scripts/build.sh --debug --test
 
   # Compiles everything, the tests included, and runs none: most tests stand on shell scripts Windows has not got.

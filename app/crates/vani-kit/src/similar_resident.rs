@@ -342,14 +342,15 @@ impl SimilarResident {
         vani_seconds: i64,
         hard_limit: Instant,
     ) -> Result<Arc<SimilarResidentRunning>, String> {
-        let mut process = Command::new(&self.binary)
+        let mut command = Command::new(&self.binary);
+        command
             .args(["answers", "serve", "--timeout", &format!("{vani_seconds}s")])
             .env_clear()
             .envs(&self.environment)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
+            .stderr(Stdio::null());
+        let mut process = vani_process::start(&mut command)
             .map_err(|e| format!("the resident process did not start: {e}"))?;
         self.state().starts_count += 1;
         let (stdin, stdout) = (process.stdin.take(), process.stdout.take());

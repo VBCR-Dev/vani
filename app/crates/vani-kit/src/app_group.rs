@@ -93,19 +93,21 @@ pub fn store_directory() -> Result<PathBuf, BankError> {
                 .map(PathBuf::from)
         },
         &home_directory(),
+        group_container(&identifier()),
     )
 }
 
-/// `store_directory` outside a demo, for a process whose set, non-empty variables `var` reads.
+/// `store_directory` outside a demo, for a process whose set, non-empty variables `var` reads and which the system grants `container`.
 fn store_directory_for(
     var: &dyn Fn(&str) -> Option<PathBuf>,
     home: &Path,
+    container: Option<PathBuf>,
 ) -> Result<PathBuf, BankError> {
     if let Some(dir) = var("VANI_APPLY_STORE_DIR") {
         // One folder, whatever this process's working directory becomes.
         return Ok(std::path::absolute(&dir).unwrap_or(dir));
     }
-    let candidates = system_store_directories(var, home);
+    let candidates = system_store_directories(var, home, container);
     candidates
         .iter()
         .find(|dir| is_usable_directory(dir) || make_private_directory(dir).is_ok())
@@ -126,16 +128,19 @@ fn store_directory_for(
 }
 
 /// Where the store may be on this system, the first choice first.
-fn system_store_directories(var: &dyn Fn(&str) -> Option<PathBuf>, home: &Path) -> Vec<PathBuf> {
+fn system_store_directories(
+    var: &dyn Fn(&str) -> Option<PathBuf>,
+    home: &Path,
+    container: Option<PathBuf>,
+) -> Vec<PathBuf> {
     if cfg!(target_os = "macos") {
-        let group = identifier();
-        let mut dirs: Vec<PathBuf> = group_container(&group)
+        let mut dirs: Vec<PathBuf> = container
             .into_iter()
             .map(|c| c.join("apply"))
             .collect();
         dirs.push(
             home.join("Library/Group Containers")
-                .join(group)
+                .join(identifier())
                 .join("apply"),
         );
         dirs.push(home.join("Library/Application Support/Vani/apply"));

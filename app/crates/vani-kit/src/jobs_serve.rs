@@ -15,7 +15,7 @@ use crate::bank_validator::BankError;
 use crate::bridge::{SendError, ServeKey, ServeLauncher, ServeTransport};
 use crate::vani_process::{
     CancelFlag, ChildProcess, Deadline, TERMINATION_GRACE, VaniCallCancelled, command,
-    did_not_finish,
+    did_not_finish, start,
 };
 
 /// `vani jobs serve`, kept running for the Jobs tab and, in the vani agent, for the browser's page
@@ -1114,11 +1114,12 @@ struct Line {
 impl ChildTransport {
     pub(crate) fn launch(key: &ServeKey) -> io::Result<Arc<Self>> {
         let environment = key.environment.clone().into_iter().collect();
-        let mut child = command(&key.binary, &["jobs", "serve"], &environment)
+        let mut command = command(&key.binary, &["jobs", "serve"], &environment);
+        command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()?;
+            .stderr(Stdio::null());
+        let mut child = start(&mut command)?;
         let (stdin, stdout) = (child.stdin.take(), child.stdout.take());
         let process = Arc::new(ChildProcess::new(child));
         let (Some(stdin), Some(stdout)) = (stdin, stdout) else {

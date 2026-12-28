@@ -21,6 +21,16 @@ pub(crate) fn real_vani() -> Option<PathBuf> {
     found
 }
 
+#[test]
+fn only_scripts_and_mach_o_programs_run_on_a_mac() {
+    for head in [&b"#!/b"[..], b"#!", b"\xcf\xfa\xed\xfe", b"\xfe\xed\xfa\xcf", b"\xca\xfe\xba\xbe"] {
+        assert!(is_runnable_on_a_mac(head), "{head:?}");
+    }
+    for head in [&b""[..], b"#", b"\xcf\xfa\xed", b"\x7f\x01\x02\x03", b"\x7fELF", b"echo"] {
+        assert!(!is_runnable_on_a_mac(head), "{head:?}");
+    }
+}
+
 fn reading(status: Option<i32>, stderr: &[u8]) -> VaniExitReading {
     read(status, stderr)
 }
