@@ -45,11 +45,11 @@ jobs:
       - name: Install the pinned Rust
         run: rustup toolchain install "$RUST_VERSION" --profile minimal && rustup default "$RUST_VERSION"
 
-      - name: Install the window's system libraries
+      - name: Install the window's system libraries, and jq for the tests
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev pkg-config
+          sudo apt-get install -y --no-install-recommends jq libfontconfig-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev pkg-config
 
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -64,6 +64,17 @@ jobs:
           scripts/bootstrap.sh
           go build -o "$RUNNER_TEMP/vani-demo" ./cmd/vani-demo
           "$RUNNER_TEMP/vani-demo" setup --root "$RUNNER_TEMP/demo" --vani "$PWD/build/vani"
+
+      # Four tests make a file immutable, which on Linux needs a capability a normal user has not got. Only the kit's
+      # test program gets it, and only that one; the build flags match the next step's, so that is the program it runs.
+      - name: Let the kit's tests make a file immutable
+        if: runner.os == 'Linux'
+        run: |
+          set -o pipefail
+          program=$(cargo test --locked --manifest-path app/Cargo.toml --workspace --no-run --message-format=json \
+            | jq -r 'select(.executable != null and .target.name == "vani_kit" and .profile.test) | .executable')
+          test -f "$program"
+          sudo setcap cap_linux_immutable+ep "$program"
 
       # A contract test that finds no vani or no demo says SKIPPED and returns; here both exist, so that is a failure.
       - name: Tests

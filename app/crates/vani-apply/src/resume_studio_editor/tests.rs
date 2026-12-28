@@ -2,7 +2,6 @@
 //! and replies from files. No window, no real vani, no Keychain, no owner state.
 
 use std::cell::RefCell;
-use std::os::unix::fs::symlink;
 use std::path::Path;
 
 use ResumeStudioEditorPending as Pending;
@@ -285,6 +284,7 @@ async fn preview_sends_the_exact_edit_and_the_html_is_read_and_deleted_at_once(c
     r.read(|e| assert!(e.html().is_none() && e.pdf().is_some()));
 }
 
+#[cfg(unix)] // it makes a symbolic link
 #[gpui_kit::test]
 async fn a_preview_path_of_another_shape_is_neither_read_nor_deleted(cx: &mut TestAppContext) {
     let mut r = Rig::new(cx);
@@ -294,7 +294,7 @@ async fn a_preview_path_of_another_shape_is_neither_read_nor_deleted(cx: &mut Te
         std::fs::write(path, "<html>header</html>").unwrap();
     }
     let link = r.f.path("resumes/.tmp/preview-7.html");
-    symlink(&kept[2], &link).unwrap();
+    std::os::unix::fs::symlink(&kept[2], &link).unwrap();
     let missing = r.f.path("resumes/.tmp/preview-x.html");
     for path in [&kept[0], &kept[1], &link, &missing, Path::new("relative/preview-1.html")] {
         r.rendered(path);

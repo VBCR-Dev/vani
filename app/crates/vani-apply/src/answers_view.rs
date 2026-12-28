@@ -449,5 +449,5 @@ fn day(iso: &str) -> String {
     iso.chars().take(10).collect()
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests;

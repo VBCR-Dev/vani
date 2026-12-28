@@ -446,6 +446,7 @@ async fn text_at_the_cap_and_odd_unicode_round_trip(cx: &mut TestAppContext) {
     }
 }
 
+#[cfg(unix)] // it makes a symbolic link
 #[gpui_kit::test]
 async fn a_text_outside_vanis_letters_is_refused(cx: &mut TestAppContext) {
     let r = Rig::new();
@@ -522,8 +523,11 @@ async fn a_stored_letter_is_exported_as_its_pdf_or_its_text(cx: &mut TestAppCont
     m.eventually("the text", |m| m.status() == "Exported out-Cover_Letter.txt.").await;
     let text = r.0.path("out-Cover_Letter.txt");
     assert_eq!(std::fs::read_to_string(&text).unwrap(), BODY);
-    let mode = std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&text).unwrap().permissions());
-    assert_eq!(mode & 0o777, 0o600);
+    #[cfg(unix)]
+    {
+        let mode = std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&text).unwrap().permissions());
+        assert_eq!(mode & 0o777, 0o600);
+    }
 
     r.letters().put(A, "Cover_Letter.pdf", Some(PDF), BODY).unwrap();
     m.update(|m, cx| m.export(&job(), cx));
