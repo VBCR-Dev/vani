@@ -1212,7 +1212,9 @@ State directory files and locks created during operations:
 made with `app/scripts/build.sh` (tag `vaniapp`, macOS and Linux); any other vani says so and exits. The window's Jobs
 reads and marks go to the same server as `vani jobs serve`, through gusset, so no child process is started for them.
 Everything that spends, needs a key or may have to be killed is still a child `vani`, and no key crosses the
-binding. If the app's settings name another vani, that one is started and used instead.
+binding. If the app's settings name another vani, that one is started and used instead. If the engine fails, the
+window stays open with everything typed in it and starts a child `vani jobs serve`; stderr says so, and the exit code is
+70 once the window is closed (on macOS the window's own exit code stays).
 
 It uses the app's own settings and store (`VANI_APPLY_STORE_DIR` moves the store) and the same config and state pair as
 every command. The binary `vani-apply` is the same window without a host, for Windows and for development.

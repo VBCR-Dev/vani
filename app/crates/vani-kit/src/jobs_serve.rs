@@ -1068,7 +1068,8 @@ impl Identity {
 
 /// Where this process's serve for `binary` runs: in this process when `vani` is its host and `binary` is this
 /// very program, else in a child. A `vani` the owner points the app at must answer for itself, and a session
-/// the bridge refuses (too many open, the app quitting) is a serve that did not start.
+/// the bridge refuses (too many open, the app quitting) is a serve that did not start. Once the host has failed
+/// (`Bridge::host_is_gone`) this program is started as a child instead, and the window goes on.
 pub fn host_launcher(binary: &Path) -> ServeLauncher {
     launcher_for(
         binary,
@@ -1084,7 +1085,13 @@ fn launcher_for(
 ) -> ServeLauncher {
     let same = |a: &Path, b: &Path| matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b);
     match bridge {
-        Some(bridge) if this_program.is_some_and(|p| same(p, binary)) => bridge.launcher(),
+        Some(bridge) if this_program.is_some_and(|p| same(p, binary)) => {
+            let (inside, child) = (bridge.launcher(), child_launcher());
+            Arc::new(move |key| match inside(key) {
+                Err(_) if bridge.host_is_gone() => child(key),
+                started => started,
+            })
+        }
         _ => child_launcher(),
     }
 }

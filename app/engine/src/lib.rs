@@ -1,4 +1,4 @@
-//! gusset's half of the bridge: the opcodes the Go host pulls the window's requests through, and the three C
+//! gusset's half of the bridge: the opcodes the Go host pulls the window's requests through, and the four C
 //! functions it calls directly. `cmd/vani/app_host.go` is the only caller and names the same numbers.
 //!
 //! Replies start with one byte: 1 and the value, or 0 for the end (of sessions, of a session's input, of a
@@ -214,6 +214,13 @@ pub extern "C" fn vani_app_main() -> i32 {
     RUNNING.store(false, Ordering::SeqCst);
     let _ = catch_unwind(|| host().map(|b| b.shut_down()));
     code
+}
+
+/// Tells the window that the host can answer nothing more: every session ends at once, and the window goes on with
+/// child processes. Safe from any thread, and works when the gusset handle does not.
+#[unsafe(no_mangle)]
+pub extern "C" fn vani_app_host_gone() {
+    let _ = catch_unwind(|| host().map(|b| b.host_gone()));
 }
 
 /// Asks the window to quit; safe from any thread, and works when the gusset handle does not. With `host_gone`

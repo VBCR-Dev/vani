@@ -308,13 +308,17 @@ fn a_host_that_is_gone_ends_every_wait() {
         let b = Arc::clone(&b);
         move || b.next_request(id, &go)
     });
+    assert!(!b.host_is_gone());
     b.host_gone();
+    assert!(b.host_is_gone());
     assert_eq!(reader(), None);
     assert_eq!(host(), Ok(None));
     assert_eq!(t.send_line(b"x", LONG), Err(SendError::Closed));
     assert_eq!(b.next_session(&go), Ok(None));
     assert!(b.wait_idle(Duration::ZERO));
     assert!(b.launcher()(&key("/c", "/s")).is_err());
+    b.shut_down();
+    assert!(!b.host_is_gone(), "the window is gone too, and needs no other serve");
 }
 
 #[test]

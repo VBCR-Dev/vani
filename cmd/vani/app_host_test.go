@@ -30,6 +30,7 @@ type appRig struct {
 	client *gusset.Handle // the Rust client's
 	stderr *lockedBuffer
 	quits  chan bool
+	gone   chan struct{}
 	stop   context.CancelFunc
 	done   chan error
 }
@@ -47,7 +48,7 @@ func startAppHost(t *testing.T) *appRig {
 	t.Cleanup(func() { client.Close() })
 	ctx, stop := context.WithCancel(t.Context())
 	stderr := &lockedBuffer{}
-	r := &appRig{host: newAppHost(&env{stdout: io.Discard, stderr: stderr}, h), client: client, stderr: stderr, quits: make(chan bool, 4), stop: stop, done: make(chan error, 1)}
+	r := &appRig{host: newAppHost(&env{stdout: io.Discard, stderr: stderr}, h), client: client, stderr: stderr, quits: make(chan bool, 4), gone: make(chan struct{}, 4), stop: stop, done: make(chan error, 1)}
 	asked := make(chan struct{})
 	var once sync.Once
 	w := appWindow{
@@ -56,6 +57,7 @@ func startAppHost(t *testing.T) *appRig {
 			quitAppWindow(true) // what vani_app_main does as its window goes
 			return 0
 		},
+		gone: func() { realAppWindow().gone(); r.gone <- struct{}{} },
 		quit: func(gone bool) { r.quits <- gone; quitAppWindow(gone); once.Do(func() { close(asked) }) },
 		exit: func(code int) { t.Errorf("the host ended the process with %d", code) },
 	}
@@ -238,7 +240,7 @@ func TestAppHostOutlivesAChildThatStopsReading(t *testing.T) {
 	}
 }
 
-func TestAppHostClosesTheAppWhenTheEnginePanics(t *testing.T) {
+func TestAppHostKeepsTheWindowWhenTheEnginePanics(t *testing.T) {
 	e, _ := factsFixture(t, config.Exclude{})
 	r := startAppHost(t)
 	// A client parked on an answer that never comes: serve skips a blank line.
@@ -251,14 +253,15 @@ func TestAppHostClosesTheAppWhenTheEnginePanics(t *testing.T) {
 	if _, ok := r.host.call(opAppSelfTestPanic, nil, nil); ok {
 		t.Fatal("the self-test did not panic")
 	}
-	err := r.wait(t)
-	if code := exitCode("app", err); code != exitCrash {
-		t.Errorf("exit %d (%v), want %d", code, err, exitCrash)
+	select {
+	case <-r.gone:
+	case <-time.After(20 * time.Second):
+		t.Fatal("the window was not told that no answer will come")
 	}
-	if gone := <-r.quits; !gone {
-		t.Error("the window was not told that no answer will come")
+	for deadline := time.Now().Add(20 * time.Second); !strings.Contains(r.stderr.String(), "child vani") && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
 	}
-	if s := r.stderr.String(); !strings.Contains(s, "the engine stopped, so the app is closing") || !strings.Contains(s, "self-test panic") {
+	if s := r.stderr.String(); !strings.Contains(s, "the app goes on with a child vani") || !strings.Contains(s, "self-test panic") {
 		t.Errorf("stderr: %q", s)
 	}
 	select {
@@ -268,6 +271,51 @@ func TestAppHostClosesTheAppWhenTheEnginePanics(t *testing.T) {
 		}
 	case <-time.After(20 * time.Second):
 		t.Error("the parked client hung")
+	}
+	select {
+	case <-r.quits:
+		t.Error("the window was asked to quit: what is typed in it is lost")
+	case err := <-r.done:
+		t.Errorf("the host ended under an open window: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	// SIGTERM still closes it, and the failure is what the process reports.
+	r.stop()
+	if code := exitCode("app", r.wait(t)); code != exitCrash {
+		t.Errorf("exit %d, want %d", code, exitCrash)
+	}
+	if len(r.gone) != 0 || len(r.quits) != 1 {
+		t.Errorf("told %d more times, asked to quit %d times", len(r.gone), len(r.quits))
+	}
+}
+
+// The host says that the engine stopped on a stderr whose reader may be long
+// gone. Saying so must not end the process, which holds the window.
+func TestAppHostOutlivesTheReaderOfItsStderr(t *testing.T) {
+	const child = "VANI_TEST_APP_STDERR"
+	if os.Getenv(child) != "" {
+		if _, err := openAppEngine(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stderr.WriteString("x"); err == nil {
+			t.Fatal("the write to a pipe with no reader worked")
+		}
+		os.Stdout.WriteString("still here\n")
+		os.Exit(0)
+	}
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Close()
+	defer w.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestAppHostOutlivesTheReaderOfItsStderr$")
+	cmd.Env = append(os.Environ(), child+"=1")
+	cmd.Stderr = w
+	if out, err := cmd.Output(); err != nil || !strings.Contains(string(out), "still here") {
+		t.Errorf("the host ended with its stderr's reader: %v, %q", err, out)
 	}
 }
 

@@ -670,6 +670,58 @@ echo eof >> "$d/eof"
         );
     }
 
+    /// The Go host stops answering with a read and a mark open: the read runs the command, the mark says that it did
+    /// not settle and is not made again, and the next serve is this program as a child.
+    #[test]
+    fn a_host_that_fails_is_replaced_by_a_child() {
+        let f = fake(SERVE);
+        let bridge = crate::bridge::Bridge::new();
+        let host = {
+            let bridge = Arc::clone(&bridge);
+            std::thread::spawn(move || {
+                let go = || Ok(());
+                let session = bridge.next_session(&go).unwrap().unwrap();
+                let mut taken = Vec::new();
+                while taken.len() < 2 {
+                    let line = bridge.next_request(session.id, &go).unwrap().unwrap();
+                    let request: Value = serde_json::from_slice(&line).unwrap();
+                    match hello(&request, 1, ALL) {
+                        Some(hello) => {
+                            bridge.answer(session.id, hello.to_string().as_bytes(), &go).unwrap();
+                        }
+                        None => taken.push(request["op"].as_str().unwrap().to_owned()),
+                    }
+                }
+                bridge.host_gone();
+                taken.sort();
+                taken
+            })
+        };
+        let launcher = launcher_for(&f.vani, Some(&f.vani), Some(Arc::clone(&bridge)));
+        let c = JobsServeClient::new_with_launcher(&f.vani, None, None, false, Arc::clone(&launcher));
+        c.start();
+        eventually("the host never said hello", || c.is_ready());
+        assert!(f.starts().is_empty(), "a child was started beside the host");
+
+        let mark = {
+            let c = Arc::clone(&c);
+            let args = args(&["gh:a:1", "saved"]);
+            std::thread::spawn(move || c.ask("mark", &args, None, true, seconds(10.0), None))
+        };
+        assert_eq!(find(&c).unwrap(), None);
+        let e = error(mark.join().unwrap());
+        assert!(e.contains("did not settle (vani jobs serve stopped before it answered)"), "{e}");
+        assert_eq!(host.join().unwrap(), ["find", "mark"]);
+
+        back_off();
+        assert_eq!(find(&c).unwrap(), found());
+        assert_eq!((f.starts().len(), f.requests().len()), (1, 1), "the mark was made again");
+        bridge.shut_down();
+        assert!(c.stop_and_wait(vani_process::TERMINATION_GRACE));
+        let key = ServeKey { binary: f.vani.clone(), environment: Default::default() };
+        assert!(launcher(&key).is_err(), "a closed window started a serve");
+    }
+
     /// E_BUSY is asked once more after a pause; busy again, the command answers. Never a loop.
     #[test]
     fn a_busy_serve_is_asked_a_find_once_more() {

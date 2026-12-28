@@ -7,10 +7,13 @@ package main
 #cgo nocallback vani_app_init
 #cgo noescape vani_app_main
 #cgo nocallback vani_app_main
+#cgo noescape vani_app_host_gone
+#cgo nocallback vani_app_host_gone
 #cgo noescape vani_app_quit
 #cgo nocallback vani_app_quit
 int vani_app_init(void);
 int vani_app_main(void);
+void vani_app_host_gone(void);
 void vani_app_quit(int host_gone);
 */
 import "C"
@@ -24,9 +27,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"runtime"
 	"slices"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/bharathvbcr/gusset"
@@ -83,12 +88,13 @@ func init() {
 // appWindow is the window as the host sees it; a test replaces it.
 type appWindow struct {
 	main func() int          // runs it until it quits, on this goroutine
-	quit func(hostGone bool) // asks it to quit; with hostGone, no session gets another answer
+	gone func()              // tells it that no session gets another answer; it stays open and starts a child vani
+	quit func(hostGone bool) // asks it to quit; with hostGone, gone too
 	exit func(code int)      // ends the process when it will not quit
 }
 
 func realAppWindow() appWindow {
-	return appWindow{main: func() int { return int(C.vani_app_main()) }, quit: quitAppWindow, exit: os.Exit}
+	return appWindow{main: func() int { return int(C.vani_app_main()) }, gone: func() { C.vani_app_host_gone() }, quit: quitAppWindow, exit: os.Exit}
 }
 
 func quitAppWindow(hostGone bool) {
@@ -125,6 +131,10 @@ func openAppEngine() (*gusset.Handle, error) {
 	if C.vani_app_init() != 0 {
 		return nil, errors.New("app: the engine's opcodes did not register; rebuild with app/scripts/build.sh")
 	}
+	// vani_app_init ignores SIGPIPE, which Go does not see: it would still end
+	// the process, and the edits in the window, at a write to a stderr nobody
+	// reads any more. Notify and not Ignore, which children would inherit.
+	signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
 	h, err := gusset.Open(gusset.WithPoolSize(appPoolSize))
 	if err != nil {
 		return nil, fmt.Errorf("app: %w", err)
@@ -132,8 +142,10 @@ func openAppEngine() (*gusset.Handle, error) {
 	return h, nil
 }
 
-// run serves w until it quits. ctx ending (SIGTERM) asks it to quit; an engine
-// that can no longer be called does too, and is the error returned.
+// run serves w until it quits. ctx ending (SIGTERM) asks it to quit. An engine
+// that can no longer be called does not: the window may hold resume edits that
+// are nowhere else, and it goes on with a child vani. It is still the error
+// returned once the window is closed.
 func (a *appHost) run(ctx context.Context, w appWindow) error {
 	defer a.cancel()
 	served := make(chan struct{})
@@ -148,13 +160,24 @@ func (a *appHost) run(ctx context.Context, w appWindow) error {
 		case <-closed:
 			return
 		case <-ctx.Done():
-			w.quit(false)
 		case <-a.ctx.Done():
+			// Also when run is over and cancels it.
+			select {
+			case <-closed:
+				return
+			default:
+			}
+			w.gone()
 			// Said now: on macOS the process ends with the window, and
 			// hostApp's error is never printed.
-			fmt.Fprintf(a.stderr, "vani: app: the engine stopped, so the app is closing: %v\n", context.Cause(a.ctx))
-			w.quit(true)
+			fmt.Fprintf(a.stderr, "vani: app: the engine stopped; the app goes on with a child vani: %v\n", context.Cause(a.ctx))
+			select {
+			case <-closed:
+				return
+			case <-ctx.Done():
+			}
 		}
+		w.quit(false)
 		select {
 		case <-closed:
 		case <-time.After(a.quitGrace):

@@ -240,8 +240,10 @@ struct BridgeState {
     opening: VecDeque<OpenedSession>,
     /// Every session the host has not ended.
     sessions: HashMap<u64, Arc<Session>>,
-    /// The window or the host is gone: no session opens.
+    /// The window is gone: no session opens.
     shut: bool,
+    /// The host can answer nothing more: no session opens here, and the window's serve is a child process.
+    host_gone: bool,
     quit: bool,
     quit_wakers: Vec<Waker>,
 }
@@ -273,11 +275,9 @@ impl Bridge {
     fn open(&self, key: &ServeKey) -> io::Result<Arc<dyn ServeTransport>> {
         let var = |name: &str| key.environment.get(name).filter(|v| !v.is_empty()).cloned();
         let mut b = lock(&self.state);
-        if b.shut {
-            return Err(io::Error::new(
-                io::ErrorKind::NotConnected,
-                "vani is shutting down",
-            ));
+        if b.shut || b.host_gone {
+            let why = if b.shut { "vani is shutting down" } else { "vani's engine has stopped" };
+            return Err(io::Error::new(io::ErrorKind::NotConnected, why));
         }
         if b.sessions.len() >= MAX_SESSIONS {
             return Err(io::Error::new(
@@ -298,7 +298,13 @@ impl Bridge {
         Ok(Arc::new(BridgeTransport(session)))
     }
 
-    /// Resolves when the host wants the window to quit (SIGTERM, or it can serve no more). The app must await it
+    /// Whether the host stopped serving under a window that goes on.
+    pub fn host_is_gone(&self) -> bool {
+        let b = lock(&self.state);
+        b.host_gone && !b.shut
+    }
+
+    /// Resolves when the host wants the window to quit (SIGTERM). The app must await it
     /// on its main thread from start-up and then quit; the host ends the process if it does not.
     pub fn quit_requested(self: &Arc<Self>) -> QuitRequested {
         QuitRequested(Arc::clone(self))
@@ -338,7 +344,7 @@ impl Bridge {
             if let Some(opened) = b.opening.pop_front() {
                 return Ok(Some(opened));
             }
-            if b.shut {
+            if b.shut || b.host_gone {
                 return Ok(None);
             }
             b = wait(&self.changed, b, Some(CHECK_EVERY));
@@ -402,10 +408,11 @@ impl Bridge {
         wakers.into_iter().for_each(Waker::wake);
     }
 
-    /// The host can answer nothing more: ends every session at once, so no request waits out its timeout.
+    /// The host can answer nothing more: ends every session at once, so no request waits out its timeout. The window
+    /// stays, with what is typed in it.
     pub fn host_gone(&self) {
         let mut b = lock(&self.state);
-        b.shut = true;
+        b.host_gone = true;
         b.opening.clear();
         for (_, s) in b.sessions.drain() {
             s.end();
