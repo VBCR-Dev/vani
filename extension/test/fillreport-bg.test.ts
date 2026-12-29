@@ -4,6 +4,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { createStore, type SessionArea } from "../src/store";
 import { type FillReport, validateFillReport } from "../src/fillreportwire";
+import { credentialSecrets, redactSecrets } from "../src/privacy";
 import { createPortTransport, type NativePort } from "../src/nativeport";
 
 type Listener = (msg: unknown, sender: object, sendResponse: (r?: unknown) => void) => boolean;
@@ -19,6 +20,7 @@ let reportReply: () => unknown = () => ({ ok: true });
 let tabReply: (tabId: number, frameId: number) => unknown = () => undefined;
 const SIM_OK = { available: true, split: 1, private: false, pairs: [] };
 let similarReply: () => unknown = () => ({ ...SIM_OK, timing: { ms: 420, via: "oneshot" } });
+let credReply: (m: Record<string, unknown>) => unknown = () => ({ found: false });
 // chrome.storage.session seeded with a stale vani.similarCache entry so startup cleanup can be verified.
 let session: Record<string, unknown> = { "vani.similarCache": [["stale", { reply: SIM_OK, at: Date.now() }]] };
 
@@ -28,6 +30,7 @@ function host(m: Record<string, unknown>): unknown {
     case "get": return { rev: 1, bank: { version: 1, answers: {}, settings: { captureSelfId: false, disabledHosts } } };
     case "fillReport": return reportReply();
     case "similar": return similarReply();
+    case "credGet": return credReply(m);
     default: return { error: "unknown op" };
   }
 }
@@ -94,6 +97,7 @@ beforeEach(async () => {
   nativeSent = []; tabsById = []; disabledHosts = []; reportReply = () => ({ ok: true }); tabReply = () => undefined;
   delete session["vaniFillReportsDropped"];
   similarReply = () => ({ ...SIM_OK, timing: { ms: 420, via: "oneshot" } });
+  credReply = () => ({ found: false });
   await (await import("../src/background.ts?fillreport-bg")).similarCache.clear();
 });
 
@@ -613,5 +617,136 @@ describe("transport", () => {
     await t({ op: "fillReport", report, meta: {} });
     expect(posted).toHaveLength(1);
     expect(spawned).toBe(0);
+  });
+});
+
+describe("fillReport active-secret redaction", () => {
+  const FAKE_PASS = ["banana", "banana", "banana"].join("-");
+  const FAKE_LOGIN = ["mango", "portal", "handle"].join("_");
+  const FAKE_PHRASE = ["melon", "melon", "melon"].join("-");
+
+  test("redactSecrets replaces active passwords and login tokens without blanking surrounding text", () => {
+    const secrets = credentialSecrets([{ username: FAKE_LOGIN, password: FAKE_PASS }]);
+    const html = `<div><label>Account ${FAKE_LOGIN}</label><span>Token ${FAKE_PASS}</span></div>`;
+    const redacted = redactSecrets(html, secrets);
+    expect(redacted).toBe("<div><label>Account [redacted]</label><span>Token [redacted]</span></div>");
+    expect(redacted).not.toContain(FAKE_PASS);
+    expect(redacted).not.toContain(FAKE_LOGIN);
+  });
+
+  test("native fillReport scrubs active password and non-email username while preserving required enums", async () => {
+    const origin = "https://portal-secret.example";
+    const sender = { tab: { id: 77, url: `${origin}/apply` }, frameId: 0, url: `${origin}/apply` };
+    credReply = m => m.origin === origin
+      ? { found: true, username: FAKE_LOGIN, password: FAKE_PASS }
+      : { found: false };
+
+    const leaky: FillReport = {
+      v: 2,
+      trigger: "fill",
+      exit: "done",
+      portal: "other",
+      scan: { fields: 1, capped: false, nodesCapped: false, unread: 0 },
+      filled: 0,
+      rowsDropped: 0,
+      rows: [{
+        reason: "no_match",
+        kind: "text",
+        widget: "native",
+        cls: "standard",
+        label: `Sign in as ${FAKE_LOGIN} with ${FAKE_PASS}`,
+        name: `field_${FAKE_LOGIN}`,
+        automationId: `id_${FAKE_PASS}`,
+        autocomplete: "",
+        required: true,
+        options: 0,
+        section: `Section ${FAKE_LOGIN}`,
+      }],
+      error: {
+        name: "Error",
+        message: `Failed for ${FAKE_LOGIN}: ${FAKE_PASS}`,
+        at: [`${FAKE_LOGIN}.js:10:2`, "content.js:42:7"],
+      },
+    };
+
+    expect(await ask({ type: "fillReport", report: leaky }, sender)).toEqual({ ok: true });
+    await until(() => reports().length === 1);
+    const sent = reports()[0]!.report as FillReport;
+    const serialized = JSON.stringify(sent);
+    expect(serialized).not.toContain(FAKE_PASS);
+    expect(serialized).not.toContain(FAKE_LOGIN);
+    expect(sent.trigger).toBe("fill");
+    expect(sent.exit).toBe("done");
+    expect(sent.portal).toBe("other");
+    expect(sent.rows[0]!.reason).toBe("no_match");
+    expect(sent.rows[0]!.widget).toBe("native");
+    expect(sent.rows[0]!.cls).toBe("standard");
+    expect(sent.rows[0]!.label).toBe("Sign in as [redacted] with [redacted]");
+    expect(sent.rows[0]!.name).toBe("field_[redacted]");
+    expect(sent.rows[0]!.automationId).toBe("id_[redacted]");
+    expect(sent.rows[0]!.section).toBe("Section [redacted]");
+    expect(sent.error?.message).toBe("Failed for [redacted]: [redacted]");
+    expect(sent.error?.at).toEqual(["content.js:42:7"]);
+    expect(validateFillReport(sent)).toEqual(sent);
+  });
+
+  test("buffered browser-only exportFillReports JSONL never contains active passwords or non-email usernames", async () => {
+    const origin = "https://offline-secret.example";
+    const sender = { tab: { id: 78, url: `${origin}/apply` }, frameId: 0, url: `${origin}/apply` };
+    const offlinePass = ["guava", "guava", "guava"].join("-");
+    const offlineLogin = ["papaya", "account", "id"].join("-");
+    const prevLocal = { ...local };
+    const prevSession = { ...session };
+    try {
+      hostGone = true;
+      local = {};
+      session = {};
+      await ask({ type: "resetHome" }, {});
+      await ask({ type: "getBank", fresh: true }, {});
+      expect(await ask({ type: "credUnlock", passphrase: FAKE_PHRASE }, {})).toMatchObject({ ok: true });
+      expect(await ask({ type: "credPut", origin, username: offlineLogin, password: offlinePass }, {})).toMatchObject({ ok: true });
+
+      const leaky: FillReport = {
+        v: 2,
+        trigger: "fill",
+        exit: "done",
+        portal: "greenhouse",
+        scan: { fields: 1, capped: false, nodesCapped: false, unread: 0 },
+        filled: 1,
+        rowsDropped: 0,
+        rows: [{
+          reason: "filled",
+          kind: "text",
+          widget: "native",
+          cls: "standard",
+          label: `Portal user ${offlineLogin} secret ${offlinePass}`,
+          name: `user_${offlineLogin}`,
+          automationId: "",
+          autocomplete: "",
+          required: false,
+          options: 0,
+          section: `Profile ${offlinePass}`,
+        }],
+      };
+
+      expect(await ask({ type: "fillReport", report: leaky }, sender)).toEqual({ ok: true });
+      await settle();
+      const exported = await ask({ type: "exportFillReports" }, {}) as { jsonl: string; count: number };
+      expect(exported.count).toBeGreaterThanOrEqual(1);
+      expect(exported.jsonl).not.toContain(offlinePass);
+      expect(exported.jsonl).not.toContain(offlineLogin);
+      expect(exported.jsonl).toContain("[redacted]");
+      const lastLine = JSON.parse(exported.jsonl.trim().split("\n").at(-1)!) as { report: FillReport };
+      expect(lastLine.report.portal).toBe("greenhouse");
+      expect(lastLine.report.rows[0]!.label).toBe("Portal user [redacted] secret [redacted]");
+      expect(lastLine.report.rows[0]!.section).toBe("Profile [redacted]");
+      expect(validateFillReport(lastLine.report)).toEqual(lastLine.report);
+    } finally {
+      local = prevLocal;
+      session = prevSession;
+      hostGone = false;
+      await ask({ type: "resetHome" }, {});
+      await ask({ type: "getBank", fresh: true }, {});
+    }
   });
 });

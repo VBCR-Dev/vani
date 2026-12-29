@@ -1725,4 +1725,107 @@ describe("exportDiagnosticBundle", () => {
       tabsById = [];
     }
   });
+
+  test("scrubs active portal passwords and non-email usernames from html, inventory, and trace before chunking", async () => {
+    const origin = "https://acme-secret.wd5.myworkdayjobs.com";
+    const tabUrl = `${origin}/en-US/Careers/apply`;
+    const fakePass = ["banana", "banana", "banana"].join("-");
+    const fakeLogin = ["mango", "portal", "handle"].join("_");
+    tabsById = [{ id: 45, url: tabUrl }];
+    tabSent.length = 0;
+    nativeSent.length = 0;
+    const chunksSeen: string[] = [];
+    nativeReply = msg => {
+      const op = (msg as { op?: string }).op;
+      if (op === "ping") return { ok: true, protocol: 1, rev: 1 };
+      if (op === "get") {
+        return { rev: 1, bank: { version: 1, answers: {}, settings: { captureSelfId: false, disabledHosts: [] } } };
+      }
+      if (op === "credGet") {
+        return (msg as { origin?: string }).origin === origin
+          ? { found: true, username: fakeLogin, password: fakePass }
+          : { found: false };
+      }
+      if (op === "diagnosticBundleChunk") {
+        chunksSeen.push(String((msg as { chunk?: string }).chunk ?? ""));
+        return { ok: true };
+      }
+      if (op === "diagnosticBundleFinish") {
+        return { ok: true, dir: "/tmp/support-bundle-redacted", files: ["support-bundle.json", "fixture.html"] };
+      }
+      return { ok: true };
+    };
+    tabReply = () => ({
+      version: 1,
+      portal: "workday",
+      host: "acme-secret.wd5.myworkdayjobs.com",
+      captured_at: "2026-12-19T00:00:00Z",
+      html: `<!DOCTYPE html><html><body><label>Account ${fakeLogin}</label><input id="pw" data-hint="${fakePass}"></body></html>`,
+      inventory: [{
+        kind: "text",
+        widget: "native",
+        cls: "standard",
+        label: `User ${fakeLogin} token ${fakePass}`,
+        name: `field_${fakeLogin}`,
+        automationId: `aid_${fakePass}`,
+        autocomplete: "",
+        required: false,
+        options: 0,
+      }],
+      trace: {
+        v: 2,
+        trigger: "fill",
+        exit: "done",
+        portal: "workday",
+        scan: { fields: 1, capped: false, nodesCapped: false, unread: 0 },
+        filled: 0,
+        rowsDropped: 0,
+        rows: [{
+          reason: "no_match",
+          kind: "text",
+          widget: "native",
+          cls: "standard",
+          label: `Trace ${fakeLogin} ${fakePass}`,
+          name: `trace_${fakeLogin}`,
+          automationId: "",
+          autocomplete: "",
+          required: false,
+          options: 0,
+          section: `Sec ${fakePass}`,
+        }],
+      },
+    });
+    try {
+      local = {};
+      await ask({ type: "resetHome" });
+      await ask({ type: "frameReady" }, { tab: { id: 45, url: tabUrl }, frameId: 0, url: tabUrl });
+      const r = await ask({ type: "exportDiagnosticBundle", tabId: 45 });
+      expect(r.replies[0]).toMatchObject({ ok: true, dir: "/tmp/support-bundle-redacted" });
+      const joined = chunksSeen.join("");
+      expect(joined).not.toContain(fakePass);
+      expect(joined).not.toContain(fakeLogin);
+      const parsed = JSON.parse(joined) as {
+        html: string;
+        inventory: Array<{ kind: string; widget: string; cls: string; label: string; name: string; automationId: string }>;
+        trace: { trigger: string; exit: string; portal: string; rows: Array<{ reason: string; label: string; name: string; section?: string }> };
+      };
+      expect(parsed.html).toContain("<!DOCTYPE html><html><body>");
+      expect(parsed.html).toContain("<label>Account [redacted]</label>");
+      expect(parsed.html).toContain('data-hint="[redacted]"');
+      expect(parsed.inventory[0]!.kind).toBe("text");
+      expect(parsed.inventory[0]!.label).toBe("User [redacted] token [redacted]");
+      expect(parsed.inventory[0]!.name).toBe("field_[redacted]");
+      expect(parsed.inventory[0]!.automationId).toBe("aid_[redacted]");
+      expect(parsed.trace.trigger).toBe("fill");
+      expect(parsed.trace.portal).toBe("workday");
+      expect(parsed.trace.rows[0]!.reason).toBe("no_match");
+      expect(parsed.trace.rows[0]!.label).toBe("Trace [redacted] [redacted]");
+      expect(parsed.trace.rows[0]!.name).toBe("trace_[redacted]");
+      expect(parsed.trace.rows[0]!.section).toBe("Sec [redacted]");
+    } finally {
+      nativeReply = undefined;
+      tabReply = () => undefined;
+      tabsById = [];
+    }
+  });
 });

@@ -33,7 +33,7 @@ import {
 import { CredentialOriginError, createCredentialStore, normalizeOrigin } from "./credentials";
 import { type AttachResumeReply, type FillReply, MAX_JOB_URL, type SenderContext, type ToBackground, similarMessage, type ToContent, UNKNOWN_MESSAGE, checkSender, checkToBackground, isPageKind, pageSentURL, sanitizeDraftPayload, sanitizeJobStartPayload, scrubJobStartIdentifying, senderContext } from "./messages";
 import { loadReviewContacts, readGet } from "./contacts";
-import { bankIdentifyingWords, credentialSecrets, scrub } from "./privacy";
+import { type SecretRedactionList, bankIdentifyingWords, credentialSecrets, holdsSecret, redactSecrets, scrub } from "./privacy";
 import { ACCEPT, AUDIT_TAB_TIMEOUT_MS, type CheckConfirmReply, FILL_BUSY, type FanOut, type FrameStore, MAX_FRAMES_PER_TAB, MAX_TABS, auditTab, createFrameRegistry, fanOut, mergeFill, toFrames } from "./frames";
 import { countsOf } from "./fillpanel";
 import { createSimilarCache, createSimilarTimings, splitSimilarTiming, withSimilarCalls } from "./simcache";
@@ -47,7 +47,7 @@ import { checkResumeFile, checkResumeName, legacyResumeInfo, resumeKey, reuseLeg
 import { coverKey, runCover } from "./cover";
 import { createBrowserAttachmentStore } from "./attachmentstore";
 import { askWithin, budgeted } from "./nativewait";
-import { type Exit, type FillReport, type FillReportMeta, type FillReportRow, MAX_MS, type SubmitOutcome, type SubmitReport, validateFillReport, validateFillReportMeta } from "./fillreportwire";
+import { type Exit, type FillReport, type FillReportMeta, type FillReportRow, MAX_IDENT, MAX_LABEL, MAX_MESSAGE, MAX_MS, type SubmitOutcome, type SubmitReport, cleanIdent, cleanText, validateFillReport, validateFillReportMeta } from "./fillreportwire";
 import {
   CONFIRM_WAIT_MS,
   POST_REDIRECT_CONFIRM_WAIT_MS,
@@ -142,12 +142,54 @@ function getTabAttemptId(tabId: number | undefined): string | undefined {
   return tabId === undefined ? undefined : tabAttemptIds.get(tabId)?.id;
 }
 
+const hasActiveSecrets = (s: SecretRedactionList): boolean => s.passwords.length > 0 || s.logins.length > 0;
+
+/** Redact active credential secrets from free-text FillReport fields without touching required enums. */
+function scrubFillReportSecrets(report: FillReport, secrets: SecretRedactionList): FillReport {
+  if (!hasActiveSecrets(secrets)) return report;
+  const rows = report.rows.map(r => {
+    const next: FillReportRow = {
+      ...r,
+      label: r.label ? cleanText(redactSecrets(r.label, secrets), MAX_LABEL) : r.label,
+      name: r.name ? cleanIdent(redactSecrets(r.name, secrets)) : r.name,
+      automationId: r.automationId ? cleanIdent(redactSecrets(r.automationId, secrets)) : r.automationId,
+      autocomplete: r.autocomplete ? cleanIdent(redactSecrets(r.autocomplete, secrets)) : r.autocomplete,
+    };
+    if (r.section !== undefined) {
+      next.section = r.section ? cleanText(redactSecrets(r.section, secrets), MAX_IDENT) : r.section;
+    }
+    return next;
+  });
+  const out: FillReport = { ...report, rows };
+  if (report.error) {
+    out.error = {
+      ...report.error,
+      message: report.error.message ? cleanText(redactSecrets(report.error.message, secrets), MAX_MESSAGE) : report.error.message,
+      at: report.error.at.filter(a => !holdsSecret(a, secrets)),
+    };
+  }
+  return out;
+}
+
+/** Redact active credential secrets from DiagnosticCapturePayload inventory rows without touching enum fields. */
+function scrubDiagnosticInventory(inventory: unknown[], secrets: SecretRedactionList): unknown[] {
+  if (!hasActiveSecrets(secrets)) return inventory;
+  return inventory.map(item => {
+    if (typeof item !== "object" || item === null || Array.isArray(item)) return item;
+    const rec = { ...(item as Record<string, unknown>) };
+    for (const k of ["label", "name", "automationId", "autocomplete"] as const) {
+      if (typeof rec[k] === "string" && rec[k] !== "") rec[k] = redactSecrets(rec[k], secrets);
+    }
+    return rec;
+  });
+}
+
 /**
  * Report a validated fill report for hosts the browser named (never the page). Dropped silently, nothing sent, when the
  * owner turned Vani off for any of those hosts or the bank that says so cannot be read. The Mac app call is not awaited.
  * `held` is a bank the caller already read fresh for this same burst (reportSilentFrames); otherwise it is read fresh here.
  */
-async function sendFillReport(report: FillReport, host: string, topHost: string, held?: Bank): Promise<void> {
+async function sendFillReport(report: FillReport, host: string, topHost: string, held?: Bank, secrets?: SecretRedactionList): Promise<void> {
   if (held === undefined) {
     try {
       held = await loadBank({ fresh: true }); // the owner's disabled list as it is now, as capture reads it
@@ -159,7 +201,8 @@ async function sendFillReport(report: FillReport, host: string, topHost: string,
   const meta = validateFillReportMeta({ host, topHost, version: chrome.runtime.getManifest().version, build: BUILD, dropped: 0 });
   if (meta === null) return;
   const { dropped: _dropped, ...rest } = meta;
-  void logFillReport(report, rest);
+  const activeSecrets = secrets ?? credentialSecrets(credentials.activeSecrets());
+  void logFillReport(scrubFillReportSecrets(report, activeSecrets), rest);
 }
 
 /** Build and dispatch a background-originated submit FillReport without blocking the submission result. */
@@ -2167,8 +2210,33 @@ async function handle(msg: ToBackground, ctx: SenderContext): Promise<unknown> {
       if (!ans || typeof ans.html !== "string" || !Array.isArray(ans.inventory)) {
         return { error: (typeof ans?.error === "string" && ans.error) || cap.failed[0]?.error || "Could not capture page.", code: "capture" };
       }
+      const activeSecrets = credentialSecrets(await credentials.hydrateActiveSecrets(originOfUrl(tab.url)));
+      let payload: Record<string, unknown> = ans;
+      if (hasActiveSecrets(activeSecrets)) {
+        payload = {
+          ...ans,
+          html: redactSecrets(ans.html, activeSecrets),
+          inventory: scrubDiagnosticInventory(ans.inventory, activeSecrets),
+        };
+        if (typeof ans.trace === "object" && ans.trace !== null && !Array.isArray(ans.trace)) {
+          const validTrace = validateFillReport(ans.trace);
+          if (validTrace !== null) {
+            payload.trace = scrubFillReportSecrets(validTrace, activeSecrets);
+          } else {
+            const tr = { ...(ans.trace as Record<string, unknown>) };
+            if (Array.isArray(tr.rows)) tr.rows = scrubDiagnosticInventory(tr.rows, activeSecrets);
+            if (typeof tr.error === "object" && tr.error !== null && !Array.isArray(tr.error)) {
+              const er = { ...(tr.error as Record<string, unknown>) };
+              if (typeof er.message === "string") er.message = redactSecrets(er.message, activeSecrets);
+              if (Array.isArray(er.at)) er.at = er.at.filter(a => typeof a !== "string" || !holdsSecret(a, activeSecrets));
+              tr.error = er;
+            }
+            payload.trace = tr;
+          }
+        }
+      }
       let chunks: string[];
-      try { chunks = chunkDiagnosticPayload(JSON.stringify(ans)); } catch (e) {
+      try { chunks = chunkDiagnosticPayload(JSON.stringify(payload)); } catch (e) {
         return { error: e instanceof Error ? e.message : String(e), code: "too_large" };
       }
       const uploadId = `diag_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
@@ -2393,7 +2461,9 @@ async function handle(msg: ToBackground, ctx: SenderContext): Promise<unknown> {
         const enriched = validateFillReport({ ...restReport, ...(attemptId ? { attemptId } : {}), ...(frameTopology ? { frameTopology } : {}) });
         if (enriched !== null) report = enriched;
       }
-      await sendFillReport(report, own, tabHost ?? own);
+      const pageOrigin = originOfUrl(ctx.tabURL) ?? ctx.origin;
+      const activeSecrets = credentialSecrets(await credentials.hydrateActiveSecrets(pageOrigin));
+      await sendFillReport(report, own, tabHost ?? own, undefined, activeSecrets);
       return { ok: true };
     }
     case "exportFillReports": {
