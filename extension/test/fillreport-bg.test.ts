@@ -2,14 +2,18 @@
 // sender, what it sends the Mac app and how it counts what it could not deliver. Its own harness: the background
 // registers its listener once per load.
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { createStore, type SessionArea } from "../src/store";
+import { DISABLED_HOSTS_CACHE_KEY, FILL_REPORT_QUEUE_KEY, VaultLockedError, createStore, type SessionArea } from "../src/store";
 import { type FillReport, validateFillReport } from "../src/fillreportwire";
 import { createPortTransport, type NativePort } from "../src/nativeport";
 
 type Listener = (msg: unknown, sender: object, sendResponse: (r?: unknown) => void) => boolean;
+type TabUpdatedListener = (tabId: number, info: { url?: string; status?: string }) => void;
+type TabRemovedListener = (tabId: number) => void;
 const g = globalThis as Record<string, unknown>;
 const saved = { chrome: g.chrome, browser: g.browser };
 let listener: Listener | undefined;
+let onUpdatedListeners: TabUpdatedListener[] = [];
+let onRemovedListeners: TabRemovedListener[] = [];
 const EXT = "chrome-extension://testextensionidxxxxxxxxxxxxxxxx/";
 let local: Record<string, unknown> = {};
 let nativeSent: Array<Record<string, unknown>> = [];
@@ -69,8 +73,8 @@ beforeAll(async () => {
       },
     },
     tabs: {
-      onUpdated: on,
-      onRemoved: on,
+      onUpdated: { addListener(cb: TabUpdatedListener) { onUpdatedListeners.push(cb); } },
+      onRemoved: { addListener(cb: TabRemovedListener) { onRemovedListeners.push(cb); } },
       query: async () => [],
       get: async (id: number) => { const t = tabsById.find(x => x.id === id); if (!t) throw new Error("No tab"); return t; },
       sendMessage: async (tabId: number, _msg: unknown, opts?: { frameId?: number }) => tabReply(tabId, opts?.frameId ?? 0),
@@ -92,7 +96,9 @@ afterAll(async () => {
 beforeEach(async () => {
   hostGone = false;
   nativeSent = []; tabsById = []; disabledHosts = []; reportReply = () => ({ ok: true }); tabReply = () => undefined;
+  delete local[FILL_REPORT_QUEUE_KEY];
   delete session["vaniFillReportsDropped"];
+  delete session["vani.tabAttemptIds"];
   similarReply = () => ({ ...SIM_OK, timing: { ms: 420, via: "oneshot" } });
   await (await import("../src/background.ts?fillreport-bg")).similarCache.clear();
 });
@@ -171,10 +177,69 @@ describe("fillReport message", () => {
     expect(session["vaniFillReportsDropped"]).toBeUndefined();
   });
 
-  test("sendFillReport fails closed when loadBank throws: sends nothing and does not increment the drop counter", async () => {
-    // Establish Mac-app home first so an outage rejects loadBank() instead of falling back to browser storage.
+  test("sendFillReport buffers allowed reports while hostGone is true and replays them in FIFO order on reconnect", async () => {
+    // Establish Mac-app home and populate the local disabledHosts mirror.
     await ask({ type: "getBank", fresh: true }, {});
-    // Trigger an outage: the fresh read of the disabled list fails.
+    expect(local[DISABLED_HOSTS_CACHE_KEY]).toEqual([]);
+
+    // Trigger an outage: bank reads fail, so sendFillReport falls back to the local disabledHosts mirror.
+    hostGone = true;
+    await ask({ type: "getBank", fresh: true }, {});
+    nativeSent = [];
+
+    const noBankReport: FillReport = {
+      ...report,
+      v: 2,
+      exit: "no_bank",
+      filled: 0,
+      rows: [],
+    };
+    const secondOffline: FillReport = {
+      ...report,
+      v: 2,
+      trigger: "step",
+      exit: "done",
+    };
+
+    expect(await ask({ type: "fillReport", report: noBankReport }, top)).toEqual({ ok: true });
+    expect(await ask({ type: "fillReport", report: secondOffline }, top)).toEqual({ ok: true });
+    await settle();
+    expect(reports()).toHaveLength(0);
+    expect(session["vaniFillReportsDropped"]).toBeUndefined();
+    expect(Array.isArray(local[FILL_REPORT_QUEUE_KEY])).toBe(true);
+    expect((local[FILL_REPORT_QUEUE_KEY] as unknown[])).toHaveLength(2);
+
+    // Once the Mac app recovers, reconnect drains the buffered reports in FIFO order before a new report.
+    hostGone = false;
+    const onlineReport: FillReport = { ...report, v: 2, trigger: "submit", rows: [] };
+    expect(await ask({ type: "fillReport", report: onlineReport }, top)).toEqual({ ok: true });
+    await until(() => reports().length === 3);
+    await settle();
+    expect(reports()).toHaveLength(3);
+    expect(reports().map(r => (r.report as FillReport).exit)).toEqual(["no_bank", "done", "done"]);
+    expect(reports().map(r => (r.report as FillReport).trigger)).toEqual(["fill", "step", "submit"]);
+    expect(reports()[0]!.meta).toMatchObject({ dropped: 0 });
+  });
+
+  test("sendFillReport fails closed offline when no disabledHosts mirror has ever been written", async () => {
+    await ask({ type: "getBank", fresh: true }, {});
+    hostGone = true;
+    await ask({ type: "getBank", fresh: true }, {});
+    delete local[DISABLED_HOSTS_CACHE_KEY];
+    nativeSent = [];
+
+    expect(await ask({ type: "fillReport", report }, top)).toEqual({ ok: true });
+    await settle();
+    expect(reports()).toHaveLength(0);
+    expect(local[FILL_REPORT_QUEUE_KEY]).toBeUndefined();
+    expect(session["vaniFillReportsDropped"]).toBeUndefined();
+  });
+
+  test("offline report for a host in the cached disabledHosts list drops silently", async () => {
+    disabledHosts = ["JOBS.example."];
+    await ask({ type: "getBank", fresh: true }, {});
+    expect(local[DISABLED_HOSTS_CACHE_KEY]).toEqual(["jobs.example"]);
+
     hostGone = true;
     await ask({ type: "getBank", fresh: true }, {});
     nativeSent = [];
@@ -182,14 +247,68 @@ describe("fillReport message", () => {
     expect(await ask({ type: "fillReport", report }, top)).toEqual({ ok: true });
     await settle();
     expect(reports()).toHaveLength(0);
+    expect(local[FILL_REPORT_QUEUE_KEY]).toBeUndefined();
     expect(session["vaniFillReportsDropped"]).toBeUndefined();
+  });
 
-    // Once the Mac app recovers, the next accepted fillReport does not count the unreadable-bank report as dropped.
-    hostGone = false;
+  test("report buffered during outage for a host disabled in the Mac app meanwhile is discarded at drain time", async () => {
+    disabledHosts = [];
+    await ask({ type: "getBank", fresh: true }, {});
+
+    hostGone = true;
+    await ask({ type: "getBank", fresh: true }, {});
+    nativeSent = [];
+
+    const allowedSite = { tab: { id: 9, url: "https://allowed.example/apply" }, frameId: 0, url: "https://allowed.example/apply" };
     expect(await ask({ type: "fillReport", report }, top)).toEqual({ ok: true });
+    expect(await ask({ type: "fillReport", report }, sub)).toEqual({ ok: true });
+    expect(await ask({ type: "fillReport", report }, allowedSite)).toEqual({ ok: true });
+    await settle();
+    expect((local[FILL_REPORT_QUEUE_KEY] as unknown[])).toHaveLength(3);
+
+    // During the outage, the owner disabled jobs.example and top.example in the Mac app.
+    disabledHosts = ["jobs.example", "top.example"];
+    hostGone = false;
+    await ask({ type: "getBank", fresh: true }, {});
     await until(() => reports().length === 1);
     await settle();
-    expect(reports()[0]!.meta).toMatchObject({ dropped: 0 });
+
+    // Only allowed.example was transmitted; disabled hosts were discarded without bumping dropped.
+    expect(reports()).toHaveLength(1);
+    expect(reports()[0]!.meta).toMatchObject({ host: "allowed.example", topHost: "allowed.example", dropped: 0 });
+    expect(local[FILL_REPORT_QUEUE_KEY]).toBeUndefined();
+    expect(local[DISABLED_HOSTS_CACHE_KEY]).toEqual(["jobs.example", "top.example"]);
+  });
+
+  test("browser-only locked encrypted vault buffers allowed fill reports via mirror and exports JSONL", async () => {
+    // Switch to browser-only mode for this test, enable encrypted vault, then lock it.
+    await ask({ type: "resetHome" }, {});
+    hostGone = true;
+    try {
+      await ask({ type: "setSettings", settings: { disabledHosts: ["blocked.example"] } }, {});
+      expect(local[DISABLED_HOSTS_CACHE_KEY]).toEqual(["blocked.example"]);
+      expect(await ask({ type: "vaultEnable", passphrase: "correct horse battery staple" }, {})).toMatchObject({ ok: true });
+      expect(await ask({ type: "vaultLock" }, {})).toMatchObject({ ok: true });
+
+      const blocked = { tab: { id: 12, url: "https://blocked.example/apply" }, frameId: 0, url: "https://blocked.example/apply" };
+      expect(await ask({ type: "fillReport", report }, blocked)).toEqual({ ok: true });
+      expect(await ask({ type: "fillReport", report }, top)).toEqual({ ok: true });
+      await settle();
+
+      const exported = (await ask({ type: "exportFillReports" }, {})) as { jsonl: string; count: number };
+      expect(exported.count).toBe(1);
+      const parsed = JSON.parse(exported.jsonl.trim()) as { host: string; topHost: string; source: string; report: FillReport };
+      expect(parsed.source).toBe("browser");
+      expect(parsed.host).toBe("jobs.example");
+      expect(parsed.topHost).toBe("jobs.example");
+      expect(parsed.report).toEqual(report);
+    } finally {
+      delete local[FILL_REPORT_QUEUE_KEY];
+      await ask({ type: "clearLocal", includeVault: true }, {});
+      expect(local[DISABLED_HOSTS_CACHE_KEY]).toBeUndefined();
+      hostGone = false;
+      await ask({ type: "getBank", fresh: true }, {});
+    }
   });
 
   test("sendFillReport counts an allowed report the Mac app refused and reports the count once recovered", async () => {
@@ -595,6 +714,98 @@ describe("logFillReport", () => {
     expect(ids[0]).not.toBe("forged-by-page");
     expect(ids[1]).toBe(ids[0]);
     expect(ids[2]).toBe(ids[0]);
+  });
+
+  test("tabAttemptIds persists in chrome.storage.session across MV3 service worker restarts and clears on cross-origin nav or tab removal", async () => {
+    const v2Step: FillReport = { ...report, v: 2, trigger: "step", attemptId: "forged-after-restart" };
+    const v2Submit: FillReport = { ...report, v: 2, trigger: "submit", rows: [] };
+    tabsById = [{ id: 77, url: "https://jobs.example/apply/step1" }];
+    tabReply = () => ({ filled: 1, skipped: 0, total: 1 });
+    await ask({ type: "fillRun", tabId: 77 }, {});
+
+    const storedBefore = session["vani.tabAttemptIds"] as Record<string, { id: string; origin?: string; at: number }>;
+    expect(storedBefore?.["77"]?.id).toBeTruthy();
+    const originalAttemptId = storedBefore["77"]!.id;
+    expect(storedBefore["77"]!.origin).toBe("https://jobs.example");
+
+    // Simulate MV3 service worker restart by loading a fresh background.ts instance sharing chrome.storage.session.
+    const prevListener = listener;
+    const prevUpdated = [...onUpdatedListeners];
+    const prevRemoved = [...onRemovedListeners];
+    onUpdatedListeners = [];
+    onRemovedListeners = [];
+    try {
+      await import("../src/background.ts?fillreport-bg-restart");
+      const restartedUpdated = onUpdatedListeners[0]!;
+      const restartedRemoved = onRemovedListeners[0]!;
+
+      // Same-origin navigation preserves the persisted attemptId.
+      restartedUpdated(77, { url: "https://jobs.example/apply/step2" });
+      await settle();
+
+      const stepSender = { tab: { id: 77, url: "https://jobs.example/apply/step2" }, frameId: 0, url: "https://jobs.example/apply/step2" };
+      expect(await ask({ type: "fillReport", report: v2Step }, stepSender)).toEqual({ ok: true });
+      expect(await ask({ type: "fillReport", report: v2Submit }, stepSender)).toEqual({ ok: true });
+      // Background-originated submit report also picks up the persisted attemptId.
+      expect(await ask({ type: "submitPage", armed: false, tabId: 77 }, {})).toMatchObject({ sent: false, code: "off" });
+      await until(() => reports().length === 3);
+      for (const sent of reports()) {
+        expect((sent.report as FillReport).attemptId).toBe(originalAttemptId);
+      }
+
+      // Cross-origin navigation clears the persisted attemptId from chrome.storage.session.
+      restartedUpdated(77, { url: "https://other.example/home" });
+      await until(() => !((session["vani.tabAttemptIds"] as Record<string, unknown>)?.["77"]));
+      expect((session["vani.tabAttemptIds"] as Record<string, unknown>)["77"]).toBeUndefined();
+
+      // Re-issue on tab 78 and verify tab removal clears it from chrome.storage.session.
+      tabsById = [{ id: 78, url: "https://jobs.example/apply" }];
+      await ask({ type: "fillRun", tabId: 78 }, {});
+      expect((session["vani.tabAttemptIds"] as Record<string, { id: string }>)["78"]?.id).toBeTruthy();
+      restartedRemoved(78);
+      await until(() => !((session["vani.tabAttemptIds"] as Record<string, unknown>)?.["78"]));
+      expect((session["vani.tabAttemptIds"] as Record<string, unknown>)["78"]).toBeUndefined();
+    } finally {
+      listener = prevListener;
+      onUpdatedListeners = prevUpdated;
+      onRemovedListeners = prevRemoved;
+    }
+  });
+
+  test("store mirrors normalized disabledHosts on loadSnapshot, updateBank, replaceBank and clears on clearLocal", async () => {
+    let hostDisabled = [" Jobs.Example. ", "jobs.example", "ATS.Example"];
+    const m = mac(x => {
+      if (x.op === "get") return { rev: 1, bank: { version: 1, answers: {}, settings: { captureSelfId: false, disabledHosts: hostDisabled } } };
+      if (x.op === "put") {
+        const b = x.bank as { settings: { disabledHosts: string[] } };
+        hostDisabled = b.settings.disabledHosts;
+        return { ok: true, rev: 2 };
+      }
+      return ok(x);
+    });
+    expect(await m.store.loadCachedDisabledHosts()).toBeNull();
+    await m.store.loadSnapshot();
+    expect(m.localData[DISABLED_HOSTS_CACHE_KEY]).toEqual(["jobs.example", "ats.example"]);
+    expect(await m.store.loadCachedDisabledHosts()).toEqual(["jobs.example", "ats.example"]);
+
+    await m.store.updateBank(b => ({ ...b, settings: { ...b.settings, disabledHosts: ["Updated.Example."] } }));
+    expect(m.localData[DISABLED_HOSTS_CACHE_KEY]).toEqual(["updated.example"]);
+
+    await m.store.replaceBank({ version: 1, answers: {}, settings: { captureSelfId: false, disabledHosts: ["Replaced.Example"] } });
+    expect(m.localData[DISABLED_HOSTS_CACHE_KEY]).toEqual(["replaced.example"]);
+
+    await m.store.clearLocal();
+    expect(m.localData[DISABLED_HOSTS_CACHE_KEY]).toBeUndefined();
+    expect(await m.store.loadCachedDisabledHosts()).toBeNull();
+  });
+
+  test("store browser-only locked encrypted vault rejects loadBank with VaultLockedError while keeping disabledHosts mirror readable", async () => {
+    const m = mac(() => { throw new Error("no host"); });
+    await m.store.updateBank(b => ({ ...b, settings: { ...b.settings, disabledHosts: ["Blocked.Example"] } }));
+    await m.store.enableVault("strong passphrase for test");
+    await m.store.lockVault();
+    await expect(m.store.loadBank()).rejects.toThrow(VaultLockedError);
+    expect(await m.store.loadCachedDisabledHosts()).toEqual(["blocked.example"]);
   });
 });
 

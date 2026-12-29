@@ -3,7 +3,7 @@
 import { createLock } from "./guards";
 import { chunkDiagnosticPayload } from "./diagcapture";
 import { type Answer, type Bank, emptyBank, ownAnswer } from "./types";
-import { BASICS_HOST, type CaptureResult, MAX_OPTIONS, MAX_VALUE_CHARS, hostDisabled, mergeCapture, mergeCaptureDelta, parseBank } from "./bank";
+import { BASICS_HOST, type CaptureResult, MAX_OPTIONS, MAX_VALUE_CHARS, hostDisabled, hostInDisabledList, mergeCapture, mergeCaptureDelta, parseBank } from "./bank";
 import {
   BankUnreachableError,
   VaultDecryptionError,
@@ -14,6 +14,7 @@ import {
   lockVault,
   clearLocal,
   exportFillReportsJsonl,
+  loadCachedDisabledHosts,
   logActivity,
   logFillReport,
   loadBank,
@@ -125,37 +126,77 @@ function bgReport(
   return validateFillReport(raw);
 }
 
-/** Opaque correlation id per tab issued on fillRun; cleared on tab close or cross-origin navigation. */
-const tabAttemptIds = new Map<number, { id: string; origin?: string }>();
+/** Opaque correlation id per tab issued on fillRun; persisted in chrome.storage.session, cleared on tab close or cross-origin navigation. */
+const TAB_ATTEMPT_KEY = "vani.tabAttemptIds";
 const MAX_TAB_ATTEMPTS = 128;
 
-function setTabAttemptId(tabId: number, id: string, origin?: string): void {
-  tabAttemptIds.delete(tabId);
-  tabAttemptIds.set(tabId, { id, origin });
-  if (tabAttemptIds.size > MAX_TAB_ATTEMPTS) {
-    const oldest = tabAttemptIds.keys().next().value;
-    if (oldest !== undefined) tabAttemptIds.delete(oldest);
-  }
+interface TabAttemptEntry {
+  id: string;
+  origin?: string;
+  at: number;
 }
 
-function getTabAttemptId(tabId: number | undefined): string | undefined {
-  return tabId === undefined ? undefined : tabAttemptIds.get(tabId)?.id;
+let lastAttemptAt = 0;
+
+async function setTabAttemptId(tabId: number, id: string, origin?: string): Promise<void> {
+  const at = Math.max(Date.now(), ++lastAttemptAt);
+  const entry: TabAttemptEntry = origin ? { id, origin, at } : { id, at };
+  await tabAttemptStore.withLock(async io => {
+    const all = await io.read();
+    all[String(tabId)] = entry;
+    await io.write(all);
+  });
+}
+
+async function getTabAttemptId(tabId: number | undefined): Promise<string | undefined> {
+  if (tabId === undefined) return undefined;
+  return (await tabAttemptStore.get(String(tabId)))?.id;
+}
+
+async function clearTabAttemptId(tabId: number): Promise<void> {
+  await tabAttemptStore.withLock(async io => {
+    const all = await io.read();
+    if (!(String(tabId) in all)) return;
+    delete all[String(tabId)];
+    await io.write(all);
+  });
+}
+
+async function clearTabAttemptIdIfOriginMismatch(tabId: number, nextOrigin: string): Promise<void> {
+  await tabAttemptStore.withLock(async io => {
+    const all = await io.read();
+    const prev = all[String(tabId)];
+    if (!prev?.origin || prev.origin === nextOrigin) return;
+    delete all[String(tabId)];
+    await io.write(all);
+  });
+}
+
+/**
+ * Resolve disabledHosts for fill-report gating: reads the memoized bank when online, falling back to the
+ * local chrome.storage.local mirror only on BankUnreachableError (including TransportError) or VaultLockedError.
+ * Returns null (fail closed) on any other error or when no mirror has ever been written on this install.
+ */
+async function resolveDisabledHostsForReport(): Promise<readonly string[] | null> {
+  try {
+    return (await loadBank()).settings.disabledHosts;
+  } catch (e) {
+    if (e instanceof BankUnreachableError || e instanceof VaultLockedError) {
+      return await loadCachedDisabledHosts();
+    }
+    return null;
+  }
 }
 
 /**
  * Report a validated fill report for hosts the browser named (never the page). Dropped silently, nothing sent, when the
- * owner turned Vani off for any of those hosts or the bank that says so cannot be read. The Mac app call is not awaited.
- * `held` is a bank the caller already read fresh for this same burst (reportSilentFrames); otherwise it is read fresh here.
+ * owner turned Vani off for any of those hosts or neither the bank nor a local disabled-hosts mirror can be read.
+ * `heldDisabled` is a disabledHosts list the caller already resolved for this same burst (reportSilentFrames).
  */
-async function sendFillReport(report: FillReport, host: string, topHost: string, held?: Bank): Promise<void> {
-  if (held === undefined) {
-    try {
-      held = await loadBank({ fresh: true }); // the owner's disabled list as it is now, as capture reads it
-    } catch {
-      return;
-    }
-  }
-  if ([host, topHost].some(h => hostDisabled(held, h))) return;
+async function sendFillReport(report: FillReport, host: string, topHost: string, heldDisabled?: readonly string[]): Promise<void> {
+  const disabled = heldDisabled ?? await resolveDisabledHostsForReport();
+  if (disabled === null) return;
+  if ([host, topHost].some(h => hostInDisabledList(disabled, h))) return;
   const meta = validateFillReportMeta({ host, topHost, version: chrome.runtime.getManifest().version, build: BUILD, dropped: 0 });
   if (meta === null) return;
   const { dropped: _dropped, ...rest } = meta;
@@ -179,7 +220,7 @@ async function emitBackgroundSubmitReport(
     if (!h) return;
     const topHost = th ?? h;
     if (submit.confirmMs !== undefined) submit.confirmMs = Math.min(MAX_MS, Math.max(0, submit.confirmMs | 0));
-    const report = bgReport("submit", exit, rows, h, topHost, submit, getTabAttemptId(tabId));
+    const report = bgReport("submit", exit, rows, h, topHost, submit, await getTabAttemptId(tabId));
     if (report) await sendFillReport(report, h, topHost);
   } catch { /* a report is never worth failing a submit */ }
 }
@@ -590,6 +631,19 @@ const tabJobStore = createSessionMapStore<TabJobEntry<TabJobResult>>({
     return entry && isFoundJobReply(entry.result) ? entry : null;
   },
   sortKey: e => e.expires,
+});
+
+const tabAttemptStore = createSessionMapStore<TabAttemptEntry>({
+  store: chromeSessionBacking<TabAttemptEntry>(TAB_ATTEMPT_KEY),
+  maxEntries: MAX_TAB_ATTEMPTS,
+  sanitize: raw => {
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
+    const r = raw as Record<string, unknown>;
+    if (typeof r.id !== "string" || r.id === "" || typeof r.at !== "number" || !Number.isFinite(r.at)) return null;
+    const origin = typeof r.origin === "string" && r.origin !== "" ? r.origin : undefined;
+    return origin ? { id: r.id, origin, at: r.at } : { id: r.id, at: r.at };
+  },
+  sortKey: e => e.at,
 });
 
 const tabJobResolver = createTabJobResolver({
@@ -1424,14 +1478,10 @@ async function reportSilentFrames(tabId: number, failed: FanOut<FillReply>["fail
       if (ids.length === pages.length) frameHosts = new Map(ids.map((id, i) => [id, hostOfURL(pages[i]) ?? ""]));
     } catch { /* fall back to the tab's URL */ }
     let tabHost: string | null | undefined;
-    // One fresh read of the disabled list for the whole burst (up to MAX_FRAME_REPORTS reports), not one per frame.
-    // Unreadable: send nothing, as sendFillReport does.
-    let held: Bank;
-    try {
-      held = await loadBank({ fresh: true });
-    } catch {
-      return;
-    }
+    // One lookup of the disabled list for the whole burst (up to MAX_FRAME_REPORTS reports), not one per frame.
+    // Unreadable without a mirror: send nothing, as sendFillReport does.
+    const disabled = await resolveDisabledHostsForReport();
+    if (disabled === null) return;
     for (const f of failed.slice(0, MAX_FRAME_REPORTS)) {
       if (tabHost === undefined) {
         try { tabHost = hostOfURL((await chrome.tabs.get(tabId)).url); } catch { tabHost = null; }
@@ -1440,7 +1490,7 @@ async function reportSilentFrames(tabId: number, failed: FanOut<FillReply>["fail
       if (!host) continue;
       const topHost = tabHost || host;
       const report = bgReport("frames", timedOutSet.has(f.frameId) || /no answer in/.test(f.error) ? "timeout" : "done", [FRAME_NO_ANSWER_ROW], host, topHost, undefined, attemptId);
-      if (report !== null) await sendFillReport(report, host, topHost, held);
+      if (report !== null) await sendFillReport(report, host, topHost, disabled);
     }
   } catch { /* a report is never worth failing a fill */ }
 }
@@ -1557,7 +1607,7 @@ async function runTabFill(tabId: number, msg: FillMessage, timeoutMs?: number, r
   }
   const { fillId } = claimed;
   const tabOrigin = await namedTab(tabId).then(t => originOfURL(t?.url), () => undefined);
-  setTabAttemptId(tabId, fillId, tabOrigin ?? undefined);
+  await setTabAttemptId(tabId, fillId, tabOrigin ?? undefined);
   try {
     return await dispatchFill(tabId, fillId, msg, timeoutMs, reopenFrame);
   } catch (e) {
@@ -1618,9 +1668,8 @@ async function askTopToShow(tabId: number): Promise<boolean> {
 chrome.tabs.onUpdated.addListener((tabId, info) => {
   // Clear an unconfirmed submit lock when the applicant navigates to a different posting.
   if (typeof info.url === "string" && info.url !== "") {
-    const prevAttempt = tabAttemptIds.get(tabId);
     const nextOrigin = originOfURL(info.url);
-    if (prevAttempt?.origin && nextOrigin && prevAttempt.origin !== nextOrigin) tabAttemptIds.delete(tabId);
+    if (nextOrigin) void clearTabAttemptIdIfOriginMismatch(tabId, nextOrigin);
     const nextKey = postingKey(info.url);
     void submitTracker.get(tabId).then(rec => {
       const recKey = rec?.appKey ?? (rec ? postingKey(rec.tabURL ?? rec.url) : null);
@@ -1678,7 +1727,7 @@ chrome.tabs.onRemoved.addListener(tabId => {
   const waiter = pendingSubmitWaiters.get(tabId);
   if (waiter) { pendingSubmitWaiters.delete(tabId); waiter.onRemoved(); }
   noFieldsTabs.delete(tabId);
-  tabAttemptIds.delete(tabId);
+  void clearTabAttemptId(tabId);
   void applied.dismiss(tabId);
   void frameRegistry.forget(tabId);
   void deferredBoot.forget(tabId);
@@ -2376,7 +2425,7 @@ async function handle(msg: ToBackground, ctx: SenderContext): Promise<unknown> {
       if (own === undefined) return { error: "fill report refused: the page's host could not be determined", code: "bad_request" };
       if (report.v === 2) {
         const { attemptId: _pageAttempt, ...restReport } = report;
-        const attemptId = getTabAttemptId(ctx.tabId);
+        const attemptId = await getTabAttemptId(ctx.tabId);
         let frameTopology = report.frameTopology;
         if (report.trigger === "fill" && ctx.tabId !== undefined) {
           try {

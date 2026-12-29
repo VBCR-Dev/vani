@@ -59,10 +59,15 @@ export function normalizeHost(h: string): string {
   return h.trim().toLowerCase().replace(/\.+$/, "");
 }
 
+/** Whether `host` matches any entry in `disabledHosts` under normalisation. An empty host matches nothing. */
+export function hostInDisabledList(disabledHosts: readonly string[], host: string): boolean {
+  const want = normalizeHost(host);
+  return want !== "" && disabledHosts.some(h => normalizeHost(h) === want);
+}
+
 /** Whether capture is turned off for `host`. An empty host matches nothing. */
 export function hostDisabled(bank: Bank, host: string): boolean {
-  const want = normalizeHost(host);
-  return want !== "" && bank.settings.disabledHosts.some(h => normalizeHost(h) === want);
+  return hostInDisabledList(bank.settings.disabledHosts, host);
 }
 
 /**

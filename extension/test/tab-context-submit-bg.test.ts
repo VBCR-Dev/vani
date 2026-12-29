@@ -1266,6 +1266,7 @@ describe("submit telemetry in background", () => {
     const elapsed = performance.now() - t0;
     expect(res).toMatchObject({ sent: false, code: "off" });
     expect(elapsed).toBeLessThan(150);
+    await new Promise(r => setTimeout(r, 350));
   });
 
   test("background submit reports classify portal from host first, then topHost, falling back to other", async () => {
