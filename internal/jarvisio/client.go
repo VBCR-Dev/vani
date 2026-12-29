@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -63,13 +64,18 @@ func Unavailable(err error) bool {
 	return errors.As(err, &e) && e.Code == CodeUnavailable
 }
 
-// Client runs one `jarvis serve` process per call.
+// Client connects to a persistent `jarvis serve --listen` Unix socket when
+// Socket is configured, falling back to spawning one `jarvis serve` stdio
+// process per call when Socket is unset or unavailable.
 type Client struct {
 	// Binary is the jarvis executable. Root is the product root that holds
 	// profiles/vani.json. Bank defaults to <Root>/build/jarvis-bank.
+	// Socket, when set, is the absolute path to an existing `jarvis serve --listen`
+	// Unix domain socket.
 	Binary  string
 	Root    string
 	Bank    string
+	Socket  string
 	Timeout time.Duration
 }
 
@@ -166,6 +172,100 @@ func (c Client) call(ctx context.Context, op string, params any, dest any, secre
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	rawParams, err := json.Marshal(params)
+	if err != nil {
+		return &Error{Code: CodeBadRequest, Message: "could not encode the request"}
+	}
+	if c.Socket != "" {
+		err, fallback := c.callSocket(ctx, op, rawParams, dest, secret)
+		if err == nil || !fallback {
+			return err
+		}
+		if c.Binary == "" || c.Root == "" {
+			return err
+		}
+	}
+	return c.callStdio(ctx, op, rawParams, dest, secret)
+}
+
+func (c Client) callSocket(ctx context.Context, op string, rawParams json.RawMessage, dest any, secret string) (error, bool) {
+	if !filepath.IsAbs(c.Socket) || strings.ContainsRune(c.Socket, '\x00') {
+		return &Error{Code: CodeUnavailable, Message: "jarvis socket must be an absolute path"}, true
+	}
+	sockPath := filepath.Clean(c.Socket)
+	info, err := os.Lstat(sockPath)
+	if err != nil || info.Mode()&os.ModeSocket == 0 {
+		return &Error{Code: CodeUnavailable, Message: "jarvis serve socket is unavailable"}, true
+	}
+	ctx, cancel := context.WithTimeout(ctx, c.timeout())
+	defer cancel()
+
+	helloParams, _ := json.Marshal(map[string]any{"protocol": 1, "host": "vani"})
+	for attempt := 0; ; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return &Error{Code: CodeUnavailable, Message: "jarvis serve did not answer"}, true
+		}
+		dialer := net.Dialer{Timeout: c.timeout()}
+		conn, err := dialer.DialContext(ctx, "unix", sockPath)
+		if err != nil {
+			return &Error{Code: CodeUnavailable, Message: "jarvis serve socket is unavailable"}, true
+		}
+		if dl, ok := ctx.Deadline(); ok {
+			_ = conn.SetDeadline(dl)
+		}
+		enc := json.NewEncoder(conn)
+		writeErr := enc.Encode(request{ID: "h", Op: "hello", Params: helloParams})
+		if writeErr == nil {
+			writeErr = enc.Encode(request{ID: "c", Op: op, Params: rawParams})
+		}
+		dec := json.NewDecoder(io.LimitReader(conn, maxReplyBytes))
+		var hello, call response
+		if err := dec.Decode(&hello); err != nil || hello.ID != "h" {
+			_ = conn.Close()
+			if writeErr != nil {
+				return &Error{Code: CodeUnavailable, Message: "jarvis serve socket is unavailable"}, true
+			}
+			return &Error{Code: CodeUnavailable, Message: "jarvis serve did not answer"}, true
+		}
+		if !hello.OK {
+			_ = conn.Close()
+			if hello.Error != nil && hello.Error.Code == "E_CONTROLLER_BUSY" && attempt < 20 {
+				select {
+				case <-ctx.Done():
+					return &Error{Code: CodeUnavailable, Message: "jarvis serve did not answer"}, true
+				case <-time.After(50 * time.Millisecond):
+					continue
+				}
+			}
+			return jarvisError(hello, secret), false
+		}
+		if err := dec.Decode(&call); err != nil || call.ID != "c" {
+			_ = conn.Close()
+			return &Error{Code: CodeUnavailable, Message: "jarvis serve did not answer"}, true
+		}
+		_ = conn.Close()
+		if !call.OK {
+			if call.Error != nil && call.Error.Code == "E_CONTROLLER_BUSY" && attempt < 20 {
+				select {
+				case <-ctx.Done():
+					return &Error{Code: CodeUnavailable, Message: "jarvis serve did not answer"}, true
+				case <-time.After(50 * time.Millisecond):
+					continue
+				}
+			}
+			return jarvisError(call, secret), false
+		}
+		if dest == nil {
+			return nil, false
+		}
+		if err := json.Unmarshal(call.Result, dest); err != nil {
+			return &Error{Code: CodeBadRequest, Message: "jarvis reply could not be decoded"}, false
+		}
+		return nil, false
+	}
+}
+
+func (c Client) callStdio(ctx context.Context, op string, rawParams json.RawMessage, dest any, secret string) error {
 	if c.Binary == "" || c.Root == "" {
 		return &Error{Code: CodeUnavailable, Message: "jarvis serve is not configured"}
 	}
@@ -175,10 +275,6 @@ func (c Client) call(ctx context.Context, op string, params any, dest any, secre
 	info, err := os.Lstat(c.Binary)
 	if err != nil || !info.Mode().IsRegular() {
 		return &Error{Code: CodeUnavailable, Message: "jarvis executable is missing"}
-	}
-	rawParams, err := json.Marshal(params)
-	if err != nil {
-		return &Error{Code: CodeBadRequest, Message: "could not encode the request"}
 	}
 	ctx, cancel := context.WithTimeout(ctx, c.timeout())
 	defer cancel()
