@@ -117,6 +117,9 @@ impl ResumeStudioWindow {
         let unsaved = editor.downgrade();
         let is_unsaved = move |cx: &App| unsaved.upgrade().and_then(|e| e.read(cx).unsaved_job(cx));
         StudioWindows::register(&key, is_unsaved, cx);
+        let keeps = editor.downgrade();
+        let gone = |_: anyhow::Error| Completion::ready(());
+        StudioWindows::keep(&key, move |cx| keeps.update(cx, ResumeStudioEditor::keep_draft).unwrap_or_else(gone), cx);
         let asked = editor.downgrade();
         // An editor that is gone has nothing to lose.
         let may_close = move |cx: &mut App| asked.update(cx, |e, cx| e.request_close(cx)).unwrap_or(true);
@@ -177,9 +180,9 @@ impl ResumeStudioWindow {
     fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.retitle(window, cx);
         let editor = self.editor.read(cx);
-        let (is_dirty, pending) = (editor.is_dirty(), editor.pending());
+        let (unsaved, pending) = (editor.is_unsaved(), editor.pending());
         let (wants_redraft, approved) = (editor.is_redraft_open(), editor.close_approved());
-        window.set_window_edited(is_dirty);
+        window.set_window_edited(unsaved);
         if self.asking.map(|(asked, _)| asked) != pending {
             if let Some((_, dialog)) = self.asking.take() {
                 window.close_dialog_by_id(dialog, cx);
@@ -226,6 +229,15 @@ fn ask(pending: Pending, editor: &Entity<ResumeStudioEditor>, window: &mut Windo
         Pending::SwitchTo(v) => format!("Show v{v} and discard your edits?"),
     };
     let editor = editor.clone();
+    let can_keep = pending == Pending::Close && editor.read(cx).can_keep(cx);
+    let title = if can_keep { "Close this window with edits that were not fitted?".to_owned() } else { title };
+    let message = if can_keep {
+        "Your edits to this page have not been fitted, so they are not saved as a version. Kept, they are here when you \
+         open this job's Resume Studio again. Discarding them cannot be undone."
+    } else {
+        "Your edits to this page have not been fitted, so they are not saved as a version. Discarding them cannot be \
+         undone."
+    };
     window.open_dialog(cx, move |dialog, _, _| {
         let (discarded, escaped) = (editor.clone(), editor.clone());
         let footer = h_flex()
@@ -244,19 +256,26 @@ fn ask(pending: Pending, editor: &Entity<ResumeStudioEditor>, window: &mut Windo
                     .danger()
                     .label("Discard edits")
                     .on_click(on_editor(&discarded, |e, cx| drop(e.confirm_pending(cx)))),
-            );
+            )
+            .when(can_keep, |this| {
+                this.child(
+                    Button::new("studio.discard.close")
+                        .primary()
+                        .label("Close and keep edits")
+                        .on_click(on_editor(&editor, |e, cx| drop(e.close_and_keep(cx)))),
+                )
+            });
         dialog
             .w(px(440.))
             .centered()
             .close_button(false)
             .overlay_closable(false)
-            .child(v_flex().gap_2().child(heading("studio.discard.title", title.clone(), 1).font_headline()).child(
-                Label::new(
-                    "Your edits to this page have not been fitted, so they are not saved as a version. Discarding them \
-                     cannot be undone.",
-                )
-                .id("studio.discard.message"),
-            ))
+            .child(
+                v_flex()
+                    .gap_2()
+                    .child(heading("studio.discard.title", title.clone(), 1).font_headline())
+                    .child(Label::new(message).id("studio.discard.message")),
+            )
             .footer(footer)
             .on_cancel(move |_, _, cx| {
                 escaped.update(cx, |e, cx| e.keep_editing(cx));
@@ -468,8 +487,12 @@ impl ResumeStudioWindow {
         wrap_layout(6.)
             .flex_1()
             .min_h(px(24.))
-            .when(e.is_dirty(), |this| {
-                let help = "Fit saves your edits as a new version.";
+            .when(e.is_unsaved(), |this| {
+                let help = if e.is_kept() {
+                    "Fit saves your edits as a new version. Until then they are kept on this computer."
+                } else {
+                    "Fit saves your edits as a new version."
+                };
                 this.child(chip_with_help("studio.chip.unsaved", "Unsaved edits", SemanticTone::Warning, help, cx))
             })
             .children(e.source_word().map(|s| chip(s, SemanticTone::Neutral, cx)))
@@ -1450,7 +1473,7 @@ pub(crate) fn preview_banner(editor: &Entity<ResumeStudioEditor>, cx: &App) -> O
             .px(px(10.))
             .py(px(6.))
             .child(note(format!("v{} as fitted", pdf.version), cx).id("studio.fitted"))
-            .when(e.is_dirty(), |this| {
+            .when(e.is_unsaved(), |this| {
                 let said = "Your edits are not drawn here. Preview shows them; Fit saves them.";
                 this.child(toned_note(said, SemanticTone::Warning, cx))
             })

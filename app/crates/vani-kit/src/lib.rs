@@ -63,6 +63,7 @@ pub mod preferences;
 pub mod provider_draft;
 pub mod resume_binding;
 pub mod resume_card;
+pub mod resume_draft_store;
 pub mod resume_edit;
 pub mod resume_job;
 pub mod resume_page_key;

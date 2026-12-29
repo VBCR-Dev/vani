@@ -8,7 +8,7 @@ use gpui_kit::TestAppContext;
 use gpui_kit::test::TestWindowExt as _;
 
 use super::*;
-use crate::jobs_fixture::eventually;
+use crate::jobs_fixture::{A, eventually};
 use crate::resume_studio_editor::fixture::{Rig, Setup, Shown, place};
 use crate::resume_studio_editor::redraft_tests::arm_redraft;
 use crate::test_app::TestApp;
@@ -242,7 +242,8 @@ async fn a_refused_fit_is_said_and_marked_on_its_row(cx: &mut TestAppContext) {
 async fn closing_with_edits_asks_and_keep_editing_keeps_them(cx: &mut TestAppContext) {
     let (_app, mut r, mut s) = opened(cx).await;
     r.edit();
-    assert_eq!(cx.update(|cx| StudioWindows::dirty_jobs(cx)), ["Alpha Labs, Platform Engineer"]);
+    cx.update(|cx| StudioWindows::keep_all(std::time::Duration::from_secs(5), cx)).await;
+    assert!(r.drafts().path(A).exists() && cx.update(|cx| StudioWindows::quit_prompt(cx)).is_none());
     let close = |s: &mut Shown| {
         s.act(|window, cx| {
             if StudioWindows::may_close(window, cx) {
@@ -252,16 +253,16 @@ async fn closing_with_edits_asks_and_keep_editing_keeps_them(cx: &mut TestAppCon
     };
     close(&mut s);
     s.says(&[
-        "Close this window and discard your edits?",
-        "Your edits to this page have not been fitted, so they are not saved as a version. Discarding them cannot be \
-         undone.",
+        "Close this window with edits that were not fitted?",
+        "Your edits to this page have not been fitted, so they are not saved as a version. Kept, they are here when you \
+         open this job's Resume Studio again. Discarding them cannot be undone.",
     ]);
     s.click("studio.discard.keep");
-    s.does_not_say(&["discard your edits?"]);
+    s.does_not_say(&["edits that were not fitted?"]);
     assert!(s.is_open() && r.read(ResumeStudioEditor::is_dirty));
     close(&mut s);
     s.act(|window, cx| window.press("escape", cx));
-    s.does_not_say(&["discard your edits?"]);
+    s.does_not_say(&["edits that were not fitted?"]);
     assert!(s.is_open());
     close(&mut s);
     // Enter is Keep editing's: nothing is thrown away by it.
@@ -270,8 +271,29 @@ async fn closing_with_edits_asks_and_keep_editing_keeps_them(cx: &mut TestAppCon
     close(&mut s);
     cx.update_window(s.window, |_, window, cx| window.click("studio.discard.confirm", cx)).unwrap();
     cx.run_until_parked();
+    r.until("the discard", |e, _| e.close_approved()).await;
+    assert!(!s.is_open() && !r.drafts().path(A).exists());
+}
+
+#[gpui_kit::test]
+async fn closing_can_keep_the_edits_for_the_next_window(cx: &mut TestAppContext) {
+    let (_app, mut r, mut s) = opened(cx).await;
+    r.edit();
+    assert!(!r.update(|e, cx| e.request_close(cx)));
+    cx.run_until_parked();
+    cx.update_window(s.window, |_, window, cx| window.click("studio.discard.close", cx)).unwrap();
+    r.until("the close", |e, _| e.close_approved()).await;
+    cx.run_until_parked();
     assert!(!s.is_open());
-    assert!(cx.update(|cx| StudioWindows::dirty_jobs(cx)).is_empty());
+    r.reopen();
+    r.open().await;
+    assert!(r.read(ResumeStudioEditor::is_dirty) && !has(&r, "j3"));
+    // A switch would replace them, so it has no way to keep them.
+    let (_app, mut r, mut s) = opened(cx).await;
+    r.edit();
+    drop(r.update(|e, cx| e.request_switch(2, cx)));
+    s.says(&["Show v2 and discard your edits?"]);
+    assert!(s.find("studio.discard.close").is_none());
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -280,7 +302,7 @@ async fn ctrl_w_closes_a_clean_window_and_asks_in_an_edited_one(cx: &mut TestApp
     let (_app, mut r, mut s) = opened(cx).await;
     r.edit();
     s.act(|window, cx| window.press("ctrl-w", cx));
-    s.says(&["Close this window and discard your edits?"]);
+    s.says(&["Close this window with edits that were not fitted?"]);
     s.click("studio.discard.keep");
     r.update(|e, cx| e.set_included("j3", true, &place("job1"), cx));
     cx.background_executor.advance_clock(std::time::Duration::from_secs(1));

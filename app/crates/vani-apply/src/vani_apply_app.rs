@@ -269,8 +269,8 @@ pub fn open_studio(key: &str, cx: &mut App) {
 
 // MARK: - Quitting
 
-/// Asks once when any Resume Studio window holds edits that were not fitted: they are a draft, never a version, so
-/// quitting would drop them. Then saves the open note drafts, for at most `JobsModel::QUIT_FLUSH_TIMEOUT`. A draft
+/// Keeps the edits of the Resume Studio windows that were not fitted, for the next time their job is opened, and asks
+/// once when any could not be kept: quitting would drop them. Then saves the open note drafts, for at most `JobsModel::QUIT_FLUSH_TIMEOUT`. A draft
 /// that could not be saved is never dropped silently: the owner chooses to stay or to quit without it.
 pub fn quit(cx: &mut App) {
     // A demo's edits are synthetic, and its `quit` must not wait on a question nobody is there to answer.
@@ -306,7 +306,8 @@ fn quit_answered(quits: bool, cx: &mut App) {
 pub fn should_terminate(cx: &mut App) -> TerminateReply {
     let unsaved = demo_mode::root().is_none()
         && !cx.default_global::<Windows>().may_end
-        && (StudioWindows::quit_prompt(cx).is_some()
+        && (StudioWindows::keeps_any(cx)
+            || StudioWindows::quit_prompt(cx).is_some()
             || cx.try_global::<AppModels>().is_some_and(|models| models.jobs.read(cx).has_note_drafts()));
     if !unsaved {
         return TerminateReply::Now;
@@ -316,20 +317,17 @@ pub fn should_terminate(cx: &mut App) -> TerminateReply {
     TerminateReply::Later
 }
 
-/// How long the notes have to be saved when the host asks: it ends the process 5 s after that
+/// How long the notes and the resume edits have to be saved when the host asks: it ends the process 5 s after that
 /// (`appQuitGrace`, cmd/vani/app_host.go).
 const HOST_QUIT_FLUSH_TIMEOUT: Duration = Duration::from_secs(3);
 
-/// Ends the app when the Go host asks for it. The host does not wait for an answer, so nothing is asked: the open note
-/// drafts are saved, and what is lost is said on stderr.
+/// Ends the app when the Go host asks for it. The host does not wait for an answer, so nothing is asked: the resume
+/// edits are kept and the open note drafts saved, and what is lost is said on stderr.
 pub fn quit_with_host(bridge: Arc<Bridge>, cx: &mut App) {
     cx.spawn(async move |cx| {
         bridge.quit_requested().await;
+        let kept = cx.update(|cx| StudioWindows::keep_all(HOST_QUIT_FLUSH_TIMEOUT, cx));
         let flush = cx.update(|cx| {
-            let resumes = StudioWindows::dirty_jobs(cx).len();
-            if resumes > 0 {
-                eprintln!("vani: app: quitting with resume edits that were not fitted, in {resumes} Resume Studio(s)");
-            }
             let jobs = cx.try_global::<AppModels>()?.jobs.clone();
             jobs.update(cx, |jobs, cx| {
                 jobs.has_note_drafts().then(|| jobs.flush_note_drafts(HOST_QUIT_FLUSH_TIMEOUT, cx))
@@ -339,6 +337,11 @@ pub fn quit_with_host(bridge: Arc<Bridge>, cx: &mut App) {
             Some(flush) => flush.await.len(),
             None => 0,
         };
+        kept.await;
+        let resumes = cx.update(|cx| StudioWindows::dirty_jobs(cx).len());
+        if resumes > 0 {
+            eprintln!("vani: app: quitting with resume edits that could not be kept, in {resumes} Resume Studio(s)");
+        }
         if unsaved > 0 {
             eprintln!("vani: app: quitting with {unsaved} note(s) that could not be saved");
         }
@@ -348,6 +351,7 @@ pub fn quit_with_host(bridge: Arc<Bridge>, cx: &mut App) {
 }
 
 async fn may_quit(cx: &mut gpui_kit::AsyncApp) -> bool {
+    cx.update(|cx| StudioWindows::keep_all(JobsModel::QUIT_FLUSH_TIMEOUT, cx)).await;
     if let Some(prompt) = cx.update(|cx| StudioWindows::quit_prompt(cx))
         && !ask(&prompt.title, &prompt.message, &prompt.stay, &prompt.quit, cx).await
     {

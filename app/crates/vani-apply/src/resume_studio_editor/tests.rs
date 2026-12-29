@@ -592,6 +592,233 @@ async fn close_asks_when_there_are_edits_and_never_when_there_are_none(cx: &mut 
     assert!(r.update(|e, cx| e.request_close(cx)));
 }
 
+// MARK: The draft file
+
+const BACK: &str = "Your unsaved edits from last time are back. Fit saves them as a version.";
+
+#[gpui_kit::test]
+async fn edits_outlive_a_window_that_goes_without_a_word(cx: &mut TestAppContext) {
+    let mut r = Rig::new(cx);
+    r.open().await;
+    assert!(r.read(ResumeStudioEditor::is_kept) && !r.drafts().path(A).exists(), "nothing to keep");
+    r.edit();
+    // As it is typed: the last word is in the file, whatever was being written when it came.
+    for lead in ["B", "Bu", "Built"] {
+        set_override(&mut r, ResumeOverrideField::Lead, lead);
+    }
+    r.kept().await;
+    let edited = r.read(|e| e.draft().cloned());
+    assert_eq!(r.drafts().load(A).unwrap().map(|d| (d.from, Some(d.draft))), Some((Some(3), edited.clone())));
+
+    r.reopen();
+    r.open().await;
+    assert_eq!(r.read(|e| e.draft().cloned()), edited, "a bullet that is off keeps its place too");
+    assert!(r.read(ResumeStudioEditor::is_dirty) && r.read(ResumeStudioEditor::is_kept));
+    assert_eq!(r.read(|e| e.notice().map(str::to_owned)).as_deref(), Some(BACK));
+    assert_eq!(r.ask(ResumeStudioEditor::unsaved_job), None, "quitting loses nothing");
+
+    // Discarded edits do not come back.
+    assert!(!r.update(|e, cx| e.request_close(cx)));
+    r.update(|e, cx| e.confirm_pending(cx)).await;
+    assert!(!r.drafts().path(A).exists());
+    r.reopen();
+    r.open().await;
+    assert!(!r.read(ResumeStudioEditor::is_dirty) && r.read(|e| e.notice().is_none()));
+}
+
+#[gpui_kit::test]
+async fn edits_come_back_over_the_version_they_were_made_from(cx: &mut TestAppContext) {
+    let mut r = Rig::new(cx);
+    r.open().await;
+    r.update(|e, cx| e.request_switch(2, cx)).await;
+    r.update(|e, cx| e.set_included("s3", false, &summary(), cx));
+    r.kept().await;
+    let edited = r.read(|e| e.draft().cloned());
+    r.reopen();
+    r.open().await;
+    assert_eq!((r.read(ResumeStudioEditor::shown_version), r.read(|e| e.draft().cloned())), (Some(2), edited.clone()));
+
+    // That version cannot be shown any more: the edits are kept, over the current one.
+    let kept = r.drafts().load(A).unwrap().unwrap();
+    r.f.put("show-v2.fail", "");
+    for code in ["not_found", "damaged", "unsupported"] {
+        r.drafts().save(A, &kept).unwrap();
+        r.f.write("show-v2.json", &json!({"error": "jobs resume: no v2", "code": code}));
+        r.reopen();
+        r.open().await;
+        assert_eq!(r.read(ResumeStudioEditor::shown_version), Some(3), "{code}");
+        assert_eq!(r.read(|e| e.draft().cloned()), edited);
+        let notice = r.read(|e| e.notice().map(str::to_owned)).unwrap();
+        assert!(notice.contains("v2, which they were made from, cannot be shown."), "{notice}");
+        r.kept().await;
+        assert_eq!(r.drafts().load(A).unwrap().unwrap().from, Some(3));
+    }
+
+    // Made from the base, before there was a version.
+    r.drafts().save(A, &ResumeSavedDraft { from: None, ..kept }).unwrap();
+    r.reopen();
+    r.open().await;
+    let notice = r.read(|e| e.notice().map(str::to_owned)).unwrap();
+    assert!(notice.contains("made from your base selection, not from the version shown."), "{notice}");
+}
+
+#[gpui_kit::test]
+async fn a_version_asked_for_before_the_edits_were_read_does_not_get_them(cx: &mut TestAppContext) {
+    let mut r = Rig::new(cx);
+    r.open().await;
+    r.edit();
+    r.kept().await;
+    r.reopen();
+    // As a build of the job that ends while the window opens does.
+    r.update(|e, cx| e.reload(Some(2), true, false, cx)).await;
+    assert_eq!(r.read(ResumeStudioEditor::shown_version), Some(3));
+    assert_eq!(r.read(|e| e.notice().map(str::to_owned)).as_deref(), Some(BACK));
+}
+
+#[gpui_kit::test]
+async fn fitted_edits_do_not_come_back_when_the_window_could_not_reload(cx: &mut TestAppContext) {
+    let mut r = Rig::new(cx);
+    r.open().await;
+    r.edit();
+    r.kept().await;
+    r.f.write("fit.json", &r.saved4(&json!({})));
+    let show = std::fs::read_to_string(r.f.path("show.json")).unwrap();
+    r.fails("show", "timeout", "vani took too long");
+    r.update(|e, cx| e.fit(cx)).await;
+    assert!(r.read(ResumeStudioEditor::is_dirty) && !r.read(ResumeStudioEditor::is_unsaved));
+    assert!(!r.drafts().path(A).exists());
+    assert_eq!(r.ask(ResumeStudioEditor::unsaved_job), None);
+    // An edit after it is unsaved again.
+    r.update(|e, cx| e.set_included("j2", false, &place("job1"), cx));
+    r.kept().await;
+    assert!(r.read(ResumeStudioEditor::is_unsaved) && r.drafts().path(A).exists());
+    r.update(|e, cx| e.set_included("j2", true, &place("job1"), cx));
+    r.kept().await;
+    assert!(r.update(|e, cx| e.request_close(cx)), "nothing to ask");
+    r.f.put("show.json", &show);
+    std::fs::remove_file(r.f.path("show.fail")).unwrap();
+    r.reopen();
+    r.open().await;
+    assert!(!r.read(ResumeStudioEditor::is_dirty));
+}
+
+#[gpui_kit::test]
+async fn edits_fitted_after_their_window_is_gone_do_not_come_back(cx: &mut TestAppContext) {
+    let mut r = Rig::new(cx);
+    r.open().await;
+    r.edit();
+    r.kept().await;
+    r.f.write("fit.json", &r.saved4(&json!({})));
+    let fit = r.update(|e, cx| e.fit(cx));
+    r.reopen();
+    fit.await;
+    assert!(!r.drafts().path(A).exists());
+}
+
+#[gpui_kit::test]
+async fn an_edit_undone_as_the_window_closes_does_not_come_back(cx: &mut TestAppContext) {
+    let mut r = Rig::new(cx);
+    r.open().await;
+    r.edit();
+    r.update(|e, cx| e.set_included("j3", true, &place("job1"), cx));
+    assert!(!r.update(|e, cx| e.request_close(cx)), "the first write still runs");
+    assert_eq!(r.read(ResumeStudioEditor::pending), None, "and there is nothing to ask");
+    r.until("the close", |e, _| e.close_approved()).await;
+    assert!(!r.drafts().path(A).exists());
+}
+
+#[gpui_kit::test]
+async fn edits_that_came_back_without_the_pool_can_be_undone_once_it_is_known(cx: &mut TestAppContext) {
+    let mut r = Rig::new(cx);
+    r.open().await;
+    r.edit();
+    r.kept().await;
+    let show = std::fs::read_to_string(r.f.path("show.json")).unwrap();
+    let mut without: serde_json::Value = serde_json::from_str(&show).unwrap();
+    without["pool"] = json!(null);
+    r.f.write("show.json", &without);
+    r.f.write("show-v3.json", &without);
+    r.reopen();
+    r.open().await;
+    assert!(r.read(ResumeStudioEditor::is_dirty) && r.read(|e| e.pool().is_none()));
+    r.f.put("show.json", &show);
+    r.f.put("show-v3.json", &show);
+    r.update(|e, cx| e.reload(Some(3), true, true, cx)).await;
+    r.update(|e, cx| e.set_included("j3", true, &place("job1"), cx));
+    assert!(!r.read(ResumeStudioEditor::is_dirty));
+    r.kept().await;
+    assert!(!r.drafts().path(A).exists());
+}
+
+#[gpui_kit::test]
+async fn the_draft_file_goes_with_the_edits(cx: &mut TestAppContext) {
+    let mut r = Rig::new(cx);
+    r.open().await;
+    r.edit();
+    r.kept().await;
+    assert!(r.drafts().path(A).exists());
+    r.update(|e, cx| e.set_included("j3", true, &place("job1"), cx));
+    r.kept().await;
+    assert!(!r.drafts().path(A).exists(), "edited back to the version");
+
+    r.edit();
+    r.kept().await;
+    r.f.write("fit.json", &r.saved4(&json!({})));
+    r.show_after_fit();
+    r.update(|e, cx| e.fit(cx)).await;
+    r.kept().await;
+    assert_eq!(r.read(ResumeStudioEditor::shown_version), Some(4));
+    assert!(!r.drafts().path(A).exists(), "fitted: they are a version now");
+}
+
+#[gpui_kit::test]
+async fn a_window_that_could_not_load_leaves_the_edits_for_the_next_try(cx: &mut TestAppContext) {
+    let mut r = Rig::new(cx);
+    r.open().await;
+    r.edit();
+    r.kept().await;
+    let show = std::fs::read_to_string(r.f.path("show.json")).unwrap();
+    r.reopen();
+    r.fails("show", "config", "no config");
+    r.open().await;
+    assert!(r.read(|e| e.draft().is_none()) && r.drafts().path(A).exists());
+    r.f.put("show.json", &show);
+    std::fs::remove_file(r.f.path("show.fail")).unwrap();
+    r.update(|e, cx| e.reload(None, true, false, cx)).await;
+    assert!(r.read(ResumeStudioEditor::is_dirty));
+}
+
+#[gpui_kit::test]
+async fn a_draft_file_that_cannot_be_read_is_said_and_editing_goes_on(cx: &mut TestAppContext) {
+    let mut r = Rig::new(cx);
+    std::fs::create_dir_all(r.drafts().path(A).parent().unwrap()).unwrap();
+    std::fs::write(r.drafts().path(A), "{").unwrap();
+    r.open().await;
+    let warning = r.read(ResumeStudioEditor::warnings).join("\n");
+    assert!(warning.contains("Your unsaved edits from last time could not be read (it is damaged"), "{warning}");
+    r.edit();
+    r.kept().await;
+    r.reopen();
+    r.open().await;
+    assert!(r.read(ResumeStudioEditor::is_dirty) && r.read(|e| e.warnings().is_empty()));
+}
+
+#[gpui_kit::test]
+async fn edits_that_cannot_be_kept_are_said_and_asked_about(cx: &mut TestAppContext) {
+    let mut r = Rig::new(cx);
+    r.open().await;
+    let folder = r.block_drafts();
+    r.edit();
+    r.until("the refusal", |e, _| e.warnings().iter().any(|w| w.contains("could not be kept"))).await;
+    assert_eq!(r.ask(ResumeStudioEditor::unsaved_job).as_deref(), Some("Alpha Labs, Platform Engineer"));
+    r.update(|e, cx| e.close_and_keep(cx)).await;
+    assert!(!r.read(ResumeStudioEditor::close_approved), "the window stays, with the edits");
+    std::fs::remove_file(&folder).unwrap();
+    r.update(|e, cx| e.close_and_keep(cx)).await;
+    assert!(r.read(ResumeStudioEditor::close_approved) && r.read(|e| e.warnings().is_empty()));
+    assert!(r.drafts().path(A).exists());
+}
+
 // MARK: Use and revalidate (the card's own steps)
 
 async fn until_phase(r: &mut Rig, what: &str, done: impl Fn(&Phase) -> bool) -> Phase {

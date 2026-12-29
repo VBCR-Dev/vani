@@ -1216,6 +1216,14 @@ binding. If the app's settings name another vani, that one is started and used i
 window stays open with everything typed in it and starts a child `vani jobs serve`; stderr says so, and the exit code is
 70 once the window is closed (on macOS the window's own exit code stays).
 
+Edits in a Resume Studio that are not fitted yet are written to `<store>/resume-drafts/<sha256(key)>.json` (0600, one
+per job, replaced atomically, at most 1 MiB) after every change, typing included, so a crash, a kill or a quit does not
+lose them: the job's next Studio window starts from them, over the version they were made from (or the current one, when that
+cannot be shown). The file goes when the
+edits are fitted or discarded. It holds bullet ids and the words typed over an entry, not the page's header. One that
+cannot be read is set aside as `.unreadable.json` and the window says so. Quitting asks only about edits that could not
+be written. The Swift app does not read or write these.
+
 It uses the app's own settings and store (`VANI_APPLY_STORE_DIR` moves the store) and the same config and state pair as
 every command. The binary `vani-apply` is the same window without a host, for Windows and for development.
 
