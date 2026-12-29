@@ -595,6 +595,23 @@ describe("logFillReport", () => {
     expect(ids[0]).not.toBe("forged-by-page");
     expect(ids[1]).toBe(ids[0]);
     expect(ids[2]).toBe(ids[0]);
+
+    // Post-fill reconcile report correlates to the same background-owned attemptId, even with a forged value.
+    const v2Reconcile: FillReport = { ...report, v: 2, trigger: "reconcile", attemptId: "forged-reconcile", rows: [] };
+    expect(await ask({ type: "fillReport", report: v2Reconcile }, top)).toEqual({ ok: true });
+    await until(() => reports().length === 5);
+    expect((reports()[4]!.report as FillReport).attemptId).toBe(ids[0]);
+
+    // When a second fillRun starts on the same tab, a teardown reconcile carrying the previous background-issued attemptId
+    // still correlates to the first attemptId instead of being mis-attributed to the second fill.
+    await ask({ type: "fillRun", tabId: 3 }, {});
+    const v2Teardown: FillReport = { ...report, v: 2, trigger: "reconcile", attemptId: ids[0], rows: [] };
+    expect(await ask({ type: "fillReport", report: v2Teardown }, top)).toEqual({ ok: true });
+    expect(await ask({ type: "fillReport", report: v2Fill }, top)).toEqual({ ok: true });
+    await until(() => reports().length === 7);
+    expect((reports()[5]!.report as FillReport).attemptId).toBe(ids[0]);
+    expect((reports()[6]!.report as FillReport).attemptId).toBeTruthy();
+    expect((reports()[6]!.report as FillReport).attemptId).not.toBe(ids[0]);
   });
 });
 

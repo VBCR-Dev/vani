@@ -394,6 +394,78 @@ export function buildFillReport(input: BuildInput): FillReport | null {
   }
 }
 
+const isFilledRowReason = (r: RowReason): boolean =>
+  r === "filled" || r === "check" || r === "wiped_recovered" || r === "late_filled";
+
+function sameReconcileField(a: FillReportRow, b: FillReportRow): boolean {
+  if (a.cls !== b.cls || a.kind !== b.kind || a.widget !== b.widget) return false;
+  if ((a.entryIndex ?? -1) !== (b.entryIndex ?? -1)) return false;
+  const aWithheld = a.cls !== "standard" || (a.label === "" && a.name === "" && a.automationId === "");
+  const bWithheld = b.cls !== "standard" || (b.label === "" && b.name === "" && b.automationId === "");
+  if (aWithheld && bWithheld) {
+    if (a.fieldIndex !== undefined && b.fieldIndex !== undefined) return a.fieldIndex === b.fieldIndex;
+    return true;
+  }
+  if ((a.section ?? "") !== (b.section ?? "")) return false;
+  if (a.automationId !== "" && b.automationId !== "") return a.automationId === b.automationId;
+  if (a.name !== "" && b.name !== "") return a.name === b.name;
+  if (a.label !== "" && b.label !== "") return a.label === b.label;
+  return false;
+}
+
+/**
+ * Apply post-fill reconciliation rows (wiped_recovered, wiped_lost, late_filled, or follow-up outcomes)
+ * to an existing cached FillReport so diagnostic bundles never export stale "filled" rows.
+ * Enforces MAX_ROWS and MAX_REPORT_BYTES via buildFillReport.
+ */
+export function reconcileFillReport(base: FillReport, updates: readonly FillReportRow[]): FillReport | null {
+  if (updates.length === 0) return base;
+  const rows = [...base.rows];
+  let filled = base.filled;
+  for (const u of updates) {
+    const uWithheld = u.cls !== "standard" || (u.label === "" && u.name === "" && u.automationId === "");
+    const preferFilled = u.reason === "wiped_lost" || u.reason === "wiped_recovered";
+    let idx = preferFilled ? rows.findIndex(r => isFilledRowReason(r.reason) && sameReconcileField(r, u)) : -1;
+    if (idx < 0) {
+      idx = rows.findIndex(r => {
+        if (uWithheld && u.reason === "late_filled" && isFilledRowReason(r.reason)) return false;
+        return sameReconcileField(r, u);
+      });
+    }
+    if (idx >= 0) {
+      const prev = rows[idx]!;
+      const wasFilled = isFilledRowReason(prev.reason);
+      const nowFilled = isFilledRowReason(u.reason);
+      rows[idx] = {
+        ...u,
+        ...(u.fieldIndex === undefined && prev.fieldIndex !== undefined ? { fieldIndex: prev.fieldIndex } : {}),
+      };
+      if (wasFilled && !nowFilled) filled = Math.max(0, filled - 1);
+      else if (!wasFilled && nowFilled) filled += 1;
+    } else {
+      rows.push(u);
+      if (isFilledRowReason(u.reason)) filled += 1;
+    }
+  }
+  return buildFillReport({
+    trigger: base.trigger,
+    exit: base.exit,
+    portal: base.portal,
+    scan: base.scan,
+    filled,
+    rows,
+    ...(base.meaning ? { meaning: base.meaning } : {}),
+    ...(base.ms ? { ms: base.ms } : {}),
+    ...(base.calls ? { calls: base.calls } : {}),
+    ...(base.slow ? { slow: base.slow } : {}),
+    ...(base.error ? { error: base.error } : {}),
+    ...(base.submit ? { submit: base.submit } : {}),
+    ...(base.attemptId ? { attemptId: base.attemptId } : {}),
+    ...(base.roundsDetail ? { roundsDetail: base.roundsDetail } : {}),
+    ...(base.frameTopology ? { frameTopology: base.frameTopology } : {}),
+  });
+}
+
 export type Phase = "bank" | "scan" | "meaning";
 
 export interface TelemetryReportInput {

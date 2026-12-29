@@ -126,12 +126,14 @@ function bgReport(
 }
 
 /** Opaque correlation id per tab issued on fillRun; cleared on tab close or cross-origin navigation. */
-const tabAttemptIds = new Map<number, { id: string; origin?: string }>();
+const tabAttemptIds = new Map<number, { id: string; prevId?: string; origin?: string }>();
 const MAX_TAB_ATTEMPTS = 128;
 
 function setTabAttemptId(tabId: number, id: string, origin?: string): void {
+  const prev = tabAttemptIds.get(tabId);
+  const prevId = prev && prev.id !== id && (!prev.origin || !origin || prev.origin === origin) ? prev.id : undefined;
   tabAttemptIds.delete(tabId);
-  tabAttemptIds.set(tabId, { id, origin });
+  tabAttemptIds.set(tabId, { id, ...(prevId ? { prevId } : {}), origin });
   if (tabAttemptIds.size > MAX_TAB_ATTEMPTS) {
     const oldest = tabAttemptIds.keys().next().value;
     if (oldest !== undefined) tabAttemptIds.delete(oldest);
@@ -140,6 +142,14 @@ function setTabAttemptId(tabId: number, id: string, origin?: string): void {
 
 function getTabAttemptId(tabId: number | undefined): string | undefined {
   return tabId === undefined ? undefined : tabAttemptIds.get(tabId)?.id;
+}
+
+function resolveTabAttemptId(tabId: number | undefined, trigger: FillReport["trigger"], pageAttemptId?: string): string | undefined {
+  if (tabId === undefined) return undefined;
+  const entry = tabAttemptIds.get(tabId);
+  if (!entry) return undefined;
+  if (trigger === "reconcile" && pageAttemptId && entry.prevId === pageAttemptId) return entry.prevId;
+  return entry.id;
 }
 
 /**
@@ -2375,8 +2385,8 @@ async function handle(msg: ToBackground, ctx: SenderContext): Promise<unknown> {
       const [own, tabHost] = hosts;
       if (own === undefined) return { error: "fill report refused: the page's host could not be determined", code: "bad_request" };
       if (report.v === 2) {
-        const { attemptId: _pageAttempt, ...restReport } = report;
-        const attemptId = getTabAttemptId(ctx.tabId);
+        const { attemptId: pageAttempt, ...restReport } = report;
+        const attemptId = resolveTabAttemptId(ctx.tabId, report.trigger, pageAttempt);
         let frameTopology = report.frameTopology;
         if (report.trigger === "fill" && ctx.tabId !== undefined) {
           try {

@@ -38,8 +38,9 @@ pub(crate) const MAX_BANK_CHUNKS: i64 = 1000;
 pub(crate) const MAX_SIMILAR_CALLS: usize = 16;
 pub(crate) const SIMILAR_VIAS: &[&str] = &["oneshot", "resident", "fallback", "cache", "untimed", "pending"];
 
-pub(crate) const TRIGGERS: &[&str] =
-    &["fill", "step", "submit", "review", "apply", "suggest", "correction", "undo", "frames", "capture"];
+pub(crate) const TRIGGERS: &[&str] = &[
+    "fill", "step", "submit", "review", "apply", "suggest", "correction", "undo", "frames", "capture", "reconcile",
+];
 pub(crate) const EXITS: &[&str] = &["done", "no_bank", "busy", "threw", "no_fields", "timeout"];
 pub(crate) const ROW_REASONS_V1: &[&str] = &[
     "no_match", "no_option", "untouchable", "manual", "detached", "not_run", "no_resume", "resume_unavailable",
@@ -48,7 +49,7 @@ pub(crate) const ROW_REASONS_V1: &[&str] = &[
     "undone", "learned", "frame_no_answer",
 ];
 /// What a v2 row may give besides ROW_REASONS_V1.
-pub(crate) const ROW_REASONS_V2_ONLY: &[&str] = &["filled", "has_value"];
+pub(crate) const ROW_REASONS_V2_ONLY: &[&str] = &["filled", "has_value", "wiped_recovered", "wiped_lost", "late_filled"];
 pub(crate) const ROUND_STOPS: &[&str] = &["max_rounds", "budget", "quiet", "nothing_new"];
 pub(crate) const DETAILS: &[&str] = &[
     "kept_not", "type_to_search", "not_run", "none_chosen", "no_pdf", "no_text", "page_refused", "no_option_matched",
