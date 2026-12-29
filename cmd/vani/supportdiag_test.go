@@ -343,4 +343,309 @@ func TestSupportDiagnosticBundleFailsClosed(t *testing.T) {
 			t.Fatalf("expected PII violation error in trace, got err=%v stdout=%s", err, stdout.String())
 		}
 	})
+
+	t.Run("inventory exceeding 200 rows fails closed", func(t *testing.T) {
+		e, _ := setupDiagEnv(t, "OwnerIdentTerm\n", nil, false)
+		outDir := filepath.Join(t.TempDir(), "should-not-exist")
+		p := basePayload(`<form><input name="f0"></form>`)
+		p.Inventory = make([]diagnosticFieldRow, maxDiagnosticInventoryRows+1)
+		for i := range p.Inventory {
+			p.Inventory[i] = diagnosticFieldRow{Kind: "text", Widget: "native", Cls: "standard", Name: "f"}
+		}
+		inBytes, _ := json.Marshal(p)
+		var stdout, stderr strings.Builder
+		e.stdin = strings.NewReader(string(inBytes))
+		e.stdout = &stdout
+		e.stderr = &stderr
+
+		err := e.cmdSupport([]string{"bundle", "--diagnostic-stdin", "--json", "--out-dir", outDir})
+		if err == nil || !strings.Contains(stdout.String(), "exceeds 200 rows") {
+			t.Fatalf("expected >200 rows error, got err=%v stdout=%s", err, stdout.String())
+		}
+	})
+
+	t.Run("subframe leaking identifying word fails closed and writes no files", func(t *testing.T) {
+		jarvis := fakeDiagJarvisStore{values: map[string]string{"given_name": "SubframeLeakName"}}
+		e, _ := setupDiagEnv(t, "OwnerIdentTerm\n", jarvis, true)
+		outDir := filepath.Join(t.TempDir(), "should-not-exist")
+		p := basePayload(`<form><label>Top</label><input name="top"></form>`)
+		p.Frames = []diagnosticFrameInput{
+			{
+				FrameID: 7,
+				Portal:  "greenhouse",
+				Host:    "job-boards.greenhouse.io",
+				HTML:    `<form><h2>Hello SubframeLeakName</h2><input name="email"></form>`,
+			},
+		}
+		inBytes, _ := json.Marshal(p)
+		var stdout, stderr strings.Builder
+		e.stdin = strings.NewReader(string(inBytes))
+		e.stdout = &stdout
+		e.stderr = &stderr
+
+		err := e.cmdSupport([]string{"bundle", "--diagnostic-stdin", "--json", "--out-dir", outDir})
+		if err == nil {
+			t.Fatalf("expected fail-closed error when subframe contains identifying word")
+		}
+		if strings.Contains(stdout.String(), "SubframeLeakName") {
+			t.Fatalf("error echoed identifying word: %s", stdout.String())
+		}
+		if _, statErr := os.Stat(outDir); !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatalf("output dir should not exist on subframe failure")
+		}
+	})
+}
+
+func TestSupportDiagnosticMultiFrameShadowDOMAndLargeInventory(t *testing.T) {
+	jarvis := fakeDiagJarvisStore{
+		values: map[string]string{
+			"given_name":  "Zylpha",
+			"family_name": "Quornton",
+		},
+	}
+	e, _ := setupDiagEnv(t, "AcmeSecretEmployer\n", jarvis, true)
+
+	topHTML := `<!doctype html>
+<html lang="en">
+<body>
+  <div id="shadow-host">
+    <template shadowrootmode="open" onclick="evil()">
+      <script>window.__leak = "Zylpha";</script>
+      <form action="https://careers.shadow-ui.example/apply">
+        <label for="sh-first">First Name</label>
+        <input id="sh-first" name="firstName" type="text" value="Zylpha" aria-valuenow="9">
+        <button type="button" data-automation-id="countryDropdown" aria-haspopup="listbox">Chosen Country Text</button>
+        <div role="option" aria-selected="true">Chosen Option</div>
+      </form>
+    </template>
+  </div>
+  <div id="closed-host">
+    <template shadowrootmode="closed"><p>Zylpha Closed Secret</p></template>
+  </div>
+</body>
+</html>`
+
+	subHTML := `<!doctype html>
+<html lang="en">
+<body>
+  <form action="https://job-boards.greenhouse.io/submit">
+    <label for="gh-email">Email Address</label>
+    <input id="gh-email" name="email" type="email" value="zylpha@realcorp.io">
+    <label for="gh-pw">Password</label>
+    <input id="gh-pw" name="password" type="password" value="hunter2">
+  </form>
+</body>
+</html>`
+
+	// 120 controls including EEO (self_id) and password (secret) rows with cleared text,
+	// plus InventoryTotal > 200 to verify inventory_truncated recording.
+	inv := make([]diagnosticFieldRow, 0, 120)
+	inv = append(inv,
+		diagnosticFieldRow{Kind: "text", Widget: "native", Cls: "standard", Label: "First Name", Name: "firstName", Required: true},
+		diagnosticFieldRow{Kind: "select", Widget: "workday-listbox", Cls: "self_id", Required: false, Options: 4},
+		diagnosticFieldRow{Kind: "password", Widget: "native", Cls: "secret", Required: true, Options: 0},
+	)
+	for i := len(inv); i < 120; i++ {
+		inv = append(inv, diagnosticFieldRow{
+			Kind:   "text",
+			Widget: "native",
+			Cls:    "standard",
+			Label:  "Question",
+			Name:   "q",
+		})
+	}
+
+	payload := diagnosticCaptureInput{
+		Version:            1,
+		Portal:             "workday",
+		Host:               "wd5.myworkdayjobs.com",
+		CapturedAt:         "2026-12-20T10:00:00Z",
+		HTML:               topHTML,
+		Inventory:          inv,
+		InventoryTotal:     235,
+		InventoryTruncated: true,
+		Frames: []diagnosticFrameInput{
+			{
+				FrameID: 7,
+				Portal:  "greenhouse",
+				Host:    "job-boards.greenhouse.io",
+				HTML:    subHTML,
+				Inventory: []diagnosticFieldRow{
+					{Kind: "email", Widget: "native", Cls: "standard", Label: "Email Address", Name: "email", Autocomplete: "email", Required: true},
+					{Kind: "password", Widget: "native", Cls: "secret", Required: true},
+				},
+				InventoryTotal: 2,
+			},
+		},
+	}
+
+	inBytes, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundleDir := filepath.Join(t.TempDir(), "vani-diagnostic-20261220T100000Z")
+	var stdout, stderr strings.Builder
+	e.stdin = strings.NewReader(string(inBytes))
+	e.stdout = &stdout
+	e.stderr = &stderr
+
+	if err := e.cmdSupport([]string{"bundle", "--diagnostic-stdin", "--json", "--out-dir", bundleDir}); err != nil {
+		t.Fatalf("multi-frame diagnostic bundle failed: %v (stdout=%s stderr=%s)", err, stdout.String(), stderr.String())
+	}
+
+	// Verify declarative shadow DOM survived sanitization with sensitive data stripped.
+	fixtureBytes, err := os.ReadFile(filepath.Join(bundleDir, "fixture.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture := string(fixtureBytes)
+	if !strings.Contains(fixture, `<template shadowrootmode="open">`) {
+		t.Fatalf("expected declarative open shadow DOM template in fixture.html:\n%s", fixture)
+	}
+	for _, forbidden := range []string{"Zylpha", "Chosen Country Text", "aria-selected", "aria-valuenow", "onclick=", "Closed Secret", "<script"} {
+		if strings.Contains(fixture, forbidden) {
+			t.Errorf("fixture.html still contains %q:\n%s", forbidden, fixture)
+		}
+	}
+
+	// Verify subframe HTML was written and sanitized.
+	frameBytes, err := os.ReadFile(filepath.Join(bundleDir, "frame-7.html"))
+	if err != nil {
+		t.Fatalf("expected frame-7.html in bundle: %v", err)
+	}
+	frameHTML := string(frameBytes)
+	if strings.Contains(frameHTML, "zylpha@realcorp.io") || strings.Contains(frameHTML, "hunter2") {
+		t.Fatalf("frame-7.html leaked values:\n%s", frameHTML)
+	}
+
+	// Verify support-bundle.json and manifest.json record truncation and frame metadata.
+	var sb supportBundle
+	sbBytes, err := os.ReadFile(filepath.Join(bundleDir, "support-bundle.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(sbBytes, &sb); err != nil {
+		t.Fatal(err)
+	}
+	if sb.DiagnosticCapture == nil || sb.DiagnosticCapture.InventoryCount != 120 || sb.DiagnosticCapture.InventoryTotal != 235 || !sb.DiagnosticCapture.InventoryTruncated {
+		t.Fatalf("unexpected diagnostic capture inventory metadata: %+v", sb.DiagnosticCapture)
+	}
+	if len(sb.DiagnosticCapture.Frames) != 1 || sb.DiagnosticCapture.Frames[0].File != "frame-7.html" {
+		t.Fatalf("unexpected diagnostic capture frames: %+v", sb.DiagnosticCapture.Frames)
+	}
+
+	// Now test end-to-end `vani support import-fixture <bundle-dir> --slug ...`
+	fixturesDir := filepath.Join(t.TempDir(), "fixtures")
+	if err := os.MkdirAll(fixturesDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Seed an existing manifest.json with a fixture and a gate to verify upsert preserves them.
+	seedManifest := `{
+  "version": 1,
+  "fixtures": [
+    {
+      "portal": "ashby",
+      "file": "ashby-acme-2026-12.html",
+      "host": "jobs.ashbyhq.com",
+      "capturedAt": "2026-12-11",
+      "sanitizedBy": "extension/scripts/sanitize-fixture.ts",
+      "steps": [{"step": 1, "name": "Application", "file": "ashby-acme-2026-12.html"}]
+    }
+  ],
+  "gates": [
+    {"id": "signin", "kind": "signin", "file": "gate-signin.html", "host": "wd5.myworkdayjobs.com", "capturedAt": "2026-12-16", "sanitizedBy": "manual"}
+  ]
+}
+`
+	if err := os.WriteFile(filepath.Join(fixturesDir, "manifest.json"), []byte(seedManifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	if err := e.cmdSupport([]string{"import-fixture", bundleDir, "--slug", "workday-real-2026-12", "--fixtures-dir", fixturesDir}); err != nil {
+		t.Fatalf("import-fixture failed: %v (stderr=%s)", err, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "REMINDER:") {
+		t.Fatalf("expected human review reminder in stdout, got: %s", stdout.String())
+	}
+
+	// Verify copied HTML files.
+	if _, err := os.Stat(filepath.Join(fixturesDir, "workday-real-2026-12.html")); err != nil {
+		t.Fatalf("missing imported top fixture: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(fixturesDir, "workday-real-2026-12-frame-7.html")); err != nil {
+		t.Fatalf("missing imported subframe fixture: %v", err)
+	}
+
+	// Verify manifest.json preserved existing ashby entry + gates and added new entry with frames.
+	updatedManifestBytes, err := os.ReadFile(filepath.Join(fixturesDir, "manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var updatedManifest struct {
+		Version  int                       `json:"version"`
+		Fixtures []diagnosticManifestEntry `json:"fixtures"`
+		Gates    []json.RawMessage         `json:"gates"`
+	}
+	if err := json.Unmarshal(updatedManifestBytes, &updatedManifest); err != nil {
+		t.Fatal(err)
+	}
+	if len(updatedManifest.Fixtures) != 2 || len(updatedManifest.Gates) != 1 {
+		t.Fatalf("expected 2 fixtures and 1 gate preserved, got fixtures=%d gates=%d", len(updatedManifest.Fixtures), len(updatedManifest.Gates))
+	}
+	imported := updatedManifest.Fixtures[1]
+	if imported.File != "workday-real-2026-12.html" || imported.DOMFingerprint == "" || len(imported.Frames) != 1 || imported.Frames[0].File != "workday-real-2026-12-frame-7.html" {
+		t.Fatalf("unexpected imported manifest entry: %+v", imported)
+	}
+
+	// Verify scaffolded .labels.json has abstain:true on self_id/secret rows and empty expected on standard rows.
+	labelsBytes, err := os.ReadFile(filepath.Join(fixturesDir, "workday-real-2026-12.labels.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var labelsDoc struct {
+		Version int    `json:"version"`
+		Portal  string `json:"portal"`
+		Fixture string `json:"fixture"`
+		Host    string `json:"host"`
+		Fields  []struct {
+			MatchName     string   `json:"match_name"`
+			MatchLabel    string   `json:"match_label"`
+			Category      string   `json:"category"`
+			Expected      []string `json:"expected"`
+			Abstain       bool     `json:"abstain"`
+			ExpectedStage string   `json:"expected_stage"`
+		} `json:"fields"`
+	}
+	if err := json.Unmarshal(labelsBytes, &labelsDoc); err != nil {
+		t.Fatal(err)
+	}
+	if labelsDoc.Fixture != "workday-real-2026-12.html" || len(labelsDoc.Fields) != 122 {
+		t.Fatalf("unexpected labels doc: fixture=%q fields=%d", labelsDoc.Fixture, len(labelsDoc.Fields))
+	}
+	// Row 0 is standard First Name, row 1 is self_id (abstain), row 2 is secret (abstain), row 121 is subframe secret (abstain).
+	if labelsDoc.Fields[0].Abstain || len(labelsDoc.Fields[0].Expected) != 0 || labelsDoc.Fields[0].MatchName != "firstName" {
+		t.Fatalf("unexpected standard label row[0]: %+v", labelsDoc.Fields[0])
+	}
+	if !labelsDoc.Fields[1].Abstain || labelsDoc.Fields[1].Category != "abstain" || labelsDoc.Fields[1].ExpectedStage != "abstain" {
+		t.Fatalf("expected self_id row[1] to abstain: %+v", labelsDoc.Fields[1])
+	}
+	if !labelsDoc.Fields[2].Abstain || !labelsDoc.Fields[121].Abstain {
+		t.Fatalf("expected secret rows to abstain: row2=%+v row121=%+v", labelsDoc.Fields[2], labelsDoc.Fields[121])
+	}
+
+	// Verify import-fixture refuses a tampered bundle containing an identifying word and writes nothing.
+	tamperedFixturesDir := filepath.Join(t.TempDir(), "tampered-fixtures")
+	if err := os.WriteFile(filepath.Join(bundleDir, "frame-7.html"), []byte("<html><body><p>AcmeSecretEmployer</p></body></html>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if err := e.cmdSupport([]string{"import-fixture", bundleDir, "--slug", "bad-import", "--fixtures-dir", tamperedFixturesDir, "--json"}); err == nil {
+		t.Fatalf("expected import-fixture to fail closed on identifying word in subframe")
+	}
+	if _, statErr := os.Stat(filepath.Join(tamperedFixturesDir, "bad-import.html")); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("import-fixture should write no files on failure")
+	}
 }

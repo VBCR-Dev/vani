@@ -153,13 +153,15 @@ type supportRedactionInfo struct {
 
 func (e *env) cmdSupport(args []string) error {
 	if len(args) == 0 {
-		return usagef("support: expected subcommand \"bundle\"")
+		return usagef("support: expected subcommand \"bundle\" or \"import-fixture\"")
 	}
 	switch args[0] {
 	case "bundle":
 		return e.cmdSupportBundle(args[1:])
+	case "import-fixture":
+		return e.cmdSupportImportFixture(args[1:])
 	default:
-		return usagef("support: unknown subcommand %q (want \"bundle\")", args[0])
+		return usagef("support: unknown subcommand %q (want \"bundle\" or \"import-fixture\")", args[0])
 	}
 }
 
