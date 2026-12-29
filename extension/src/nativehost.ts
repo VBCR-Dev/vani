@@ -2,6 +2,15 @@
 // Kept side-effect-free so content.js and popup.js can import it without pulling in store.ts or nativeport.ts.
 
 export const NATIVE_HOST = "dev.vbcr.vani_apply";
+export const JARVIS_NATIVE_HOST = "dev.vbcr.jarvis_bridge";
+
+export type NativeHostTarget = "vani" | "jarvis";
+export type NativeHostId = typeof NATIVE_HOST | typeof JARVIS_NATIVE_HOST;
+
+/** Resolve the native messaging host identifier for Vani Apply or the Jarvis browser bridge. */
+export function resolveNativeHost(target: NativeHostTarget = "vani"): NativeHostId {
+  return target === "jarvis" ? JARVIS_NATIVE_HOST : NATIVE_HOST;
+}
 
 /** Sends one JSON request to the native host and resolves with its JSON reply; rejects when the host cannot be reached.
  *  `timeoutMs`, when a caller passes it, is that call's deadline only. It is never a field of `msg`. */
