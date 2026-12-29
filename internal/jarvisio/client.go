@@ -1,17 +1,22 @@
-// Package jarvisio talks to `jarvis serve` on stdin and stdout. There is no
-// network listener. Contact values travel only on that pipe, in the get
-// result, and never into a log line this package writes.
+// Package jarvisio talks to `jarvis serve` over a persistent peer-UID-authenticated
+// Unix domain socket (or stdio subprocess fallback when Socket is unset). There is
+// no network listener. Contact values travel only on that local transport and never
+// into a log line this package writes.
 package jarvisio
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -19,9 +24,10 @@ const (
 	// Application is Vani's inputs profile.
 	Application = "vani"
 
-	opPut  = "jarvis.inputs.put"
-	opList = "jarvis.inputs.list-keys"
-	opGet  = "jarvis.inputs.get"
+	opPut         = "jarvis.inputs.put"
+	opList        = "jarvis.inputs.list-keys"
+	opGet         = "jarvis.inputs.get"
+	opInsertInput = "jarvis.inputs.insert-input"
 
 	// CodeJarvis is a refused input. CodeBadRequest is a request jarvis could
 	// not decode. CodeUnavailable means serve was not asked or did not answer.
@@ -35,6 +41,15 @@ const (
 	maxTimeout     = 20 * time.Second
 	maxReplyBytes  = 1 << 20
 )
+
+// InsertTarget identifies the destination control for blind secret injection.
+type InsertTarget struct {
+	Role       string `json:"role,omitempty"`
+	Name       string `json:"name,omitempty"`
+	Identifier string `json:"identifier,omitempty"`
+	Window     string `json:"window,omitempty"`
+	PID        uint32 `json:"pid,omitempty"`
+}
 
 // Error is a failed jarvis call. Message never includes a contact value this
 // client sent or received.
@@ -63,22 +78,25 @@ func Unavailable(err error) bool {
 	return errors.As(err, &e) && e.Code == CodeUnavailable
 }
 
-// Client runs one `jarvis serve` process per call.
+// Client talks to Jarvis over a persistent Unix domain socket (when Socket is
+// set) or falls back to spawning `jarvis serve` over stdio when only Binary and
+// Root are configured.
 type Client struct {
-	// Binary is the jarvis executable. Root is the product root that holds
-	// profiles/vani.json. Bank defaults to <Root>/build/jarvis-bank.
+	// Socket is the absolute path of a running `jarvis serve --listen` Unix
+	// domain socket. When set, calls reuse one persistent connection with
+	// automatic reconnect and execute zero subprocess spawns.
+	Socket string
+	// Binary is the jarvis executable for stdio fallback. Root is the product
+	// root that holds profiles/vani.json. Bank is optional and only passed when set.
 	Binary  string
 	Root    string
 	Bank    string
 	Timeout time.Duration
 }
 
-// BankPath is the bank executable jarvis is pointed at.
+// BankPath is the configured bank executable, or empty when unset.
 func (c Client) BankPath() string {
-	if c.Bank != "" {
-		return c.Bank
-	}
-	return filepath.Join(c.Root, "build", "jarvis-bank")
+	return c.Bank
 }
 
 func (c Client) timeout() time.Duration {
@@ -91,13 +109,75 @@ func (c Client) timeout() time.Duration {
 	return c.Timeout
 }
 
+// Close closes any pooled persistent Unix socket connection for c.Socket.
+func (c Client) Close() error {
+	if c.Socket == "" {
+		return nil
+	}
+	return closePooledSocket(c.Socket)
+}
+
+type persistentConn struct {
+	mu   sync.Mutex
+	conn net.Conn
+	enc  *json.Encoder
+	dec  *json.Decoder
+	seq  uint64
+}
+
+func (p *persistentConn) closeLocked() {
+	if p.conn != nil {
+		_ = p.conn.Close()
+		p.conn = nil
+		p.enc = nil
+		p.dec = nil
+	}
+}
+
+var (
+	socketPoolMu sync.Mutex
+	socketPool   = map[string]*persistentConn{}
+)
+
+func getPooledSocket(path string) *persistentConn {
+	socketPoolMu.Lock()
+	defer socketPoolMu.Unlock()
+	pc, ok := socketPool[path]
+	if !ok {
+		pc = &persistentConn{}
+		socketPool[path] = pc
+	}
+	return pc
+}
+
+func closePooledSocket(path string) error {
+	socketPoolMu.Lock()
+	pc, ok := socketPool[path]
+	if ok {
+		delete(socketPool, path)
+	}
+	socketPoolMu.Unlock()
+	if !ok {
+		return nil
+	}
+	pc.mu.Lock()
+	defer pc.mu.Unlock()
+	if pc.conn == nil {
+		return nil
+	}
+	err := pc.conn.Close()
+	pc.conn = nil
+	pc.enc = nil
+	pc.dec = nil
+	return err
+}
+
 type stringValue struct {
 	Type string `json:"type"`
 	Text string `json:"text"`
 }
 
-// Put stores one sensitive string. A later list or get can still fail when
-// the bank executable is missing; that does not undo the store.
+// Put stores one sensitive string.
 func (c Client) Put(ctx context.Context, key, text string) error {
 	var out struct {
 		Stored bool `json:"stored"`
@@ -116,8 +196,7 @@ func (c Client) Put(ctx context.Context, key, text string) error {
 	return nil
 }
 
-// List returns the stored keys. A bank-missing failure is an error, never an
-// empty slice.
+// List returns the stored keys.
 func (c Client) List(ctx context.Context) ([]string, error) {
 	var out struct {
 		Keys []string `json:"keys"`
@@ -146,6 +225,28 @@ func (c Client) Get(ctx context.Context, key string) (string, error) {
 	return out.Value.Text, nil
 }
 
+// InsertInput requests blind injection of a stored secret into a verified target
+// without returning the secret value to the caller.
+func (c Client) InsertInput(ctx context.Context, key string, target InsertTarget) error {
+	var out struct {
+		Injected bool         `json:"injected"`
+		Key      string       `json:"key"`
+		Target   InsertTarget `json:"target"`
+	}
+	err := c.call(ctx, opInsertInput, map[string]any{
+		"application": Application,
+		"key":         key,
+		"target":      target,
+	}, &out, "")
+	if err != nil {
+		return err
+	}
+	if !out.Injected {
+		return &Error{Code: CodeJarvis, Message: "jarvis did not inject the input"}
+	}
+	return nil
+}
+
 type request struct {
 	ID     string          `json:"id"`
 	Op     string          `json:"op"`
@@ -166,6 +267,93 @@ func (c Client) call(ctx context.Context, op string, params any, dest any, secre
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	rawParams, err := json.Marshal(params)
+	if err != nil {
+		return &Error{Code: CodeBadRequest, Message: "could not encode the request"}
+	}
+	if c.Socket != "" {
+		return c.callSocket(ctx, op, rawParams, dest, secret)
+	}
+	return c.callSubprocess(ctx, op, rawParams, dest, secret)
+}
+
+func (c Client) callSocket(ctx context.Context, op string, rawParams json.RawMessage, dest any, secret string) error {
+	if !filepath.IsAbs(c.Socket) {
+		return &Error{Code: CodeUnavailable, Message: "jarvis socket path must be absolute"}
+	}
+	ctx, cancel := context.WithTimeout(ctx, c.timeout())
+	defer cancel()
+
+	pc := getPooledSocket(c.Socket)
+	pc.mu.Lock()
+	defer pc.mu.Unlock()
+
+	deadline, _ := ctx.Deadline()
+	for attempt := 0; attempt < 2; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		reused := pc.conn != nil
+		if !reused {
+			conn, err := (&net.Dialer{}).DialContext(ctx, "unix", c.Socket)
+			if err != nil {
+				return &Error{Code: CodeUnavailable, Message: "jarvis socket is unavailable"}
+			}
+			_ = conn.SetDeadline(deadline)
+			enc := json.NewEncoder(conn)
+			dec := json.NewDecoder(bufio.NewReaderSize(conn, 64<<10))
+			helloParams, _ := json.Marshal(map[string]any{"protocol": 1, "host": "vani"})
+			if err := enc.Encode(request{ID: "h", Op: "hello", Params: helloParams}); err != nil {
+				_ = conn.Close()
+				return &Error{Code: CodeUnavailable, Message: "jarvis socket handshake failed"}
+			}
+			var hello response
+			if err := dec.Decode(&hello); err != nil || hello.ID != "h" {
+				_ = conn.Close()
+				return &Error{Code: CodeUnavailable, Message: "jarvis socket did not answer hello"}
+			}
+			if !hello.OK {
+				_ = conn.Close()
+				return jarvisError(hello, secret)
+			}
+			pc.conn = conn
+			pc.enc = enc
+			pc.dec = dec
+		}
+		_ = pc.conn.SetDeadline(deadline)
+		pc.seq++
+		reqID := "c-" + strconv.FormatUint(pc.seq, 10)
+		if err := pc.enc.Encode(request{ID: reqID, Op: op, Params: rawParams}); err != nil {
+			pc.closeLocked()
+			if reused && attempt == 0 {
+				continue
+			}
+			return &Error{Code: CodeUnavailable, Message: "jarvis socket write failed"}
+		}
+		var call response
+		if err := pc.dec.Decode(&call); err != nil || call.ID != reqID {
+			pc.closeLocked()
+			if reused && attempt == 0 {
+				continue
+			}
+			return &Error{Code: CodeUnavailable, Message: "jarvis socket did not answer"}
+		}
+		_ = pc.conn.SetDeadline(time.Time{})
+		if !call.OK {
+			return jarvisError(call, secret)
+		}
+		if dest == nil {
+			return nil
+		}
+		if err := json.Unmarshal(call.Result, dest); err != nil {
+			return &Error{Code: CodeBadRequest, Message: "jarvis reply could not be decoded"}
+		}
+		return nil
+	}
+	return &Error{Code: CodeUnavailable, Message: "jarvis socket did not answer"}
+}
+
+func (c Client) callSubprocess(ctx context.Context, op string, rawParams json.RawMessage, dest any, secret string) error {
 	if c.Binary == "" || c.Root == "" {
 		return &Error{Code: CodeUnavailable, Message: "jarvis serve is not configured"}
 	}
@@ -176,14 +364,14 @@ func (c Client) call(ctx context.Context, op string, params any, dest any, secre
 	if err != nil || !info.Mode().IsRegular() {
 		return &Error{Code: CodeUnavailable, Message: "jarvis executable is missing"}
 	}
-	rawParams, err := json.Marshal(params)
-	if err != nil {
-		return &Error{Code: CodeBadRequest, Message: "could not encode the request"}
-	}
 	ctx, cancel := context.WithTimeout(ctx, c.timeout())
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, c.Binary, "serve", "--root", c.Root, "--bank", c.BankPath())
+	args := []string{"serve", "--root", c.Root}
+	if c.Bank != "" {
+		args = append(args, "--bank", c.Bank)
+	}
+	cmd := exec.CommandContext(ctx, c.Binary, args...)
 	// Wait must never depend on a descendant: it closes the pipes once the
 	// child has exited, and WaitDelay bounds anything it would still wait on to
 	// one second after the call's own deadline. The client starts the child in

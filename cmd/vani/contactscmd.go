@@ -70,6 +70,7 @@ type contactChoice struct {
 
 func jarvisFromEnv() jarvisio.Client {
 	return jarvisio.Client{
+		Socket:  os.Getenv("VANI_JARVIS_SOCKET"),
 		Binary:  os.Getenv("VANI_JARVIS_BINARY"),
 		Root:    os.Getenv("VANI_JARVIS_ROOT"),
 		Bank:    os.Getenv("VANI_JARVIS_BANK"),
@@ -165,11 +166,8 @@ func (e *env) importContacts(ctx context.Context, items []contactItem) any {
 		if err != nil {
 			_, code := failReply(err)
 			msg := contacts.NotRunNote
-			if jarvisio.BankMissing(err) {
-				msg = contacts.NotRunNote + ": bank executable is missing"
-			}
 			var je *jarvisio.Error
-			if errors.As(err, &je) && je.Code == jarvisio.CodeJarvis && !jarvisio.Unavailable(err) && !jarvisio.BankMissing(err) {
+			if errors.As(err, &je) && je.Code == jarvisio.CodeJarvis && !jarvisio.Unavailable(err) {
 				msg = "jarvis refused the input"
 			}
 			failed = append(failed, fail{Key: item.Key, Code: code, Error: msg})
@@ -307,11 +305,7 @@ func codeReply(msg, code string) map[string]string {
 func failReply(err error) (map[string]string, string) {
 	var je *jarvisio.Error
 	if errors.As(err, &je) {
-		msg := je.Message
-		if jarvisio.BankMissing(err) {
-			msg = "inputs read failed: bank executable is missing"
-		}
-		return codeReply(msg, je.Code), je.Code
+		return codeReply(je.Message, je.Code), je.Code
 	}
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 		return codeReply(contacts.NotRunNote, jarvisio.CodeUnavailable), jarvisio.CodeUnavailable
