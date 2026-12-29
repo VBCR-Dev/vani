@@ -21,7 +21,8 @@ Vani's [PolyForm Noncommercial License 1.0.0](../LICENSE) does not relicense the
 | [Manvi](https://github.com/bharathvbcr/Manvi) | LLM orchestrator Vani imports | MIT |
 | [DevPrism](https://github.com/bharathvbcr/DevPrism) | Deterministic resume-gap ranking over MCP | MIT |
 | [Tessl](https://github.com/bharathvbcr/tessl) | In-process embeddings on Metal, `-tags tessl` | Apache-2.0 |
-| [gusset](https://github.com/bharathvbcr/gusset) | Go/Rust boundary Tessl links | MIT or Apache-2.0, either one |
+| [gusset](https://github.com/bharathvbcr/gusset) | Go/Rust boundary Tessl links, and `vani app` | MIT or Apache-2.0, either one |
+| [GPUI](https://github.com/zed-industries/zed), through gpui-kit and gpui-component | The window of the Rust desktop app (`app/`). Its other crates are named in `app/Cargo.lock` | Apache-2.0 |
 | [DevCouncil](https://github.com/bharathvbcr/DevCouncil) | Pulled in through Manvi, not called by Vani directly | Apache-2.0 |
 | [Lightpanda](https://github.com/lightpanda-io/browser) | Career pages. A separate process, never linked | AGPL-3.0 |
 

@@ -1,0 +1,41 @@
+# Vani Apply, the desktop app, in Rust: GPUI through gpui-kit, on macOS, Linux and Windows.
+# PORTING.md maps each Swift source under macos/ to its module here.
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+exclude = ["engine"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license-file = "../LICENSE"
+publish = false
+
+[workspace.dependencies]
+vani-kit = { path = "crates/vani-kit" }
+gpui-kit = "=1.1.0"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.10"
+libc = "0.2"
+time = { version = "0.3", features = ["formatting", "parsing", "macros", "local-offset"] }
+unicode-normalization = "0.1"
+unicode-segmentation = "1"
+url = "2"
+tempfile = "3"
+anyhow = "1"
+# Already in the lock file through gpui-kit: the classifier's patterns, and general categories std lacks.
+regex = "1"
+unicode-properties = "0.1"
+# Names the field a reply failed on without quoting its value.
+serde_path_to_error = "0.1"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+opt-level = 1

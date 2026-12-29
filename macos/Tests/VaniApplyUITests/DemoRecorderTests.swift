@@ -647,6 +647,25 @@ final class DemoRecorderTests: XCTestCase {
         return DemoRecorder(backend: .screenCaptureKit, patience: patience, misplaced: misplaced)
     }
 
+    /// A window the server did not list when it opened was taken as in the filter, and stayed out of the whole take.
+    func testAWindowNotListedYetIsAskedForAgain() {
+        var windows = DemoScreenCapture.Windows()
+        windows.ask([1], at: 10)
+        windows.hold([1])
+        XCTAssertFalse(windows.isBehind([1]) || windows.isMissing([1], at: 99))
+        XCTAssertTrue(windows.isBehind([1, 2]), "a new window is asked for at once")
+        windows.ask([1, 2], at: 11)
+        windows.hold([1])
+        XCTAssertFalse(windows.isBehind([1, 2]) || windows.isMissing([1, 2], at: 11.1), "not at every frame")
+        XCTAssertTrue(windows.isMissing([1, 2], at: 11.3))
+        XCTAssertTrue(windows.isBehind([1, 2, 3]), "another one does not wait for it")
+        XCTAssertFalse(windows.isBehind([1]) || windows.isMissing([1], at: 99), "it closed before it was listed")
+        windows.ask([1, 2], at: 12)
+        windows.hold([1, 2])
+        XCTAssertFalse(windows.isBehind([1, 2]) || windows.isMissing([1, 2], at: 99))
+        XCTAssertFalse(windows.isBehind([1]) || windows.isMissing([1], at: 99), "a closed window needs no new filter")
+    }
+
     /// Windows on windows on the window, opened and closed while recording, are in the movie; another window of the same
     /// app that lies over it is not, and neither is the desktop.
     func testScreenCaptureHoldsTheWindowAndItsDescendantsOnly() async throws {
@@ -678,7 +697,7 @@ final class DemoRecorderTests: XCTestCase {
         let plain = [Self.red, Self.red, Self.red, Self.red], open = [Self.red, Self.green, Self.blue, Self.red]
         func like(_ frame: [SIMD3<Int>], _ want: [NSColor]) -> Bool { zip(frame, want).allSatisfy { near($0, $1) } }
         XCTAssertTrue(like(movie.pixels.first!, plain), "\(movie.pixels.first!)")
-        XCTAssertGreaterThan(movie.pixels.filter { like($0, open) }.count, 5, "the descendants are missing")
+        XCTAssertGreaterThan(movie.pixels.filter { like($0, open) }.count, 5, "the descendants are missing; the \(movie.pixels.count) frames show \(Set(movie.pixels)), \(result.dropped) dropped")
         let lastOpen = movie.pixels.lastIndex { like($0, open) } ?? -1
         XCTAssertTrue(like(movie.pixels.last!, plain), "\(movie.pixels.last!); the descendants are last in frame \(lastOpen) of \(movie.pixels.count), \(result.dropped) dropped")
         XCTAssertTrue(movie.pixels.allSatisfy { near($0[3], Self.red) }, "the other window is in the movie")

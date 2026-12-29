@@ -14,6 +14,7 @@ export const REPO_ROOT = resolve(__dirname, "..");
 export const PATHS_FILE = ".github/ci-paths.json";
 
 export const WORKFLOW_TARGETS = [
+  { key: "app_ci", workflow: ".github/workflows/app-ci.yml" },
   { key: "extension_ci", workflow: ".github/workflows/extension-ci.yml" },
   { key: "fresh_install", workflow: ".github/workflows/fresh-install.yml" },
   { key: "go_quality", workflow: ".github/workflows/go-quality.yml" },

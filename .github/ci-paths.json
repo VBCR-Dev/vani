@@ -1,4 +1,14 @@
 {
+  "app_ci": [
+    "app/**",
+    "cmd/vani/**",
+    "cmd/vani-demo/**",
+    "go.mod",
+    "go.sum",
+    "scripts/bootstrap.sh",
+    "scripts/deps.lock",
+    ".github/workflows/app-ci.yml"
+  ],
   "extension_ci": [
     "extension/**",
     "docs/privacy-data-flows.json",
@@ -69,6 +79,8 @@
   ],
   "macos_swift_ci": [
     "macos/**",
+    "scripts/crash-report.mjs",
+    "scripts/crash-report.test.mjs",
     "scripts/bootstrap.sh",
     "scripts/deps.lock",
     "scripts/test.sh",

@@ -1,0 +1,47 @@
+[package]
+name = "vani-kit"
+description = "The app's logic with no UI: the answer bank, vani's wire types and child processes, the browser protocol."
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+time.workspace = true
+unicode-normalization.workspace = true
+unicode-segmentation.workspace = true
+url.workspace = true
+regex.workspace = true
+unicode-properties.workspace = true
+serde_path_to_error.workspace = true
+keyring = { version = "3", default-features = false, features = ["apple-native", "windows-native", "async-secret-service", "async-io", "crypto-rust"] }
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+# macOS links the system SQLite, as the Swift app did; elsewhere the engine is compiled in.
+[target.'cfg(target_os = "macos")'.dependencies]
+rusqlite = "0.32"
+plist = "1"
+# XPC, the App Group container, bookmarks and the Data Protection Keychain. All are in gpui-kit's tree too.
+block2 = "0.6"
+core-foundation = "0.10"
+security-framework-sys = "2"
+objc2 = "0.6"
+objc2-foundation = "0.3"
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+rusqlite = { version = "0.32", features = ["bundled"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_Threading"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

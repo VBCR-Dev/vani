@@ -1206,6 +1206,19 @@ State directory files and locks created during operations:
 | `<state>/readmodel/ledger.ckpt` | The Jobs reads' checkpoint of the ledger fold (`ledger.Reader`): lean records, where each description sits in `ledger/events.jsonl`, and the covered prefix of that file. Gob. Saved by any jobs read that folded at least 8 MiB of new lines, under `ledger.ckpt.lock` (a try-lock: a reader that finds it held skips the save). Trusted only while its format, the events file's identity and size, its last covered line and 32 sampled lines match; otherwise the read folds the whole file. Safe to delete. |
 | `<state>/readmodel/jobfacts` | The Jobs views' text facts (`internal/jobfacts`): per posting, keyword hits, text hashes, stated pay and the knowledge-base match prefix, filed under the description's fingerprint. Gob, replaced atomically under `jobfacts.lock` (try-lock). A store from another build's derivers is not read. Safe to delete; the next `jobs list` derives it again (about 26k postings, a few seconds). |
 
+## The desktop app in Rust (`vani app`)
+
+`vani app` opens the Vani Apply window written in Rust (`app/`), in vani's own process. It is there only in a build
+made with `app/scripts/build.sh` (tag `vaniapp`, macOS and Linux); any other vani says so and exits. The window's Jobs
+reads and marks go to the same server as `vani jobs serve`, through gusset, so no child process is started for them.
+Everything that spends, needs a key or may have to be killed is still a child `vani`, and no key crosses the
+binding. If the app's settings name another vani, that one is started and used instead. If the engine fails, the
+window stays open with everything typed in it and starts a child `vani jobs serve`; stderr says so, and the exit code is
+70 once the window is closed (on macOS the window's own exit code stays).
+
+It uses the app's own settings and store (`VANI_APPLY_STORE_DIR` moves the store) and the same config and state pair as
+every command. The binary `vani-apply` is the same window without a host, for Windows and for development.
+
 ## Windows (compiled, not supported)
 
 `vani` builds for Windows and its Go test suite runs there, but Windows is not a supported

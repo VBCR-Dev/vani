@@ -74,7 +74,7 @@ whether a binary has them.
   `vani help` is the full usage text, and `vani <command> -h` lists one command's flags.
 - **Progress text:** a command that prints as it goes (`run-once`, `digest`, `kb sync`,
   `kbmatch run`, `teacher`) sends that text to stderr under `--json`.
-- **No JSON form by design:** `daemon` (it runs in the foreground until stopped), `label` and
+- **No JSON form by design:** `daemon` (it runs in the foreground until stopped), `app`, `label` and
   `eval dedup label` (they ask the owner on the terminal), and `launchd plist` (its output is a
   plist to install). Under the global flag they are refused with `unsupported` and do not run.
 
@@ -97,6 +97,8 @@ and work while a run holds the ledger.
   with each employer's stated application limits counted against the roles marked applied there.
   It takes `jobs list`'s selection flags, plus `--companies` and `--per-company`. The workflow is
   `skills/vani-apply-picks/SKILL.md`.
+- `vani app` opens the desktop app's window; only a vani built by `app/scripts/build.sh` has it. It is
+  not for agents.
 - `vani jobs serve` is the Mac app's long-lived Jobs reader (NDJSON on stdin/stdout). It is not
   for agents: run `vani --json jobs list|stats|gaps|show` instead, which reply identically.
 - `vani labels` prints the label vocabularies (fit, status, category, triage).

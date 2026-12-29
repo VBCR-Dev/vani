@@ -19,7 +19,7 @@ final class DemoScreenCapture {
     private let sink: Sink
     private var stream: SCStream?
     private var display: SCDisplay?
-    private var shown = CGRect.null, named: Set<CGWindowID> = []
+    private var shown = CGRect.null, windows = Windows()
     private var updating = false
     /// When the filter was last renewed because nothing came.
     private var renewed = 0.0
@@ -29,6 +29,24 @@ final class DemoScreenCapture {
     /// pictures are back before it runs out.
     private static let silence = 0.2
 
+    /// Which windows the filter was last asked to hold, and which it does hold. The window server may not list a window
+    /// yet in the moment it opens: taken as held, it could stay out of the rest of the take.
+    @MainActor
+    struct Windows {
+        private var asked: Set<CGWindowID> = [], held: Set<CGWindowID> = [], at = 0.0
+
+        /// Whether the filter was never asked for one of `now`: it has to be made again at once.
+        func isBehind(_ now: Set<CGWindowID>) -> Bool { !now.isSubset(of: asked) }
+
+        /// Whether one of `now` was asked for and not listed: it is asked for again every `silence` seconds.
+        func isMissing(_ now: Set<CGWindowID>, at time: Double) -> Bool {
+            !isBehind(now) && !now.isSubset(of: held) && time - at > DemoScreenCapture.silence
+        }
+
+        mutating func ask(_ now: Set<CGWindowID>, at time: Double) { (asked, at) = (now, time) }
+        mutating func hold(_ listed: Set<CGWindowID>) { held = listed }
+    }
+
     init(writer: DemoMovieWriter, canvas: DemoCanvas, fps: Int) {
         self.canvas = canvas
         self.fps = fps
@@ -36,7 +54,7 @@ final class DemoScreenCapture {
     }
 
     func start(window: NSWindow) async throws {
-        let (filter, display) = try await Self.filter(for: window)
+        let (filter, display, listed) = try await Self.filter(for: window)
         let content = DemoScene.content(of: window)
         let config = Self.configuration(content, on: display, canvas: canvas)
         pace(config)
@@ -50,7 +68,8 @@ final class DemoScreenCapture {
         self.stream = stream
         self.display = display
         shown = content
-        named = Self.numbers(of: window)
+        windows.ask(listed, at: CACurrentMediaTime()) // what opened or was not listed meanwhile is asked for next
+        windows.hold(listed)
     }
 
     /// Keeps the source rectangle on the window when it moves, is resized, or something opens beyond its edge, and the
@@ -59,7 +78,8 @@ final class DemoScreenCapture {
     func follow(_ window: NSWindow) {
         guard let stream, let display, !updating else { return }
         let content = DemoScene.content(of: window), numbers = Self.numbers(of: window)
-        let more = !numbers.isSubset(of: named), now = CACurrentMediaTime(), heard = sink.heard.withLock { $0 }
+        let now = CACurrentMediaTime(), heard = sink.heard.withLock { $0 }
+        let again = windows.isMissing(numbers, at: now), more = again || windows.isBehind(numbers)
         let silent = heard > 0 && now - max(heard, renewed) > Self.silence
         guard content != shown || more || silent else { return }
         guard DemoStage.global(window.frame).intersects(display.frame) else {
@@ -67,16 +87,20 @@ final class DemoScreenCapture {
         }
         updating = true
         shown = content
-        if silent { named = numbers } else { named.formUnion(numbers) }
+        if more || silent { windows.ask(numbers, at: now) }
         let config = Self.configuration(content, on: display, canvas: canvas)
         pace(config)
         let sink = sink
         Task {
             do {
-                if more || silent { try await stream.updateContentFilter(Self.filter(for: window).0) }
+                if more || silent {
+                    let (filter, _, listed) = try await Self.filter(for: window)
+                    try await stream.updateContentFilter(filter)
+                    windows.hold(listed)
+                }
                 try await stream.updateConfiguration(config)
             } catch where sink.ended.value > 0 { // stopped meanwhile, which is why it failed
-            } catch where silent { // the window may be gone from sight; the writer ends a take that stays without pictures
+            } catch where silent || again { // the window may be gone from sight; the writer ends a take that stays without pictures
             } catch {
                 sink.writer.fail(.captureStopped(error.localizedDescription))
             }
@@ -100,7 +124,7 @@ final class DemoScreenCapture {
     }
 
     static func picture(of window: NSWindow, canvas: DemoCanvas) async throws -> CVPixelBuffer {
-        let (filter, display) = try await filter(for: window)
+        let (filter, display, _) = try await filter(for: window)
         let config = configuration(DemoScene.content(of: window), on: display, canvas: canvas)
         do {
             let sample = try await SCScreenshotManager.captureSampleBuffer(contentFilter: filter, configuration: config)
@@ -115,7 +139,7 @@ final class DemoScreenCapture {
         Set(DemoScene.members(of: window).map { CGWindowID(truncatingIfNeeded: $0.windowNumber) })
     }
 
-    private static func filter(for window: NSWindow) async throws -> (SCContentFilter, SCDisplay) {
+    private static func filter(for window: NSWindow) async throws -> (SCContentFilter, SCDisplay, Set<CGWindowID>) {
         guard #available(macOS 14.4, *) else { throw DemoRecorderError.captureStopped("it needs macOS 14.4") }
         let content: SCShareableContent
         do {
@@ -132,7 +156,7 @@ final class DemoScreenCapture {
         guard let display = content.displays.max(by: { overlap($0) < overlap($1) }), overlap(display) > 0,
               windows.contains(where: { $0.windowID == CGWindowID(truncatingIfNeeded: window.windowNumber) })
         else { throw DemoRecorderError.captureStopped("the window is not on a display that can be captured") }
-        return (SCContentFilter(display: display, including: windows), display)
+        return (SCContentFilter(display: display, including: windows), display, Set(windows.map(\.windowID)))
     }
 
     private static func configuration(_ content: CGRect, on display: SCDisplay, canvas: DemoCanvas) -> SCStreamConfiguration {

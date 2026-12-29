@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/bharathvbcr/Manvi/manvi/credentials"
@@ -69,15 +70,19 @@ func sseMessages(t *testing.T, text string) (url string, bodies *[]string) {
 	return url, bodies
 }
 
-// sseServer is sseMessages that also records each request's headers.
+// sseServer is sseMessages that also records each request's headers. Requests may overlap (a backfill asks for
+// several postings at once); read the records once the calls under test have returned.
 func sseServer(t *testing.T, text string) (url string, bodies *[]string, headers *[]http.Header) {
 	t.Helper()
+	var mu sync.Mutex
 	var got []string
 	var hdrs []http.Header
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
+		mu.Lock()
 		got = append(got, string(b))
 		hdrs = append(hdrs, r.Header.Clone())
+		mu.Unlock()
 		w.Header().Set("Content-Type", "text/event-stream")
 		events := []string{
 			`event: message_start` + "\n" + `data: {"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","model":"claude-opus-5-5","content":[],"stop_reason":null,"usage":{"input_tokens":120,"output_tokens":1}}}`,

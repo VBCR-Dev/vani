@@ -10,6 +10,7 @@ describe("ci-gate-paths evaluator", () => {
   test("Linux-only Go change runs fresh_install, go_quality, and extension_ci (internal/**), and skips macos_swift_ci", () => {
     const res = evaluateChangedPaths(["internal/config/config.go"]);
     assert.deepEqual(res, {
+      app_ci: false,
       extension_ci: true,
       fresh_install: true,
       go_quality: true,
@@ -21,6 +22,7 @@ describe("ci-gate-paths evaluator", () => {
   test("Extension-only change runs extension_ci and skips macos_swift_ci and Go workflows", () => {
     const res = evaluateChangedPaths(["extension/scripts/typecheck.sh"]);
     assert.deepEqual(res, {
+      app_ci: false,
       extension_ci: true,
       fresh_install: false,
       go_quality: false,
@@ -32,6 +34,7 @@ describe("ci-gate-paths evaluator", () => {
   test(".bun-version change runs extension_ci and security, and skips macos_swift_ci", () => {
     const res = evaluateChangedPaths([".bun-version"]);
     assert.deepEqual(res, {
+      app_ci: false,
       extension_ci: true,
       fresh_install: false,
       go_quality: false,
@@ -40,9 +43,10 @@ describe("ci-gate-paths evaluator", () => {
     });
   });
 
-  test("Docs-only change skips all 5 workflows so ci-gate completes cleanly", () => {
+  test("Docs-only change skips all 6 workflows so ci-gate completes cleanly", () => {
     const res = evaluateChangedPaths(["README.md", "docs/TESTING.md"]);
     assert.deepEqual(res, {
+      app_ci: false,
       extension_ci: false,
       fresh_install: false,
       go_quality: false,
@@ -59,9 +63,15 @@ describe("ci-gate-paths evaluator", () => {
     assert.equal(res.security, false);
   });
 
-  test("bootstrap change triggers macos_swift_ci, fresh_install, go_quality, and extension_ci", () => {
+  test("app/** change triggers app_ci alone", () => {
+    const res = evaluateChangedPaths(["app/crates/vani-kit/src/lib.rs"]);
+    assert.deepEqual(Object.keys(res).filter(key => res[key]), ["app_ci"]);
+  });
+
+  test("bootstrap change triggers app_ci, macos_swift_ci, fresh_install, go_quality, and extension_ci", () => {
     const res = evaluateChangedPaths(["scripts/bootstrap.sh"]);
     assert.deepEqual(res, {
+      app_ci: true,
       extension_ci: true,
       fresh_install: true,
       go_quality: true,
@@ -92,6 +102,7 @@ describe("ci-gate-paths evaluator", () => {
   test("empty file list skips all workflows", () => {
     const res = evaluateChangedPaths([]);
     assert.deepEqual(res, {
+      app_ci: false,
       extension_ci: false,
       fresh_install: false,
       go_quality: false,
@@ -110,7 +121,7 @@ describe("CI workflow guardrails", () => {
     }
   });
 
-  test("all 5 reusable workflows define workflow_call, schedule, and workflow_dispatch", () => {
+  test("all 6 reusable workflows define workflow_call, schedule, and workflow_dispatch", () => {
     for (const target of WORKFLOW_TARGETS) {
       const yaml = readFileSync(join(REPO_ROOT, target.workflow), "utf8");
       assert.match(yaml, /^  workflow_call:/m, `${target.workflow} missing workflow_call trigger`);
