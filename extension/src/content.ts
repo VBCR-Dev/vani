@@ -38,7 +38,7 @@ import {
 } from "./suggestjob";
 import type { AttachResumeReply, CaptureReply, DraftResponse, FillReply, ScanReply, PageToBackground, ToContent } from "./messages";
 import { DEFAULT_STEP_WAIT_MS, flowHaltMessage, type MultiStepFlowRecord } from "./multistep";
-import { evaluatePageStep, hasDeterministicAdvanceControl, scanAdvanceControls } from "./stepgate";
+import { createStepDomHintWatcher, evaluatePageStep, hasDeterministicAdvanceControl, scanAdvanceControls } from "./stepgate";
 import { FILL_BUSY, contentListener, fillClaimHeld, fillInvokedByHolder } from "./frames";
 import { type DiagnosticCapturePayload, buildFieldInventory, prestripDocument } from "./diagcapture";
 import { FILLING, NO_FIELDS_TEXT, type OwnFill, createFillPhase, createPanelFill, ownOf, replyOf, stillFilling, totalsOf, totalsText } from "./fillpanel";
@@ -1117,53 +1117,21 @@ function evaluateCurrentStep() {
   return evaluatePageStep(document, scanned.refs, audit, location.href, portal.stepInfo);
 }
 
-function startStepTransitionWatcher(flowId: string, baselineSignature: string, timeoutMs: number): void {
+function startStepTransitionWatcher(flowId: string, timeoutMs: number): void {
   stopStepWatcher();
-  let done = false;
-  let observer: MutationObserver | undefined;
-  let pollTimer: ReturnType<typeof setInterval> | undefined;
-  let debounceTimer: ReturnType<typeof setTimeout> | undefined;
-  let timeoutTimer: ReturnType<typeof setTimeout> | undefined;
-
-  const cleanup = (): void => {
-    if (done) return;
-    done = true;
-    observer?.disconnect();
-    if (pollTimer !== undefined) clearInterval(pollTimer);
-    if (debounceTimer !== undefined) clearTimeout(debounceTimer);
-    if (timeoutTimer !== undefined) clearTimeout(timeoutTimer);
-    stepWatcherStop = null;
-    stepWatcherCheck = null;
-  };
-
-  const checkNow = (): void => {
-    if (done) return;
-    const ev = evaluateCurrentStep();
-    if (ev.stepSignature && ev.stepSignature !== baselineSignature) {
-      cleanup();
-      void send({ type: "flowStepChanged", flowId, stepSignature: ev.stepSignature }).catch(() => undefined);
-    }
-  };
-
-  const scheduleCheck = (): void => {
-    if (done || debounceTimer !== undefined) return;
-    debounceTimer = setTimeout(() => {
-      debounceTimer = undefined;
-      checkNow();
-    }, 120);
-  };
-
-  const root = document.documentElement ?? document.body;
-  if (typeof MutationObserver === "function" && root) {
-    try {
-      observer = new MutationObserver(scheduleCheck);
-      observer.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ["aria-current", "class", "hidden", "aria-hidden", "disabled"] });
-    } catch { observer = undefined; }
-  }
-  pollTimer = setInterval(checkNow, 250);
-  timeoutTimer = setTimeout(cleanup, Math.max(250, Math.min(timeoutMs, 30_000)));
-  stepWatcherStop = cleanup;
-  stepWatcherCheck = checkNow;
+  const watcher = createStepDomHintWatcher({
+    doc: document,
+    timeoutMs,
+    onHint: () => {
+      void send({ type: "flowStepChanged", flowId }).catch(() => undefined);
+    },
+    onStop: () => {
+      stepWatcherStop = null;
+      stepWatcherCheck = null;
+    },
+  });
+  stepWatcherStop = watcher.stop;
+  stepWatcherCheck = watcher.notify;
 }
 
 async function startMultiStepFlow(): Promise<void> {
@@ -1212,8 +1180,7 @@ function advanceCurrentStep(msg: Extract<ToContent, { type: "flowAdvance" }>): {
   if (classifyNavButton(target.label) === "final_submit") {
     return { clicked: false, reason: "final_submit", detail: flowHaltMessage("final_submit") };
   }
-  const baseline = msg.lastSignature || evaluateCurrentStep().stepSignature;
-  startStepTransitionWatcher(msg.flowId, baseline, msg.timeoutMs ?? DEFAULT_STEP_WAIT_MS);
+  startStepTransitionWatcher(msg.flowId, msg.timeoutMs ?? DEFAULT_STEP_WAIT_MS);
   realClick(target.el);
   return { clicked: true, label: target.label };
 }
@@ -1222,6 +1189,11 @@ function applyFlowSync(msg: Extract<ToContent, { type: "flowSync" }>): void {
   if (msg.active) {
     multiStepActive = true;
     multiStepFlowId = msg.flowId ?? multiStepFlowId;
+    if (msg.state === "waiting_transition" && msg.flowId) {
+      startStepTransitionWatcher(msg.flowId, DEFAULT_STEP_WAIT_MS);
+    } else {
+      stopStepWatcher();
+    }
     ensurePanel();
     syncMultiStepUi();
     const stepNum = (msg.stepCount ?? 0) + 1;

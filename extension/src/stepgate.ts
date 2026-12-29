@@ -281,3 +281,77 @@ export function evaluatePageStep(
     hasFields: refs.length > 0,
   };
 }
+
+export interface StepDomHintWatcher {
+  /** Schedule a debounced hint (e.g. on SPA URL or hash changes). */
+  notify(): void;
+  /** Stop observing DOM mutations and clear pending timers. */
+  stop(): void;
+}
+
+/**
+ * Lightweight DOM-change hint watcher for multi-step transitions.
+ * Observes non-Vani DOM mutations and emits debounced hints without computing or comparing signatures locally.
+ */
+export function createStepDomHintWatcher(opts: {
+  doc: Document;
+  timeoutMs: number;
+  debounceMs?: number;
+  onHint(): void;
+  onStop?(): void;
+  Observer?: typeof MutationObserver;
+}): StepDomHintWatcher {
+  let done = false;
+  let observer: MutationObserver | undefined;
+  let debounceTimer: ReturnType<typeof setTimeout> | undefined;
+  let timeoutTimer: ReturnType<typeof setTimeout> | undefined;
+  const debounceMs = Math.max(10, opts.debounceMs ?? 120);
+
+  const stop = (): void => {
+    if (done) return;
+    done = true;
+    observer?.disconnect();
+    if (debounceTimer !== undefined) clearTimeout(debounceTimer);
+    if (timeoutTimer !== undefined) clearTimeout(timeoutTimer);
+    debounceTimer = undefined;
+    timeoutTimer = undefined;
+    opts.onStop?.();
+  };
+
+  const notify = (): void => {
+    if (done || debounceTimer !== undefined) return;
+    debounceTimer = setTimeout(() => {
+      debounceTimer = undefined;
+      if (!done) opts.onHint();
+    }, debounceMs);
+  };
+
+  const hasPageMutation = (records: readonly MutationRecord[]): boolean => {
+    for (const r of records) {
+      const target = r.target as Node | null;
+      const el = target && target.nodeType === 1 ? target as Element : target?.parentElement ?? null;
+      if (!el || !isInVaniUi(el)) return true;
+    }
+    return false;
+  };
+
+  const ObserverCtor = opts.Observer ?? (typeof MutationObserver === "function" ? MutationObserver : undefined);
+  const root = opts.doc.documentElement ?? opts.doc.body;
+  if (ObserverCtor && root) {
+    try {
+      observer = new ObserverCtor(records => {
+        if (hasPageMutation(records)) notify();
+      });
+      observer.observe(root, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["aria-current", "class", "hidden", "aria-hidden", "disabled"],
+      });
+    } catch {
+      observer = undefined;
+    }
+  }
+  timeoutTimer = setTimeout(stop, Math.max(250, Math.min(opts.timeoutMs, 30_000)));
+  return { notify, stop };
+}

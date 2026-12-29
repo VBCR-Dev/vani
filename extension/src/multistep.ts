@@ -23,6 +23,7 @@ export type FlowHaltReason =
   | "mfa_or_captcha"
   | "no_advance_button"
   | "ambiguous_advance_buttons"
+  | "frame_blocked"
   | "stagnation"
   | "max_steps"
   | "origin_changed"
@@ -39,7 +40,25 @@ export interface MultiStepFlowRecord {
   stepCount: number;
   maxSteps: number;
   lastStepSignature: string;
+  /** Timestamp (ms) when waiting_transition began, persisted across MV3 worker restarts. */
+  waitingSince?: number;
+  /** Frame ID that clicked the advance control for the active transition, if any. */
+  advanceFrameId?: number;
   expiresAt: number;
+}
+
+export interface FailedFrameEvaluation {
+  frameId: number;
+  error: string;
+}
+
+export interface FlowFrameEvaluationResult {
+  evals: FrameStepEvaluation[];
+  failed: FailedFrameEvaluation[];
+  gone: number[];
+  timedOut: number[];
+  transportFailed: number[];
+  replyFailed: number[];
 }
 
 export interface FrameStepEvaluation {
@@ -80,7 +99,7 @@ export interface FlowStore {
   start(input: StartFlowInput): Promise<MultiStepFlowRecord | null>;
   get(tabId: number): Promise<MultiStepFlowRecord | null>;
   markRunning(tabId: number, flowId: string, signature?: string): Promise<MultiStepFlowRecord | null>;
-  markWaiting(tabId: number, flowId: string, stepSignature: string, incrementStep?: boolean): Promise<MultiStepFlowRecord | null>;
+  markWaiting(tabId: number, flowId: string, stepSignature: string, incrementStep?: boolean, advanceFrameId?: number): Promise<MultiStepFlowRecord | null>;
   clear(tabId: number, flowId?: string): Promise<boolean>;
   clearIfOriginMismatch(tabId: number, origin: string): Promise<MultiStepFlowRecord | null>;
   clearAll(): Promise<void>;
@@ -161,6 +180,7 @@ export function flowHaltMessage(reason: FlowHaltReason, detail?: string): string
     case "mfa_or_captcha": return "Stopped: verification or CAPTCHA requires manual action.";
     case "no_advance_button": return "Stopped: no enabled Next or Continue button found.";
     case "ambiguous_advance_buttons": return "Stopped: multiple Next or Continue buttons found.";
+    case "frame_blocked": return "Stopped: an embedded frame did not respond. Review and continue manually.";
     case "stagnation": return "Stopped: page did not advance after clicking Next.";
     case "max_steps": return "Stopped: reached maximum step limit for this flow.";
     case "origin_changed": return "Stopped: tab navigated to a different site.";
@@ -177,9 +197,19 @@ export function flowHaltMessage(reason: FlowHaltReason, detail?: string): string
  */
 export function aggregateStepEvaluations(
   evals: readonly FrameStepEvaluation[],
-  opts: { stepCount: number; maxSteps: number },
+  opts: {
+    stepCount: number;
+    maxSteps: number;
+    failedFrames?: readonly FailedFrameEvaluation[];
+  },
 ): AggregatedStepDecision {
   const signature = combineFrameSignatures(evals);
+  const failed = opts.failedFrames ?? [];
+  if (failed.length > 0) {
+    const count = failed.length;
+    const detail = `Stopped: ${count} frame${count === 1 ? "" : "s"} did not respond; review and continue manually.`;
+    return { action: "halt", reason: "frame_blocked", detail, signature };
+  }
   if (evals.length === 0) {
     return { action: "halt", reason: "no_advance_button", detail: flowHaltMessage("no_advance_button"), signature };
   }
@@ -271,6 +301,8 @@ export function createFlowStore(d: FlowStoreDeps = {}): FlowStore {
         stepCount: e.stepCount,
         maxSteps: e.maxSteps,
         lastStepSignature: e.lastStepSignature.slice(0, 1024),
+        ...(typeof e.waitingSince === "number" && Number.isFinite(e.waitingSince) && e.waitingSince >= 0 ? { waitingSince: e.waitingSince } : {}),
+        ...(typeof e.advanceFrameId === "number" && Number.isInteger(e.advanceFrameId) && e.advanceFrameId >= 0 ? { advanceFrameId: e.advanceFrameId } : {}),
         expiresAt: e.expiresAt,
       };
     },
@@ -321,23 +353,32 @@ export function createFlowStore(d: FlowStoreDeps = {}): FlowStore {
         if (!rec || rec.flowId !== flowId) return null;
         rec.state = "running";
         if (signature !== undefined) rec.lastStepSignature = signature.slice(0, 1024);
+        delete rec.waitingSince;
+        delete rec.advanceFrameId;
         rec.expiresAt = now() + ttlMs;
         await write(m);
         return cloneRecord(rec);
       });
     },
 
-    markWaiting: (tabId, flowId, stepSignature, incrementStep = true) => {
+    markWaiting: (tabId, flowId, stepSignature, incrementStep = true, advanceFrameId) => {
       const k = slot(tabId);
       if (k === null || !FLOW_ID_RE.test(flowId)) return Promise.resolve(null);
       return table.withLock(async ({ read, write }) => {
         const m = await read();
         const rec = m[k];
         if (!rec || rec.flowId !== flowId) return null;
+        const t = now();
         rec.state = "waiting_transition";
         if (incrementStep) rec.stepCount += 1;
         rec.lastStepSignature = stepSignature.slice(0, 1024);
-        rec.expiresAt = now() + ttlMs;
+        rec.waitingSince = t;
+        if (typeof advanceFrameId === "number" && Number.isInteger(advanceFrameId) && advanceFrameId >= 0) {
+          rec.advanceFrameId = advanceFrameId;
+        } else {
+          delete rec.advanceFrameId;
+        }
+        rec.expiresAt = t + ttlMs;
         // Strict: persist before clicking Next so a full-page reload or MV3 worker restart resumes reliably.
         await write(m, { strict: true });
         return cloneRecord(rec);

@@ -118,8 +118,8 @@ export type PageToBackground =
   | { type: "flowStop"; flowId?: string }
   /** Read the active multi-step flow status for the sender's tab. */
   | { type: "flowStatus" }
-  /** Notify the background that an SPA wizard step transition completed on the sender's tab. */
-  | { type: "flowStepChanged"; flowId?: string; stepSignature: string }
+  /** Hint to the background that DOM or SPA navigation activity occurred on the sender's tab during a transition. */
+  | { type: "flowStepChanged"; flowId?: string; stepSignature?: string }
   /** Non-secret check whether the sender's exact top-frame origin has a saved credential or locked store (never returns password). */
   | { type: "credCheck" }
   /** Origin-scoped portal credentials. Pages never name an origin: background derives it exclusively from SenderContext (topFrame only). */
@@ -245,8 +245,8 @@ export type ToContent =
   | { type: "resumeNoted"; name: string }
   /** Evaluate current page readiness, advance buttons, validation errors, and step signature for an active multi-step flow. */
   | { type: "flowEvaluate"; flowId: string }
-  /** Click the single verified non-submit advance control and watch for SPA step transition. */
-  | { type: "flowAdvance"; flowId: string; expectedLabel?: string; lastSignature?: string; timeoutMs?: number }
+  /** Click the single verified non-submit advance control and emit DOM-change hints for SPA transitions. */
+  | { type: "flowAdvance"; flowId: string; expectedLabel?: string; timeoutMs?: number }
   /** Sync multi-step flow UI state (running progress or halt notice) to the dock. */
   | { type: "flowSync"; active: boolean; flowId?: string; state?: FlowState; stepCount?: number; maxSteps?: number; reason?: FlowHaltReason; detail?: string }
   /** Opt-in diagnostic capture of pre-stripped DOM, field inventory, and last attempt trace. */
@@ -352,7 +352,7 @@ export const TO_BACKGROUND: { [K in ToBackground["type"]]: (m: Record<string, un
     && (m.maxSteps === undefined || (typeof m.maxSteps === "number" && Number.isInteger(m.maxSteps) && m.maxSteps >= 1 && m.maxSteps <= 12)),
   flowStop: m => optAttemptId(m.flowId),
   flowStatus: () => true,
-  flowStepChanged: m => optAttemptId(m.flowId) && typeof m.stepSignature === "string" && m.stepSignature.length > 0 && m.stepSignature.length <= 1024,
+  flowStepChanged: m => optAttemptId(m.flowId) && (m.stepSignature === undefined || (typeof m.stepSignature === "string" && m.stepSignature.length <= 1024)),
   vaultStatus: () => true,
   vaultEnable: m => typeof m.passphrase === "string" && m.passphrase.length <= 512,
   vaultUnlock: m => typeof m.passphrase === "string" && m.passphrase.length <= 512,
@@ -635,7 +635,6 @@ export const TO_CONTENT: { [K in ToContent["type"]]: (m: Record<string, unknown>
   flowEvaluate: m => typeof m.flowId === "string" && ATTEMPT_ID_RE.test(m.flowId),
   flowAdvance: m => typeof m.flowId === "string" && ATTEMPT_ID_RE.test(m.flowId)
     && (m.expectedLabel === undefined || (typeof m.expectedLabel === "string" && m.expectedLabel.length <= 80))
-    && (m.lastSignature === undefined || (typeof m.lastSignature === "string" && m.lastSignature.length <= 1024))
     && (m.timeoutMs === undefined || (typeof m.timeoutMs === "number" && Number.isFinite(m.timeoutMs) && m.timeoutMs >= 100 && m.timeoutMs <= 30_000)),
   flowSync: m => typeof m.active === "boolean"
     && optAttemptId(m.flowId)
