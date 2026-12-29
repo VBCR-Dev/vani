@@ -56,7 +56,8 @@ import {
   computeTipPosition, fillShortcutLabel, signInPill,
   type BadgeTone, type NoticeButton, type PanelHandle, type Pos, type SignInPillHandle, type SignInPillState, type Ui, badge, badgeClass, challengeNoticeCard, clip, createNoticeStack, mountUi, noticeCard as pageNoticeCard, panel as buildPanel, setHidden, tooltip,
 } from "./pageui";
-import { detectLoginForm, fillLoginForm } from "./login";
+import { detectLoginForm, fillLoginForm, type LoginScanContext } from "./login";
+import { collectScanRoots } from "./composeddom";
 import {
   activeIn, focusLanded, hasFocusWithin, observeOverflowTabindex, patchAttr, patchText, reconcileKeyedChildren,
   setButtonHandler, stableElementKey, type OverflowTabindexController,
@@ -252,7 +253,7 @@ const BANK_UNREADABLE = "Vani could not read your saved answers.";
 const scanDoc = (opts?: ScanOptions) => getScanCoordinator(document).scan(opts);
 
 /** A scan, and whether its bank read failed: with no bank nothing was matched, so its unknown list is not a finding. */
-async function scanRead(cached: boolean, opts?: { liveInput?: boolean }): Promise<{ reply: ScanReply; bankUnreadable: boolean }> {
+async function scanRead(cached: boolean, opts?: { liveInput?: boolean }): Promise<{ reply: ScanReply; bankUnreadable: boolean; scanContext: LoginScanContext }> {
   const b = await (cached ? scanBank() : bank());
   const s = scanDoc();
   wireDocuments(s.roots);
@@ -271,7 +272,7 @@ async function scanRead(cached: boolean, opts?: { liveInput?: boolean }): Promis
   lastUnknown = b
     ? s.refs.filter(r => matches.has(r) && matches.get(r) === null && !r.manual)
     : s.refs.filter(r => bucketOf(r.info, r.manual, b, location.hostname).bucket === "unknown");
-  const gate = detectChallengeGate(document, s.roots);
+  const gate = detectChallengeGate(document, { roots: s.roots });
   challengeHandoff.sync(gate, s.roots);
   const audit = auditForm(s.refs, s.roots, gate);
   lastAudit = audit;
@@ -291,6 +292,7 @@ async function scanRead(cached: boolean, opts?: { liveInput?: boolean }): Promis
 
   return {
     bankUnreadable: b === null,
+    scanContext: { roots: s.roots, challengeGate: gate },
     reply: {
       fields: coverage.found,
       matched: coverage.known,
@@ -607,9 +609,10 @@ async function performFill(overwrite = false, typeahead = false): Promise<FillRe
       toast("Vani is turned off on this site.");
       return { outcomes: [], exit: "disabled", fields: 0 };
     }
-    const preGate = detectChallengeGate(document);
+    const preRoots = collectScanRoots(document);
+    const preGate = detectChallengeGate(document, { roots: preRoots });
     if (preGate) {
-      challengeHandoff.sync(preGate, [document]);
+      challengeHandoff.sync(preGate, preRoots);
       toast(`Paused: ${preGate.label} detected. Complete verification, then click Resume.`);
       return { outcomes: [], exit: "paused", fields: 0 };
     }
@@ -634,7 +637,7 @@ async function performFill(overwrite = false, typeahead = false): Promise<FillRe
     endScan();
     scanned = first;
     lastStats = statsOf(first);
-    const firstGate = detectChallengeGate(document, first.roots);
+    const firstGate = detectChallengeGate(document, { roots: first.roots });
     if (firstGate) {
       challengeHandoff.sync(firstGate, first.roots);
       toast(`Paused: ${firstGate.label} detected. Complete verification, then click Resume.`);
@@ -693,7 +696,7 @@ async function performFill(overwrite = false, typeahead = false): Promise<FillRe
         const s = scanDoc();
         end();
         roots = s.roots;
-        const roundGate = detectChallengeGate(document, s.roots);
+        const roundGate = detectChallengeGate(document, { roots: s.roots });
         if (roundGate) {
           challengeHandoff.sync(roundGate, s.roots);
           return [];
@@ -2757,7 +2760,14 @@ async function runSignInAction(): Promise<void> {
     signInPillH.setNote("Open the Vani popup to unlock sign-in credentials.");
     return;
   }
-  const match = detectLoginForm(document, location.href);
+  const roots = collectScanRoots(document);
+  const gate = detectChallengeGate(document, { roots });
+  if (gate) {
+    challengeHandoff.sync(gate, roots);
+    removeSignInPill();
+    return;
+  }
+  const match = detectLoginForm(document, location.href, { roots, challengeGate: null });
   if (!match) {
     removeSignInPill();
     return;
@@ -2773,6 +2783,13 @@ async function runSignInAction(): Promise<void> {
       return;
     }
     if (r?.found === true && typeof r.username === "string" && typeof r.password === "string") {
+      const freshRoots = collectScanRoots(document);
+      const freshGate = detectChallengeGate(document, { roots: freshRoots });
+      if (freshGate) {
+        challengeHandoff.sync(freshGate, freshRoots);
+        removeSignInPill();
+        return;
+      }
       const filled = fillLoginForm(match, { username: r.username, password: r.password });
       signInPillH.setNote(filled.filledCount > 0 ? "Filled sign-in fields. Review and sign in." : "Could not write to sign-in fields.");
       return;
@@ -2785,7 +2802,7 @@ async function runSignInAction(): Promise<void> {
   }
 }
 
-async function syncSignInPill(disabled: boolean): Promise<void> {
+async function syncSignInPill(disabled: boolean, scanCtx?: LoginScanContext): Promise<void> {
   if (window !== window.top) {
     removeSignInPill();
     return;
@@ -2795,7 +2812,16 @@ async function syncSignInPill(disabled: boolean): Promise<void> {
     removeSignInPill();
     return;
   }
-  const match = detectLoginForm(document, href);
+  const roots = scanCtx?.roots ?? collectScanRoots(document);
+  const gate = scanCtx && "challengeGate" in scanCtx
+    ? (scanCtx.challengeGate ?? null)
+    : detectChallengeGate(document, { roots });
+  if (gate) {
+    challengeHandoff.sync(gate, roots);
+    removeSignInPill();
+    return;
+  }
+  const match = detectLoginForm(document, href, { roots, challengeGate: null });
   if (!match) {
     removeSignInPill();
     return;
@@ -2849,8 +2875,8 @@ async function scheduleScan(opts?: { liveInput?: boolean }): Promise<void> {
     return;
   }
   scanRetries = 0;
-  const { reply: s, bankUnreadable } = await scanRead(true, opts);
-  void syncSignInPill(s.disabled);
+  const { reply: s, bankUnreadable, scanContext } = await scanRead(true, opts);
+  void syncSignInPill(s.disabled, scanContext);
   const c = s.coverage;
   // relevance is present only for a posting read from this page (scan()); the score bar is home.ts's looksLikeJob's.
   const isJobPage = s.portal?.isJobBoard || (s.relevance !== undefined && s.relevance.score > 0);
@@ -3613,7 +3639,7 @@ async function submitThisPage(): Promise<{ sent: boolean; code?: string; detail?
     const scan = scanDoc();
     const scanStats = statsOf(scan);
     const refs = scan.refs;
-    const gate = detectChallengeGate(document, scan.roots);
+    const gate = detectChallengeGate(document, { roots: scan.roots });
     const audit = auditForm(refs, scan.roots, gate);
     const cover = await coverGate(refs);
     const portal = (() => { try { return detectPortal(document, location.href); } catch { return null; } })();
@@ -3686,7 +3712,7 @@ async function submitThisPage(): Promise<{ sent: boolean; code?: string; detail?
     }
     const freshScan = scanDoc();
     const freshStats = statsOf(freshScan);
-    const freshGate = detectChallengeGate(document, freshScan.roots);
+    const freshGate = detectChallengeGate(document, { roots: freshScan.roots });
     const freshAudit = auditForm(freshScan.refs, freshScan.roots, freshGate);
     const freshPortal = (() => { try { return detectPortal(document, location.href); } catch { return null; } })();
     const freshHasForm = freshScan.refs.length > 0;
