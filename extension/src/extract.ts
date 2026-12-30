@@ -16,6 +16,9 @@ import { type WdEntry, byId, panelOf, sectionIdOf } from "./wdsections";
 import { CANDIDATE_SELECTOR, COMBO_WRAPPER_DEPTH, comboWrapperOf, composedContains, isComboTrigger, isListboxValueButton, isWrapperToggle, parentOf, sharedContainer } from "./domwidget";
 import { shadowRootOf } from "./composeddom";
 import { hasHardInactiveAncestor, hasHiddenOrDisabledAncestor, readsAsApplicationDoc, submitsForm, uploadRoot, uploadWidget } from "./wdupload";
+import {
+  type DateControlSpec, detectSingleDateControl, normalizeDateForSpec, splitDateSpec,
+} from "./datecontrol";
 import { MAX_LABEL, OWN_TEXT_SKIP, byIds, clean, comboOptionText, optionLabel, ownText } from "./optiontext";
 
 export { MAX_LABEL, OWN_TEXT_SKIP, ownText };
@@ -31,6 +34,8 @@ export interface FieldRef {
   manual: string;
   /** For split fields: the role of each element in `els` ("month"|"day"|"year", "code"|"number"). */
   parts?: string[];
+  /** Unified date control descriptor for native, split-date, masked text, and editable dialog date pickers. */
+  dateSpec?: DateControlSpec;
   /**
    * Set when the field is inside one of Workday's repeatable-section entries (wdsections.ts): the entry's position in its
    * section, which is the number in the field's "(vani section n)" label. Never sent anywhere: FieldInfo is the wire shape.
@@ -1376,6 +1381,7 @@ export function scanForm(root: ParentNode = document, opts: ScanOptions = {}): F
   for (const f of finalize) { try { f(); } catch { /* group member detached */ } }
 
   const refs = mergeSplits(out);
+  applyDateAdapter(refs);
   numberRefs(refs, panels);
   for (const r of refs) {
     const by = filledBy(r.els[0], r.info.value);
@@ -1869,7 +1875,29 @@ function dateRef(run: FieldRef[], roles: DatePart[]): FieldRef {
   info.automationId = automationId;
   info.required = run.some(r => r.info.required);
   info.value = splitDateValue(els, roles);
-  return { info, els, widget: "split-date", manual: "", parts: roles };
+  return { info, els, widget: "split-date", manual: "", parts: roles, dateSpec: splitDateSpec(roles, els.some(isEditableDialogInput)) };
+}
+
+/**
+ * Classify native, masked text, and editable dialog single-input date controls uniformly as kind "date",
+ * attach their shared DateControlSpec, and normalize captured values into canonical ISO format.
+ */
+function applyDateAdapter(refs: FieldRef[]): void {
+  for (const r of refs) {
+    if (r.widget === "split-date") continue;
+    const el = r.els[0];
+    if (!el || r.els.length !== 1) continue;
+    const editableDialog = isEditableDialogInput(el);
+    if (r.widget !== "native" && !(r.widget === "combobox" && editableDialog)) continue;
+    const spec = detectSingleDateControl(el, r.info, editableDialog);
+    if (!spec) continue;
+    r.dateSpec = spec;
+    r.info.kind = "date";
+    if (spec.widget === "masked-text" || spec.widget === "editable-dialog") {
+      const iso = normalizeDateForSpec((el as HTMLInputElement).value ?? "", spec);
+      r.info.value = iso ? [iso] : [];
+    }
+  }
 }
 
 /**
@@ -1925,6 +1953,10 @@ function phonePair(a: FieldRef, b: FieldRef): FieldRef | null {
 export function readRefValue(ref: FieldRef): string[] {
   const els = ref.els;
   const first = els[0]!;
+  if (ref.dateSpec && (ref.dateSpec.widget === "masked-text" || ref.dateSpec.widget === "editable-dialog")) {
+    const iso = normalizeDateForSpec((first as HTMLInputElement).value ?? "", ref.dateSpec);
+    return iso ? [iso] : [];
+  }
   switch (ref.widget) {
     case "split-date": return splitDateValue(els, ref.parts ?? []);
     case "split-phone": {

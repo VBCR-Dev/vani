@@ -17,6 +17,7 @@ import { type ContactChoice, type ContactGet, MAX_CONTACT_ASKS, NOT_RUN_NOTE, is
 import { bankIdentifyingWords } from "./privacy";
 import { autocompleteKey, contactOf, dialCodeOnly, exactLabel, normalizeLabel } from "./normalize";
 import { codeDigits, monthIndex, parseDate, parsePhone, pickPhoneCode } from "./sections";
+import { detectSingleDateControl, digitsForSpec, formatDateForSpec, verifyDateReadback } from "./datecontrol";
 import { type ResumeFetch, isResumeField } from "./resume";
 import type { Detail } from "./fillreportwire";
 import { hasNewUploadedPreview, hasUploadedPreview, noteVaniAttach, snapshotUploadPreviews } from "./formaudit";
@@ -2314,10 +2315,124 @@ interface Typing {
   edited?: () => boolean;
 }
 
+/** Maximum Backspace presses when clearing a strict-masked single input before keystroke fallback or rollback. */
+const MAX_MASK_CLEAR_KEYS = 12;
+
+/**
+ * Restore a single text/date input to `before`, trying setText first and falling back to bounded
+ * Backspace + keystrokes for strict mask widgets that ignore programmatic setter writes.
+ */
+async function restoreInputValue(el: HTMLInputElement, before: string, stop?: () => boolean): Promise<boolean> {
+  if (stop?.() || !el.isConnected) return false;
+  if (el.value === before) return true;
+  setText(el, before);
+  await settle(el);
+  if (stop?.() || !el.isConnected) return false;
+  if (el.value === before) return true;
+  const prev = activeIn(el);
+  el.focus({ preventScroll: true });
+  for (let i = 0; i < MAX_MASK_CLEAR_KEYS && el.value !== ""; i++) pressKey(el, "Backspace", 8);
+  for (const ch of before.slice(0, 16)) typeChar(el, ch);
+  await settle(el);
+  refocus(prev, el);
+  return !stop?.() && el.isConnected && el.value === before;
+}
+
+/**
+ * Unified date writer across all four date picker families (split-date, native, masked text,
+ * and editable dialog): formats ISO answers to the control's DateControlSpec, tries formatted
+ * assignment with a bounded keystroke fallback for strict masks, dismisses calendar dialogs,
+ * verifies the parsed calendar date on readback, and restores prior state on mismatch.
+ */
+export async function fillDateControl(
+  ref: FieldRef,
+  saved: string,
+  typing: Typing,
+  typeahead: boolean,
+): Promise<Result> {
+  const el = ref.els[0]!;
+  if (ref.widget === "split-date" || ref.dateSpec?.widget === "split-date") {
+    return fillSplitDate(ref, saved, typing, typeahead);
+  }
+  const spec = ref.dateSpec ?? detectSingleDateControl(el, ref.info, isEditableDialogInput(el));
+  if (!spec) return { ok: false, reason: "manual" };
+  if (spec.widget === "native") {
+    if (spec.nativeType === "week") return { ok: false, reason: "manual" };
+    const iso = formatDateForSpec(saved, spec);
+    if (iso === null) return { ok: false, reason: "no_option" };
+    const input = el as HTMLInputElement;
+    const beforeDialogs = spec.dismissDialog ? new Set(visibleDialogs(input)) : null;
+    const res = keptResult(await writeKept(input, iso, sameKept));
+    if (spec.dismissDialog && beforeDialogs && dialogOpened(input, beforeDialogs)) {
+      key(input, "Escape");
+      await settle(input);
+      if (res.ok && (!input.isConnected || !sameKept(input.value, iso))) {
+        return { ok: false, reason: "manual", detail: KEPT_NOT };
+      }
+    }
+    return res;
+  }
+
+  const input = el as HTMLInputElement;
+  const formatted = formatDateForSpec(saved, spec);
+  if (formatted === null) return { ok: false, reason: "no_option" };
+  const long = tooLong(input, formatted, "answer");
+  if (long) return { ok: false, reason: "too_long", detail: long };
+
+  const before = input.value;
+  const beforeDialogs = spec.dismissDialog ? new Set(visibleDialogs(input)) : null;
+  const kept = (now: string): boolean => verifyDateReadback(now, saved, spec);
+
+  // Rung 1 & 2: formatted value assignment via writeKept (setText, then setTextAsTyped).
+  const w = await writeKept(input, formatted, now => kept(now));
+  if (w.verdict === "drafted") return { ok: false, reason: "has_value" };
+  let ok = w.verdict === "kept";
+  let recheck = w.recheck;
+
+  // Rung 3: bounded keystroke fallback for strict mask libraries that ignore setter writes.
+  if (!ok && !typing.edited?.() && input.isConnected) {
+    const digits = digitsForSpec(saved, spec);
+    if (digits) {
+      const prev = activeIn(input);
+      input.focus({ preventScroll: true });
+      if (input.value !== "") {
+        setText(input, "");
+        for (let i = 0; i < MAX_MASK_CLEAR_KEYS && input.value !== ""; i++) pressKey(input, "Backspace", 8);
+      }
+      for (const ch of digits) typeChar(input, ch);
+      await settle(input);
+      refocus(prev, input);
+      if (!typing.edited?.() && input.isConnected) {
+        ok = kept(input.value);
+        if (ok && input.ownerDocument.hidden === true) {
+          recheck = () => input.isConnected && kept(input.value);
+        }
+      }
+    }
+  }
+
+  if (spec.dismissDialog && beforeDialogs && dialogOpened(input, beforeDialogs)) {
+    key(input, "Escape");
+    await settle(input);
+    if (ok && (!input.isConnected || !kept(input.value))) ok = false;
+  }
+
+  if (!ok) {
+    if (typing.edited?.()) return { ok: false, reason: "has_value" };
+    if (input.isConnected && input.value !== before) {
+      await restoreInputValue(input, before, typing.edited);
+    }
+    return { ok: false, reason: "manual", detail: KEPT_NOT };
+  }
+
+  return recheck ? { ok: true, recheck } : { ok: true };
+}
+
 async function fillOne(ref: FieldRef, m: Match, typeahead: boolean, pickOption: FillOptions["pickOption"], typing: Typing): Promise<Result> {
   const el = ref.els[0]!;
   // Only the prompt driver writes to a Workday prompt: a field made of one (a split phone's code control) is left for the person.
   if (ref.els.some(isPromptInput) && !(ref.widget === "combobox" && ref.els.length === 1)) return { ok: false, reason: "manual" };
+  if (ref.dateSpec) return fillDateControl(ref, m.value[0] ?? "", typing, typeahead);
   switch (ref.widget) {
     case "combobox":
     {
@@ -2360,7 +2475,7 @@ async function fillOne(ref: FieldRef, m: Match, typeahead: boolean, pickOption: 
     }
     case "aria-checkbox": return (await fillAriaCheckbox(el, m.value)) ? { ok: true } : { ok: false, reason: "manual" };
     case "contenteditable": return setEditable(el, m.value[0] ?? "") ? { ok: true } : { ok: false, reason: "manual" };
-    case "split-date": return fillSplitDate(ref, m.value[0] ?? "", typing, typeahead);
+    case "split-date": return fillDateControl(ref, m.value[0] ?? "", typing, typeahead);
     case "split-phone": return fillSplitPhone(ref, m.value[0] ?? "", typing, typeahead);
     default: break;
   }
@@ -2391,12 +2506,7 @@ async function fillOne(ref: FieldRef, m: Match, typeahead: boolean, pickOption: 
     return res;
   };
   if (type === "date" || type === "month") {
-    // The control only accepts its own ISO form and blanks anything else: write that, and read it back.
-    const iso = isoFor(type, v);
-    if (iso === null) return { ok: false, reason: "no_option" };
-    const before = (el as HTMLInputElement).value;
-    const res = keptResult(await writeKept(el as HTMLInputElement, iso, sameKept));
-    return dismissDialog(res, sameKept, iso, before);
+    return fillDateControl(ref, v, typing, typeahead);
   }
   const long = tooLong(el, v, "answer");
   if (long) return { ok: false, reason: "too_long", detail: long };
@@ -2517,6 +2627,10 @@ function shownValues(ref: FieldRef): string[] {
 export function restoreFor(ref: FieldRef): Restore | null {
   const els = ref.els;
   const el = els[0]!;
+  if (ref.dateSpec && (ref.dateSpec.widget === "masked-text" || ref.dateSpec.widget === "editable-dialog")) {
+    const was = (el as HTMLInputElement).value;
+    return async (stop?: () => boolean) => restoreInputValue(el as HTMLInputElement, was, stop);
+  }
   switch (ref.widget) {
     // A Workday prompt goes back by deleting the chips Fill adds. An editable dialog input goes back via setText.
     // Any other widget Fill drove by clicking its options has no safe way back: clicking again chooses, it does not clear.
