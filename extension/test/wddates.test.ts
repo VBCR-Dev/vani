@@ -176,11 +176,11 @@ describe("forms that are not Workday's read exactly as on main", () => {
         "split-date:Start date:month/year"
       ],
       "single": [
-        "text:MM/DD/YYYY",
+        "date:MM/DD/YYYY",
         "checkbox:2024",
         "text:401(k)",
         "text:Notice period current value is",
-        "text:MM/DD/YYYY (vani section 2)",
+        "date:MM/DD/YYYY (vani section 2)",
         "text:What is the current value of your equity? (USD)",
         "text:Current value is required",
         "radio:2025",
