@@ -76,13 +76,28 @@ fn rkbs_page_is_read_in_its_order_with_its_styles() {
          Languages: Rust, Go\nEverything else"
     );
     assert!(!page.truncated);
-    let bold = RunStyle { bold: true, ..RunStyle::default() };
-    let run = |text: &str, style| Run { text: text.into(), style };
-    let Block::Bullet { runs, first: true } = &page.blocks[4] else { panic!("{:?}", page.blocks[4]) };
-    assert_eq!(runs[..2], [run("Builds ", RunStyle::default()), run("data", bold)]);
-    let Block::Bullet { runs, first: false } = &page.blocks[5] else { panic!("{:?}", page.blocks[5]) };
+    let bold = RunStyle {
+        bold: true,
+        ..RunStyle::default()
+    };
+    let run = |text: &str, style| Run {
+        text: text.into(),
+        style,
+    };
+    let Block::Bullet { runs, first: true } = &page.blocks[4] else {
+        panic!("{:?}", page.blocks[4])
+    };
+    assert_eq!(
+        runs[..2],
+        [run("Builds ", RunStyle::default()), run("data", bold)]
+    );
+    let Block::Bullet { runs, first: false } = &page.blocks[5] else {
+        panic!("{:?}", page.blocks[5])
+    };
     assert!(runs[1].style.unverified && runs[1].text == "40%");
-    assert!(matches!(&page.blocks[8], Block::Entry { title, stack: false, .. } if title[0].style.bold));
+    assert!(
+        matches!(&page.blocks[8], Block::Entry { title, stack: false, .. } if title[0].style.bold)
+    );
     assert!(matches!(&page.blocks[12], Block::Entry { stack: true, .. }));
     assert!(matches!(&page.blocks[14], Block::Line { runs, labeled: true } if runs[0].style.label));
 }
@@ -90,13 +105,22 @@ fn rkbs_page_is_read_in_its_order_with_its_styles() {
 #[test]
 fn the_pages_own_sizes_are_used_and_absurd_ones_are_not() {
     let style = ResumePage::parse(PAGE).style;
-    assert_eq!((style.font_size, style.section_gap, style.width), (9.6, 7., 8.5));
+    assert_eq!(
+        (style.font_size, style.section_gap, style.width),
+        (9.6, 7., 8.5)
+    );
     assert_eq!(style.margins, [0.5, 0.6, 0.4, 0.7]);
     let a4 = PAGE.replace(r#"content="letter""#, r#"content="a4""#);
     assert_eq!(ResumePage::parse(&a4).style.width, 8.27);
-    let absurd = PAGE.replace("--fs: 9.6pt", "--fs: 4000pt").replace("0.6in", "90in").replace("--lh: 1.2", "--lh: NaN");
+    let absurd = PAGE
+        .replace("--fs: 9.6pt", "--fs: 4000pt")
+        .replace("0.6in", "90in")
+        .replace("--lh: 1.2", "--lh: NaN");
     let style = ResumePage::parse(&absurd).style;
-    assert_eq!((style.font_size, style.line_height, style.margins), (10., 1.2, [0.5; 4]));
+    assert_eq!(
+        (style.font_size, style.line_height, style.margins),
+        (10., 1.2, [0.5; 4])
+    );
     // The body cannot set them.
     let body = "<body><p>--fs: 17pt;</p></body>";
     assert_eq!(ResumePage::parse(body).style, PageStyle::default());
@@ -116,20 +140,31 @@ fn a_script_an_image_a_frame_and_a_handler_are_only_text() {
     ] {
         let page = format!("<body><main><p>before</p>{hostile}<p>after</p></main></body>");
         let said = text(&page);
-        assert!(said.starts_with("before\n") && said.contains("after"), "{said}");
-        assert!(said.contains(hostile), "{hostile} is not shown as text: {said}");
+        assert!(
+            said.starts_with("before\n") && said.contains("after"),
+            "{said}"
+        );
+        assert!(
+            said.contains(hostile),
+            "{hostile} is not shown as text: {said}"
+        );
     }
 }
 
 #[test]
 fn the_measuring_script_and_the_style_sheet_are_not_part_of_the_page() {
     let said = text(PAGE);
-    assert!(!said.contains("location.hash") && !said.contains("--fs") && !said.contains("padding"), "{said}");
+    assert!(
+        !said.contains("location.hash") && !said.contains("--fs") && !said.contains("padding"),
+        "{said}"
+    );
 }
 
 #[test]
 fn a_link_is_its_text_and_where_it_goes_is_not_kept() {
-    let page = ResumePage::parse(r#"<main><p>See <a href="https://example.test/secret">my site</a>.</p></main>"#);
+    let page = ResumePage::parse(
+        r#"<main><p>See <a href="https://example.test/secret">my site</a>.</p></main>"#,
+    );
     assert_eq!(page.text(), "See my site.");
     assert!(!format!("{page:?}").contains("secret"));
 }
@@ -140,23 +175,41 @@ fn markup_in_the_wrong_place_is_shown_and_loses_no_text() {
     assert_eq!(text("<main><p>a</p></p><p>b</main>"), "a\n</p>\nb");
     assert_eq!(text("<main><p><b>a<i>b</b>c</i></p></main>"), "ab</b>c</p>");
     // A bullet outside a list and a title inside a sentence.
-    assert_eq!(text("<main><li>x</li><p>a<h1>b</h1></p></main>"), "<li>x</li>\na<h1>b</h1>");
+    assert_eq!(
+        text("<main><li>x</li><p>a<h1>b</h1></p></main>"),
+        "<li>x</li>\na<h1>b</h1>"
+    );
     // A cell with no table of its own.
-    assert_eq!(text(r#"<main><span class="d">2024</span></main>"#), r#"<span class="d">2024</span>"#);
+    assert_eq!(
+        text(r#"<main><span class="d">2024</span></main>"#),
+        r#"<span class="d">2024</span>"#
+    );
 }
 
 #[test]
 fn a_page_in_no_known_shape_is_its_text() {
     assert_eq!(text("just words"), "just words");
-    assert_eq!(text("<body><h1>Name</h1><p>One</p><h3>Two</h3></body>"), "NAME\nOne\nTwo");
-    for empty in ["", "   \n ", "<main></main>", "<body>\n</body>", "<main><p></p><ul></ul></main>"] {
+    assert_eq!(
+        text("<body><h1>Name</h1><p>One</p><h3>Two</h3></body>"),
+        "NAME\nOne\nTwo"
+    );
+    for empty in [
+        "",
+        "   \n ",
+        "<main></main>",
+        "<body>\n</body>",
+        "<main><p></p><ul></ul></main>",
+    ] {
         assert!(ResumePage::parse(empty).blocks.is_empty(), "{empty:?}");
     }
 }
 
 #[test]
 fn only_the_entities_go_writes_are_read() {
-    assert_eq!(text("<p>&lt;b&gt; &amp;amp; &#34;q&#39; &copy; &#x41; & &</p>"), "<b> &amp; \"q' &copy; &#x41; & &");
+    assert_eq!(
+        text("<p>&lt;b&gt; &amp;amp; &#34;q&#39; &copy; &#x41; & &</p>"),
+        "<b> &amp; \"q' &copy; &#x41; & &"
+    );
 }
 
 #[test]
@@ -172,7 +225,11 @@ fn a_huge_a_deep_and_a_broken_page_all_end() {
     let started = std::time::Instant::now();
     let open = ResumePage::parse(&"<".repeat(MAX_BYTES * 2));
     assert!(open.truncated && open.blocks.len() == 1);
-    assert!(started.elapsed() < std::time::Duration::from_secs(20), "{:?}", started.elapsed());
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(20),
+        "{:?}",
+        started.elapsed()
+    );
 
     // Cut in the middle of a character.
     let page = ResumePage::parse(&"é".repeat(MAX_BYTES));

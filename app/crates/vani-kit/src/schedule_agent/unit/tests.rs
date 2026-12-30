@@ -19,11 +19,20 @@ fn unit(dir: &Path) -> ScheduleUnit {
     );
     script(&dir.join(HELPER_NAME), "#!/bin/sh\n");
     let units = dir.join("config/systemd/user");
-    ScheduleUnit { systemctl, units, helper: dir.join(HELPER_NAME), store: dir.join("store") }
+    ScheduleUnit {
+        systemctl,
+        units,
+        helper: dir.join(HELPER_NAME),
+        store: dir.join("store"),
+    }
 }
 
 fn calls(dir: &Path) -> Vec<String> {
-    std::fs::read_to_string(dir.join("calls")).unwrap_or_default().lines().map(str::to_owned).collect()
+    std::fs::read_to_string(dir.join("calls"))
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_owned)
+        .collect()
 }
 
 #[test]
@@ -36,7 +45,10 @@ fn the_switch_writes_the_unit_starts_it_and_takes_it_away() {
     let text = std::fs::read_to_string(unit.file()).unwrap();
     for line in [
         format!("ExecStart=\"{}\"", unit.helper.display()),
-        format!("Environment=\"VANI_APPLY_STORE_DIR={}\"", unit.store.display()),
+        format!(
+            "Environment=\"VANI_APPLY_STORE_DIR={}\"",
+            unit.store.display()
+        ),
         "WantedBy=default.target".to_owned(),
     ] {
         assert!(text.lines().any(|l| l == line), "{line} is not in\n{text}");
@@ -59,12 +71,22 @@ fn a_missing_helper_or_service_manager_is_said() {
     let dir = tempfile::tempdir().unwrap();
     let unit = unit(dir.path());
     std::fs::write(dir.path().join("down"), "").unwrap();
-    let (Unusable(why), NotRegistered) = unit.read() else { panic!("read as ready") };
+    let (Unusable(why), NotRegistered) = unit.read() else {
+        panic!("read as ready")
+    };
     assert!(why.contains("Failed to connect to bus"), "{why}");
-    assert!(unit.register().unwrap_err().text().contains("Failed to connect to bus"));
+    assert!(
+        unit.register()
+            .unwrap_err()
+            .text()
+            .contains("Failed to connect to bus")
+    );
     std::fs::remove_file(&unit.helper).unwrap();
     assert!(matches!(unit.read().0, Unusable(why) if why.contains("helper")));
-    let gone = ScheduleUnit { systemctl: dir.path().join("none"), ..unit };
+    let gone = ScheduleUnit {
+        systemctl: dir.path().join("none"),
+        ..unit
+    };
     assert!(gone.register().is_err());
 }
 
@@ -79,8 +101,19 @@ fn a_path_cannot_add_to_the_unit() {
     // `systemd-analyze verify` finds the program under this name; a doubled dollar it takes as it stands.
     let text = odd.unit().unwrap();
     assert!(text.contains(r#"ExecStart="/a b/100%%/$HOME/x""#), "{text}");
-    assert!(text.contains(r#"Environment="VANI_APPLY_STORE_DIR=/s/\"q\"/\\x%%h""#), "{text}");
+    assert!(
+        text.contains(r#"Environment="VANI_APPLY_STORE_DIR=/s/\"q\"/\\x%%h""#),
+        "{text}"
+    );
     for bad in ["/a\nExecStartPre=/bin/x", "/a\"/x", "/a'/x", r"/a\x"] {
-        assert!(ScheduleUnit { helper: bad.into(), ..odd.clone() }.unit().is_err(), "{bad}");
+        assert!(
+            ScheduleUnit {
+                helper: bad.into(),
+                ..odd.clone()
+            }
+            .unit()
+            .is_err(),
+            "{bad}"
+        );
     }
 }

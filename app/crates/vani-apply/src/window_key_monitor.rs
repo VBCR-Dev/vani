@@ -29,7 +29,8 @@ pub fn bind_key(keys: &str, action: impl Action, context: Option<&str>, cx: &mut
 
 /// `keys` as the system writes them, for a label or a tooltip: "⌘Q" on a Mac, "Ctrl+Q" elsewhere.
 pub fn shortcut_text(keys: &str, cx: &App) -> String {
-    Keystroke::parse_with_os(keys, cx.platform_info().os).map_or_else(|_| keys.to_owned(), |key| Kbd::format(&key))
+    Keystroke::parse_with_os(keys, cx.platform_info().os)
+        .map_or_else(|_| keys.to_owned(), |key| Kbd::format(&key))
 }
 
 /// Where the keyboard focus sits in a window.
@@ -41,7 +42,10 @@ pub struct WindowKeyFocus {
 
 impl WindowKeyFocus {
     pub fn of(window: &mut Window, cx: &mut App) -> Self {
-        Self { text_editing: window.has_focused_input(cx), sheet: window.has_active_dialog(cx) }
+        Self {
+            text_editing: window.has_focused_input(cx),
+            sheet: window.has_active_dialog(cx),
+        }
     }
 }
 
@@ -69,7 +73,9 @@ impl WindowKeyDownMonitor {
                     return;
                 }
                 let focus = WindowKeyFocus::of(window, cx);
-                let Some(action) = matches(&event.keystroke, focus) else { return };
+                let Some(action) = matches(&event.keystroke, focus) else {
+                    return;
+                };
                 cx.stop_propagation();
                 if window.focused(cx).is_none() {
                     KeyReleases::listen(window, cx);
@@ -99,7 +105,9 @@ fn is_repeat(key: &Keystroke, told: Option<bool>, cx: &mut App) -> bool {
     let last = Rc::clone(&cx.default_global::<LastMatched>().0);
     let mut last = last.borrow_mut();
     let repeat = last.as_ref().is_some_and(|(k, at)| {
-        k.key == key.key && k.modifiers == key.modifiers && now.saturating_duration_since(*at) < REPEAT_GAP
+        k.key == key.key
+            && k.modifiers == key.modifiers
+            && now.saturating_duration_since(*at) < REPEAT_GAP
     });
     *last = Some((key.clone(), now));
     repeat
@@ -128,12 +136,17 @@ impl KeyReleases {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         // The key that is down may have removed what had the focus. An open dialog keeps the focus itself.
         let focus_lost = cx.on_focus_lost(window, |this, window, cx| {
-            let is_down = cx.try_global::<LastMatched>().is_some_and(|last| last.0.borrow().is_some());
+            let is_down = cx
+                .try_global::<LastMatched>()
+                .is_some_and(|last| last.0.borrow().is_some());
             if is_down && !window.has_active_dialog(cx) {
                 window.focus(&this.focus, cx);
             }
         });
-        Self { focus: cx.focus_handle(), _focus_lost: focus_lost }
+        Self {
+            focus: cx.focus_handle(),
+            _focus_lost: focus_lost,
+        }
     }
 
     fn listen(window: &mut Window, cx: &mut App) {
@@ -147,7 +160,9 @@ impl KeyReleases {
 
 impl RootPlugin for KeyReleases {
     fn style(&self, surface: &mut Stateful<Div>, _: &mut Window, _: &mut App) {
-        surface.interactivity().capture_key_up(|_, _, cx| key_released(cx));
+        surface
+            .interactivity()
+            .capture_key_up(|_, _, cx| key_released(cx));
     }
 
     fn has_open_layers(&self, _: &App) -> bool {

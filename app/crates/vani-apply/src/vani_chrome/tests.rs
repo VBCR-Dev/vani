@@ -4,7 +4,13 @@ use super::*;
 
 /// WCAG 2.2 relative luminance.
 fn luminance(c: Rgba) -> f32 {
-    let linear = |v: f32| if v <= 0.040_45 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+    let linear = |v: f32| {
+        if v <= 0.040_45 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
     0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b)
 }
 
@@ -33,9 +39,22 @@ fn every_tone_is_readable_on_the_window_a_card_and_its_own_surface() {
             for (under, name) in [(n.window, "window"), (n.card, "card")] {
                 let what = format!("{tone:?} on the {name}, dark {dark}, high contrast {high}");
                 at_least(minimum(high), v.foreground, under, &what);
-                at_least(minimum(high), v.foreground, over(v.surface_fill, under), &format!("{what}, tinted"));
+                at_least(
+                    minimum(high),
+                    v.foreground,
+                    over(v.surface_fill, under),
+                    &format!("{what}, tinted"),
+                );
             }
-            assert!(if high { v.border.a >= 0.75 } else { v.border.a < 0.55 }, "{tone:?} border: {}", v.border.a);
+            assert!(
+                if high {
+                    v.border.a >= 0.75
+                } else {
+                    v.border.a < 0.55
+                },
+                "{tone:?} border: {}",
+                v.border.a
+            );
         }
     }
 }
@@ -44,10 +63,20 @@ fn every_tone_is_readable_on_the_window_a_card_and_its_own_surface() {
 fn text_is_readable_on_every_neutral_surface() {
     for (dark, high) in APPEARANCES {
         let n = neutrals(dark, high);
-        for (under, name) in [(n.window, "window"), (n.card, "card"), (n.sidebar, "sidebar"), (n.hover, "hover")] {
+        for (under, name) in [
+            (n.window, "window"),
+            (n.card, "card"),
+            (n.sidebar, "sidebar"),
+            (n.hover, "hover"),
+        ] {
             let what = format!("on the {name}, dark {dark}, high contrast {high}");
             at_least(7.0, n.text, under, &format!("text {what}"));
-            at_least(minimum(high), n.secondary, under, &format!("secondary text {what}"));
+            at_least(
+                minimum(high),
+                n.secondary,
+                under,
+                &format!("secondary text {what}"),
+            );
         }
     }
 }
@@ -55,23 +84,50 @@ fn text_is_readable_on_every_neutral_surface() {
 /// The theme gpui-component draws its own widgets with: the text on filled buttons and on the sidebar's selection.
 #[test]
 fn the_component_theme_is_readable_in_every_appearance() {
-    let color = |c: &Option<SharedString>| -> Rgba { Rgba::try_from(c.as_ref().expect("a colour").as_ref()).unwrap() };
+    let color = |c: &Option<SharedString>| -> Rgba {
+        Rgba::try_from(c.as_ref().expect("a colour").as_ref()).unwrap()
+    };
     for (dark, high) in APPEARANCES {
         let theme = theme_config(dark, high);
         let c = &theme.colors;
         for (text, under, what) in [
             (&c.button_primary_foreground, &c.button_primary, "primary"),
-            (&c.button_primary_foreground, &c.button_primary_hover, "primary, hovered"),
-            (&c.button_primary_foreground, &c.button_primary_active, "primary, pressed"),
+            (
+                &c.button_primary_foreground,
+                &c.button_primary_hover,
+                "primary, hovered",
+            ),
+            (
+                &c.button_primary_foreground,
+                &c.button_primary_active,
+                "primary, pressed",
+            ),
             (&c.button_danger_foreground, &c.button_danger, "danger"),
-            (&c.button_danger_foreground, &c.button_danger_hover, "danger, hovered"),
-            (&c.button_danger_foreground, &c.button_danger_active, "danger, pressed"),
-            (&c.sidebar_accent_foreground, &c.sidebar_accent, "the sidebar's selection"),
+            (
+                &c.button_danger_foreground,
+                &c.button_danger_hover,
+                "danger, hovered",
+            ),
+            (
+                &c.button_danger_foreground,
+                &c.button_danger_active,
+                "danger, pressed",
+            ),
+            (
+                &c.sidebar_accent_foreground,
+                &c.sidebar_accent,
+                "the sidebar's selection",
+            ),
             (&c.popover_foreground, &c.popover, "a popover"),
             (&c.muted_foreground, &c.background, "secondary text"),
             (&c.link, &c.background, "a link"),
         ] {
-            at_least(4.5, color(text), color(under), &format!("{what}, dark {dark}, high contrast {high}"));
+            at_least(
+                4.5,
+                color(text),
+                color(under),
+                &format!("{what}, dark {dark}, high contrast {high}"),
+            );
         }
         // What a control is seen by (SC 1.4.11).
         assert!(ratio(color(&c.ring), color(&c.background)) >= 3.0);
@@ -84,7 +140,9 @@ fn a_tone_has_one_colour_for_each_status() {
     assert_eq!(status::APPLIED, SemanticTone::Healthy);
     let mut seen = std::collections::HashSet::new();
     assert!(
-        SemanticTone::ALL_CASES.into_iter().all(|t| seen.insert(format!("{:?}", t.variant(false, false).foreground)))
+        SemanticTone::ALL_CASES
+            .into_iter()
+            .all(|t| seen.insert(format!("{:?}", t.variant(false, false).foreground)))
     );
 }
 
@@ -94,13 +152,36 @@ fn a_tone_follows_the_theme_and_the_contrast(cx: &mut TestAppContext) {
         gpui_kit::init(cx);
         install(cx);
         for (dark, high) in APPEARANCES {
-            Theme::change(if dark { ThemeMode::Dark } else { ThemeMode::Light }, None, cx);
+            Theme::change(
+                if dark {
+                    ThemeMode::Dark
+                } else {
+                    ThemeMode::Light
+                },
+                None,
+                cx,
+            );
             set_increased_contrast(high, cx);
-            Theme::change(if dark { ThemeMode::Dark } else { ThemeMode::Light }, None, cx);
+            Theme::change(
+                if dark {
+                    ThemeMode::Dark
+                } else {
+                    ThemeMode::Light
+                },
+                None,
+                cx,
+            );
             let expected: Hsla = SemanticTone::Problem.variant(dark, high).foreground.into();
-            assert_eq!(SemanticTone::Problem.foreground(cx), expected, "dark {dark}, high contrast {high}");
+            assert_eq!(
+                SemanticTone::Problem.foreground(cx),
+                expected,
+                "dark {dark}, high contrast {high}"
+            );
             let background: Rgba = cx.theme().background.into();
-            assert!((background.r - neutrals(dark, high).window.r).abs() < 0.01, "dark {dark}: {background:?}");
+            assert!(
+                (background.r - neutrals(dark, high).window.r).abs() < 0.01,
+                "dark {dark}: {background:?}"
+            );
         }
     });
 }

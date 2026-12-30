@@ -42,9 +42,16 @@ impl Error for Words {}
 fn sanitize_detail_bounds_and_strips_control_characters() {
     let noisy = "line1\n\tline2\u{0007}\u{001B}[31mred\u{0000}text";
     assert_eq!(sanitize(noisy).as_deref(), Some("line1 line2 [31mred text"));
-    assert_eq!(sanitize("a\u{2028}b\u{202E}c\u{2029}").as_deref(), Some("a b c"));
+    assert_eq!(
+        sanitize("a\u{2028}b\u{202E}c\u{2029}").as_deref(),
+        Some("a b c")
+    );
     assert_eq!(count(&sanitize(&"x".repeat(500)).unwrap()), 300);
-    assert_eq!(count(&sanitize(&"👨‍👩‍👧é".repeat(500)).unwrap()), 300, "cut between characters");
+    assert_eq!(
+        count(&sanitize(&"👨‍👩‍👧é".repeat(500)).unwrap()),
+        300,
+        "cut between characters"
+    );
     assert_eq!(sanitize("  \n\t\r  "), None);
     assert_eq!(sanitize(""), None);
     assert_eq!(UserFacingError::sanitize_detail(None, 300), None);
@@ -53,16 +60,35 @@ fn sanitize_detail_bounds_and_strips_control_characters() {
 
 #[test]
 fn errors_say_plain_words() {
-    assert_eq!(resume("timeout", "timed out", None).to_string(), "timed out");
-    assert_eq!(resume("timeout", "", None).to_string(), "Resume operation failed (timeout).");
-    assert_eq!(ResumePreviewFileFailure::new("no page").to_string(), "no page");
-    assert_eq!(ScheduleToggleFault::JobMissing.to_string(), "The schedule agent is not registered.");
-    assert_eq!(ScheduleToggleFault::Message("Approval required.".into()).to_string(), "Approval required.");
+    assert_eq!(
+        resume("timeout", "timed out", None).to_string(),
+        "timed out"
+    );
+    assert_eq!(
+        resume("timeout", "", None).to_string(),
+        "Resume operation failed (timeout)."
+    );
+    assert_eq!(
+        ResumePreviewFileFailure::new("no page").to_string(),
+        "no page"
+    );
+    assert_eq!(
+        ScheduleToggleFault::JobMissing.to_string(),
+        "The schedule agent is not registered."
+    );
+    assert_eq!(
+        ScheduleToggleFault::Message("Approval required.".into()).to_string(),
+        "Approval required."
+    );
     assert_eq!(
         NativeMessagingReadError::Truncated.to_string(),
         "The browser connection closed before the message finished."
     );
-    assert!(NativeMessagingReadError::TooLarge(9999).to_string().contains("9999"));
+    assert!(
+        NativeMessagingReadError::TooLarge(9999)
+            .to_string()
+            .contains("9999")
+    );
 }
 
 #[test]
@@ -78,7 +104,10 @@ fn new_bounds_the_detail_and_drops_a_blank_hint() {
     let e = UserFacingError::new("Failed.", Some(&"x".repeat(500)), true, Some("  \n"));
     assert_eq!(e.technical_detail.unwrap().len(), 300);
     assert_eq!(e.recovery_hint, None);
-    assert_eq!(UserFacingError::new("Failed.", Some("  \n\t\r  "), false, None).technical_detail, None);
+    assert_eq!(
+        UserFacingError::new("Failed.", Some("  \n\t\r  "), false, None).technical_detail,
+        None
+    );
 }
 
 #[test]
@@ -121,14 +150,28 @@ fn map_edit_error_is_non_retryable_with_plain_message() {
 fn map_resume_failure_respects_paid_guardrail() {
     let unpaid = mapped(resume("timeout", "timed out", None));
     assert!(unpaid.can_retry && unpaid.message.contains("timed out"));
-    assert_eq!(unpaid.technical_detail.as_deref(), Some("timeout: timed out"));
+    assert_eq!(
+        unpaid.technical_detail.as_deref(),
+        Some("timeout: timed out")
+    );
     let cap = mapped(resume("cap_reached", "cap hit", None));
     assert!(!cap.can_retry && cap.recovery_hint.is_some());
 
     // A failure that already cost money never offers Retry, whatever its code.
     for code in [
-        "cancelled", "provider", "timeout", "busy", "store", "keychain", "render", "bind",
-        "too_large", "no_reply", "unreadable_reply", "made_up_code", "",
+        "cancelled",
+        "provider",
+        "timeout",
+        "busy",
+        "store",
+        "keychain",
+        "render",
+        "bind",
+        "too_large",
+        "no_reply",
+        "unreadable_reply",
+        "made_up_code",
+        "",
     ] {
         let paid = ResumeCost::new(Some(0.01), true, 1);
         assert!(!mapped(resume(code, "m", Some(paid))).can_retry, "{code}");
@@ -137,10 +180,15 @@ fn map_resume_failure_respects_paid_guardrail() {
 
 #[test]
 fn map_resume_preview_file_failure() {
-    let m = mapped(ResumePreviewFileFailure::new("the preview page is empty or too large"));
+    let m = mapped(ResumePreviewFileFailure::new(
+        "the preview page is empty or too large",
+    ));
     assert_eq!(m.message, "The preview page is empty or too large.");
     assert!(m.can_retry);
-    assert_eq!(m.technical_detail.as_deref(), Some("the preview page is empty or too large"));
+    assert_eq!(
+        m.technical_detail.as_deref(),
+        Some("the preview page is empty or too large")
+    );
 }
 
 #[test]
@@ -156,30 +204,50 @@ fn map_schedule_toggle_fault() {
 #[test]
 fn map_native_messaging_read_error() {
     let truncated = mapped(NativeMessagingReadError::Truncated);
-    assert_eq!(truncated.message, "The browser connection closed before the message finished.");
+    assert_eq!(
+        truncated.message,
+        "The browser connection closed before the message finished."
+    );
     assert!(truncated.can_retry && truncated.recovery_hint.is_some());
     let large = mapped(NativeMessagingReadError::TooLarge(2_000_000));
-    assert_eq!(large.message, "The browser sent a message that was too large to process.");
+    assert_eq!(
+        large.message,
+        "The browser sent a message that was too large to process."
+    );
     assert!(!large.can_retry && large.technical_detail.unwrap().contains("2000000"));
 }
 
 #[test]
 fn map_draft_settings_load_error() {
-    let m = mapped(DraftSettingsLoadError { reason: "not valid settings JSON".into() });
+    let m = mapped(DraftSettingsLoadError {
+        reason: "not valid settings JSON".into(),
+    });
     assert!(m.message.contains("not valid settings JSON"));
     assert!(!m.can_retry && m.recovery_hint.is_some());
-    assert_eq!(m.technical_detail.as_deref(), Some("not valid settings JSON"));
+    assert_eq!(
+        m.technical_detail.as_deref(),
+        Some("not valid settings JSON")
+    );
 }
 
 #[test]
 fn map_sqlite_bank_store_error() {
     let busy = mapped(SQLiteBankStoreStoreError::Busy("database is locked".into()));
-    assert_eq!(busy.message, "The answer bank is busy in another process. Try again in a moment.");
+    assert_eq!(
+        busy.message,
+        "The answer bank is busy in another process. Try again in a moment."
+    );
     assert!(busy.can_retry);
-    assert_eq!(busy.technical_detail.as_deref(), Some("SQLite busy: database is locked"));
+    assert_eq!(
+        busy.technical_detail.as_deref(),
+        Some("SQLite busy: database is locked")
+    );
     let corrupt = mapped(SQLiteBankStoreStoreError::Corrupt("malformed page".into()));
     assert!(!corrupt.can_retry && corrupt.recovery_hint.is_some());
-    assert_eq!(corrupt.technical_detail.as_deref(), Some("SQLite corrupt: malformed page"));
+    assert_eq!(
+        corrupt.technical_detail.as_deref(),
+        Some("SQLite corrupt: malformed page")
+    );
 }
 
 #[test]
@@ -195,10 +263,26 @@ fn map_io_errors() {
     use std::io::{Error as Io, ErrorKind as K};
     for (kind, message, retry) in [
         (K::NotFound, "The file could not be found.", false),
-        (K::PermissionDenied, "Vani Apply does not have permission to access this file.", false),
-        (K::StorageFull, "There is not enough disk space to save the file.", true),
-        (K::ReadOnlyFilesystem, "The destination folder is read-only and cannot be modified.", false),
-        (K::ResourceBusy, "A required resource is temporarily busy. Try again in a moment.", true),
+        (
+            K::PermissionDenied,
+            "Vani Apply does not have permission to access this file.",
+            false,
+        ),
+        (
+            K::StorageFull,
+            "There is not enough disk space to save the file.",
+            true,
+        ),
+        (
+            K::ReadOnlyFilesystem,
+            "The destination folder is read-only and cannot be modified.",
+            false,
+        ),
+        (
+            K::ResourceBusy,
+            "A required resource is temporarily busy. Try again in a moment.",
+            true,
+        ),
         (K::TimedOut, "The operation timed out. Try again.", true),
         (K::InvalidInput, "A file or system operation failed.", false),
     ] {
@@ -219,7 +303,9 @@ fn a_reply_that_did_not_decode_never_quotes_its_value() {
 
 #[test]
 fn a_context_does_not_hide_the_error_under_it() {
-    let e = Err::<(), _>(BankError::new("store busy", Some("busy".into()))).context("saving").unwrap_err();
+    let e = Err::<(), _>(BankError::new("store busy", Some("busy".into())))
+        .context("saving")
+        .unwrap_err();
     assert_eq!(message(e.as_ref(), "x"), "store busy");
 }
 

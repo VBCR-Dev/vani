@@ -38,9 +38,15 @@ impl Pane {
     async fn open(draw: &str, fails: &[&str], cx: &mut TestAppContext) -> Self {
         let app = TestApp::new(cx).await;
         std::fs::write(app.path("draw.json"), draw).unwrap();
-        fails.iter().for_each(|what| std::fs::write(app.path(&format!("{what}.fail")), "").unwrap());
+        fails
+            .iter()
+            .for_each(|what| std::fs::write(app.path(&format!("{what}.fail")), "").unwrap());
         script(&app.path("vani"), VANI);
-        let (window, _) = app.window((820., 520.), cx, |window, cx| cx.new(|cx| AuditView::new(window, cx))).await;
+        let (window, _) = app
+            .window((820., 520.), cx, |window, cx| {
+                cx.new(|cx| AuditView::new(window, cx))
+            })
+            .await;
         Self { app, window }
     }
 
@@ -70,7 +76,12 @@ impl Pane {
 
     async fn answered(&self, call: &str, cx: &mut TestAppContext) {
         let log = self.app.path("calls.log");
-        eventually(cx, call, |_| std::fs::read_to_string(&log).unwrap_or_default().contains(call)).await;
+        eventually(cx, call, |_| {
+            std::fs::read_to_string(&log)
+                .unwrap_or_default()
+                .contains(call)
+        })
+        .await;
     }
 
     async fn at(&self, position: &str, cx: &mut TestAppContext) {
@@ -94,7 +105,10 @@ async fn a_card_is_read_and_answered_by_key_to_the_end(cx: &mut TestAppContext) 
     pane.at("1 of 2", cx).await;
     assert_eq!(pane.reads("audit.title", cx), "Weekly audit");
     assert_eq!(pane.reads("audit.seed", cx), "2026-W43");
-    assert_eq!(pane.reads("audit.skipped.0", cx), "Not drawn: disagreement cells: no readings");
+    assert_eq!(
+        pane.reads("audit.skipped.0", cx),
+        "Not drawn: disagreement cells: no readings"
+    );
     // Board text is shown as it is, never as Markdown.
     assert_eq!(pane.reads("audit.card.title", cx), "**Title** gh:a:1");
     assert_eq!(pane.reads("audit.card.company", cx), "Co");
@@ -105,7 +119,10 @@ async fn a_card_is_read_and_answered_by_key_to_the_end(cx: &mut TestAppContext) 
     });
     // A maybe waits for its reason, and Escape takes it back.
     pane.press("m", cx);
-    assert_eq!(pane.reads("audit.reasons.title", cx), "Maybe: what kept it from a yes?");
+    assert_eq!(
+        pane.reads("audit.reasons.title", cx),
+        "Maybe: what kept it from a yes?"
+    );
     pane.press("escape", cx);
     assert!(!there(pane.window, "audit.reasons", cx));
     pane.press("m", cx);
@@ -114,14 +131,28 @@ async fn a_card_is_read_and_answered_by_key_to_the_end(cx: &mut TestAppContext) 
     pane.answered("audit answer", cx).await;
     pane.press("y", cx);
     pane.until("audit.done.title", cx).await;
-    assert_eq!(pane.reads("audit.done.answered", cx), "2 answered (draw 2026-W43)");
+    assert_eq!(
+        pane.reads("audit.done.answered", cx),
+        "2 answered (draw 2026-W43)"
+    );
     assert_eq!(pane.reads("audit.done.yes", cx), "Yes: 1");
     assert_eq!(pane.reads("audit.done.maybe", cx), "Maybe: 1");
     let log = std::fs::read_to_string(pane.app.path("calls.log")).unwrap();
-    let answers: Vec<&str> = log.lines().filter(|l| l.starts_with("audit answer")).collect();
+    let answers: Vec<&str> = log
+        .lines()
+        .filter(|l| l.starts_with("audit answer"))
+        .collect();
     assert_eq!(answers.len(), 2, "{log}");
-    assert!(answers[0].contains("gh:a:1") && answers[0].contains("maybe") && answers[0].contains("domain"), "{log}");
-    assert!(answers[1].contains("gh:a:2") && answers[1].contains("yes"), "{log}");
+    assert!(
+        answers[0].contains("gh:a:1")
+            && answers[0].contains("maybe")
+            && answers[0].contains("domain"),
+        "{log}"
+    );
+    assert!(
+        answers[1].contains("gh:a:2") && answers[1].contains("yes"),
+        "{log}"
+    );
     pane.click("audit.start", cx);
     pane.at("1 of 2", cx).await;
 }
@@ -154,9 +185,18 @@ async fn the_buttons_answer_too_and_return_gives_no_reason(cx: &mut TestAppConte
 async fn a_draw_that_fails_says_why_and_tries_again(cx: &mut TestAppContext) {
     let pane = Pane::open(TWO, &["draw"], cx).await;
     pane.until("audit.message.title", cx).await;
-    assert_eq!(pane.reads("audit.message.title", cx), "The audit could not be read");
-    assert!(pane.reads("audit.message.detail", cx).contains("labels unreadable"));
-    assert_eq!(pane.see(cx, verdict_blocked_reason).as_deref(), Some("The audit could not be read."));
+    assert_eq!(
+        pane.reads("audit.message.title", cx),
+        "The audit could not be read"
+    );
+    assert!(
+        pane.reads("audit.message.detail", cx)
+            .contains("labels unreadable")
+    );
+    assert_eq!(
+        pane.see(cx, verdict_blocked_reason).as_deref(),
+        Some("The audit could not be read.")
+    );
     pane.mend("draw");
     pane.click("audit.start", cx);
     pane.at("1 of 2", cx).await;
@@ -183,8 +223,13 @@ async fn an_empty_draw_is_not_an_error(cx: &mut TestAppContext) {
 async fn an_unread_card_takes_no_verdict(cx: &mut TestAppContext) {
     let pane = Pane::open(TWO, &["show", "impressions"], cx).await;
     pane.until("audit.card_error", cx).await;
-    assert!(pane.reads("audit.card_error.detail", cx).contains("no such posting"));
-    act(pane.window, cx, |window, _| assert!(window.find("audit.verdict.yes").disabled().unwrap()));
+    assert!(
+        pane.reads("audit.card_error.detail", cx)
+            .contains("no such posting")
+    );
+    act(pane.window, cx, |window, _| {
+        assert!(window.find("audit.verdict.yes").disabled().unwrap())
+    });
     pane.press("y", cx);
     pane.press("n", cx);
     assert!(!there(pane.window, "audit.reasons", cx));
@@ -196,11 +241,18 @@ async fn an_unread_card_takes_no_verdict(cx: &mut TestAppContext) {
     pane.mend("impressions");
     let audit = pane.app.models.audit.clone();
     act(pane.window, cx, |window, cx| {
-        let retry = window.within("audit.impressions").find_by_label("Retry").bounds().center();
+        let retry = window
+            .within("audit.impressions")
+            .find_by_label("Retry")
+            .bounds()
+            .center();
         window.pointer_down(retry, gpui_kit::MouseButton::Left, cx);
         window.pointer_up(retry, gpui_kit::MouseButton::Left, cx);
     });
-    eventually(cx, "the report", |cx| audit.read(cx).impressions_error().is_none()).await;
+    eventually(cx, "the report", |cx| {
+        audit.read(cx).impressions_error().is_none()
+    })
+    .await;
     act(pane.window, cx, |_, _| {});
     assert!(!there(pane.window, "audit.impressions", cx));
 }
@@ -223,25 +275,53 @@ async fn the_draw_options_step_within_their_bounds(cx: &mut TestAppContext) {
     pane.click("audit.options.button", cx);
     pane.until("audit.options.panel", cx).await;
     assert_eq!(pane.reads("audit.options.title", cx), "Draw options");
-    assert_eq!(pane.reads("audit.options.disagree.value", cx), "Disagreement picks: 5");
-    assert_eq!(pane.reads("audit.options.neighbours.value", cx), "Near your yeses: 3");
-    assert_eq!(pane.reads("audit.options.engineering.value", cx), "Engineering picks: 3");
-    act(pane.window, cx, |window, _| assert!(window.find("audit.options.defaults").disabled().unwrap()));
+    assert_eq!(
+        pane.reads("audit.options.disagree.value", cx),
+        "Disagreement picks: 5"
+    );
+    assert_eq!(
+        pane.reads("audit.options.neighbours.value", cx),
+        "Near your yeses: 3"
+    );
+    assert_eq!(
+        pane.reads("audit.options.engineering.value", cx),
+        "Engineering picks: 3"
+    );
+    act(pane.window, cx, |window, _| {
+        assert!(window.find("audit.options.defaults").disabled().unwrap())
+    });
     pane.click("audit.options.disagree.more", cx);
-    assert_eq!(pane.reads("audit.options.disagree.value", cx), "Disagreement picks: 6");
+    assert_eq!(
+        pane.reads("audit.options.disagree.value", cx),
+        "Disagreement picks: 6"
+    );
     for _ in 0..3 {
         pane.click("audit.options.engineering.less", cx);
     }
     act(pane.window, cx, |window, _| {
-        assert!(window.find("audit.options.engineering.less").disabled().unwrap());
-        assert_ne!(window.find("audit.options.engineering.more").disabled(), Some(true));
+        assert!(
+            window
+                .find("audit.options.engineering.less")
+                .disabled()
+                .unwrap()
+        );
+        assert_ne!(
+            window.find("audit.options.engineering.more").disabled(),
+            Some(true)
+        );
     });
     // The card's keys are not taken under the options.
     pane.press("y", cx);
     assert_eq!(pane.reads("audit.position", cx), "1 of 2");
     pane.click("audit.options.defaults", cx);
-    assert_eq!(pane.reads("audit.options.engineering.value", cx), "Engineering picks: 3");
-    assert_eq!(pane.see(cx, |m| (m.disagree(), defaults_blocked_reason(m).is_some())), (5, true));
+    assert_eq!(
+        pane.reads("audit.options.engineering.value", cx),
+        "Engineering picks: 3"
+    );
+    assert_eq!(
+        pane.see(cx, |m| (m.disagree(), defaults_blocked_reason(m).is_some())),
+        (5, true)
+    );
 }
 
 #[gpui_kit::test]
@@ -256,29 +336,77 @@ async fn why_a_button_is_off_is_said_in_words(cx: &mut TestAppContext) {
     std::fs::write(app.path("draw.json"), TWO).unwrap();
     script(&app.path("vani"), VANI);
     audit.update(cx, |m, cx| m.start(cx)).await;
-    audit.read_with(cx, |m, _| assert!(draw_blocked_reason(m).unwrap().contains("still has postings")));
+    audit.read_with(cx, |m, _| {
+        assert!(
+            draw_blocked_reason(m)
+                .unwrap()
+                .contains("still has postings")
+        )
+    });
 }
 
 #[test]
 fn the_keys_yield_to_text_sheets_and_modifiers() {
     let key = |text: &'static str| Keystroke::parse(text).unwrap();
     let here = WindowKeyFocus::default();
-    let all = KeysTaken { verdicts: true, reasons: true, on_a_reason: false };
-    assert_eq!(all.action(&key("y"), here), Some(AuditKey::Verdict(AuditVerdict::Yes)));
-    assert_eq!(all.action(&key("1"), here), Some(AuditKey::Reason(Some(AuditReason::ALL_CASES[0]))));
-    assert_eq!(all.action(&key("enter"), here), Some(AuditKey::Reason(None)));
+    let all = KeysTaken {
+        verdicts: true,
+        reasons: true,
+        on_a_reason: false,
+    };
+    assert_eq!(
+        all.action(&key("y"), here),
+        Some(AuditKey::Verdict(AuditVerdict::Yes))
+    );
+    assert_eq!(
+        all.action(&key("1"), here),
+        Some(AuditKey::Reason(Some(AuditReason::ALL_CASES[0])))
+    );
+    assert_eq!(
+        all.action(&key("enter"), here),
+        Some(AuditKey::Reason(None))
+    );
     // Return on a focused button is that button's.
-    assert_eq!(KeysTaken { on_a_reason: true, ..all }.action(&key("enter"), here), None);
+    assert_eq!(
+        KeysTaken {
+            on_a_reason: true,
+            ..all
+        }
+        .action(&key("enter"), here),
+        None
+    );
     for text in ["ctrl-y", "alt-1", "f1", "space", "x", "6"] {
         assert_eq!(all.action(&key(text), here), None, "{text}");
     }
-    let busy = [WindowKeyFocus { text_editing: true, ..here }, WindowKeyFocus { sheet: true, ..here }];
-    assert!(busy.into_iter().all(|focus| all.action(&key("y"), focus).is_none()));
+    let busy = [
+        WindowKeyFocus {
+            text_editing: true,
+            ..here
+        },
+        WindowKeyFocus {
+            sheet: true,
+            ..here
+        },
+    ];
+    assert!(
+        busy.into_iter()
+            .all(|focus| all.action(&key("y"), focus).is_none())
+    );
     assert_eq!(KeysTaken::default().action(&key("y"), here), None);
-    assert_eq!(KeysTaken { verdicts: true, ..KeysTaken::default() }.action(&key("escape"), here), None);
+    assert_eq!(
+        KeysTaken {
+            verdicts: true,
+            ..KeysTaken::default()
+        }
+        .action(&key("escape"), here),
+        None
+    );
 }
 
 #[test]
 fn a_line_not_drawn_is_cut() {
-    assert_eq!(not_drawn(&"é".repeat(900)).chars().count(), "Not drawn: ".len() + 300);
+    assert_eq!(
+        not_drawn(&"é".repeat(900)).chars().count(),
+        "Not drawn: ".len() + 300
+    );
 }

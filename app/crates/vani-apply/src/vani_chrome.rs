@@ -6,8 +6,9 @@ use gpui_kit::component::label::Label;
 use gpui_kit::component::{ActiveTheme, StyledExt as _, Theme, ThemeConfig, ThemeMode};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    AnyElement, App, Div, ElementId, Global, Hsla, InteractiveElement, IntoElement, ParentElement, RenderOnce, Rgba,
-    SharedString, StatefulInteractiveElement, Styled, TextOverflow, Window, div, px, rems,
+    AnyElement, App, Div, ElementId, Global, Hsla, InteractiveElement, IntoElement, ParentElement,
+    RenderOnce, Rgba, SharedString, StatefulInteractiveElement, Styled, TextOverflow, Window, div,
+    px, rems,
 };
 
 /// Semantic tone palette for light, dark, and increased contrast in both. Every foreground is readable on its own
@@ -36,8 +37,14 @@ const fn rgba(r: f32, g: f32, b: f32, a: f32) -> Rgba {
 }
 
 impl SemanticTone {
-    pub const ALL_CASES: [Self; 6] =
-        [Self::Healthy, Self::Warning, Self::Problem, Self::Info, Self::Accent, Self::Neutral];
+    pub const ALL_CASES: [Self; 6] = [
+        Self::Healthy,
+        Self::Warning,
+        Self::Problem,
+        Self::Info,
+        Self::Accent,
+        Self::Neutral,
+    ];
 
     pub fn variant(self, is_dark: bool, is_high_contrast: bool) -> SemanticToneVariant {
         #[rustfmt::skip]
@@ -71,7 +78,11 @@ impl SemanticTone {
             (Self::Accent, true, true) => (rgba(0.86, 0.84, 1.00, 1.0), rgba(0.50, 0.48, 0.95, 0.12), rgba(0.86, 0.84, 1.00, 0.85)),
             (Self::Neutral, true, true) => (rgba(0.90, 0.90, 0.94, 1.0), rgba(0.65, 0.65, 0.70, 0.11), rgba(0.90, 0.90, 0.94, 0.80)),
         };
-        SemanticToneVariant { foreground, surface_fill, border }
+        SemanticToneVariant {
+            foreground,
+            surface_fill,
+            border,
+        }
     }
 
     fn current(self, cx: &App) -> SemanticToneVariant {
@@ -162,7 +173,11 @@ pub(crate) fn neutrals(is_dark: bool, is_high_contrast: bool) -> Neutrals {
         }
     };
     if is_high_contrast {
-        n.secondary = if is_dark { rgba(0.86, 0.86, 0.88, 1.0) } else { rgba(0.22, 0.22, 0.24, 1.0) };
+        n.secondary = if is_dark {
+            rgba(0.86, 0.86, 0.88, 1.0)
+        } else {
+            rgba(0.22, 0.22, 0.24, 1.0)
+        };
         n.separator = n.secondary;
         n.field_border = n.secondary;
     }
@@ -171,7 +186,16 @@ pub(crate) fn neutrals(is_dark: bool, is_high_contrast: bool) -> Neutrals {
 
 fn hex(c: Rgba) -> Option<SharedString> {
     let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-    Some(format!("#{:02x}{:02x}{:02x}{:02x}", byte(c.r), byte(c.g), byte(c.b), byte(c.a)).into())
+    Some(
+        format!(
+            "#{:02x}{:02x}{:02x}{:02x}",
+            byte(c.r),
+            byte(c.g),
+            byte(c.b),
+            byte(c.a)
+        )
+        .into(),
+    )
 }
 
 /// `c` drawn over `under`, which is opaque.
@@ -190,12 +214,20 @@ pub(crate) fn theme_config(is_dark: bool, is_high_contrast: bool) -> ThemeConfig
     let tone = |t: SemanticTone| t.variant(is_dark, is_high_contrast);
     let accent = tone(SemanticTone::Accent).foreground;
     // Text on a filled button: the tone itself is light in the dark theme and dark in the light one.
-    let on_fill = if is_dark { rgba(0.07, 0.07, 0.10, 1.0) } else { rgba(1.0, 1.0, 1.0, 1.0) };
+    let on_fill = if is_dark {
+        rgba(0.07, 0.07, 0.10, 1.0)
+    } else {
+        rgba(1.0, 1.0, 1.0, 1.0)
+    };
     let away = if is_dark { 0.0 } else { 1.0 };
 
     let mut theme = ThemeConfig::default();
     theme.name = if is_dark { "Vani Dark" } else { "Vani Light" }.into();
-    theme.mode = if is_dark { ThemeMode::Dark } else { ThemeMode::Light };
+    theme.mode = if is_dark {
+        ThemeMode::Dark
+    } else {
+        ThemeMode::Light
+    };
     theme.radius = Some(6);
     theme.radius_lg = Some(10);
 
@@ -272,13 +304,55 @@ pub(crate) fn theme_config(is_dark: bool, is_high_contrast: bool) -> ThemeConfig
             c.$text = hex(on_fill);
         };
     }
-    fill!(SemanticTone::Accent, primary, primary_hover, primary_active, primary_foreground);
-    fill!(SemanticTone::Problem, danger, danger_hover, danger_active, danger_foreground);
-    fill!(SemanticTone::Warning, warning, warning_hover, warning_active, warning_foreground);
-    fill!(SemanticTone::Healthy, success, success_hover, success_active, success_foreground);
-    fill!(SemanticTone::Info, info, info_hover, info_active, info_foreground);
-    fill!(SemanticTone::Accent, button_primary, button_primary_hover, button_primary_active, button_primary_foreground);
-    fill!(SemanticTone::Problem, button_danger, button_danger_hover, button_danger_active, button_danger_foreground);
+    fill!(
+        SemanticTone::Accent,
+        primary,
+        primary_hover,
+        primary_active,
+        primary_foreground
+    );
+    fill!(
+        SemanticTone::Problem,
+        danger,
+        danger_hover,
+        danger_active,
+        danger_foreground
+    );
+    fill!(
+        SemanticTone::Warning,
+        warning,
+        warning_hover,
+        warning_active,
+        warning_foreground
+    );
+    fill!(
+        SemanticTone::Healthy,
+        success,
+        success_hover,
+        success_active,
+        success_foreground
+    );
+    fill!(
+        SemanticTone::Info,
+        info,
+        info_hover,
+        info_active,
+        info_foreground
+    );
+    fill!(
+        SemanticTone::Accent,
+        button_primary,
+        button_primary_hover,
+        button_primary_active,
+        button_primary_foreground
+    );
+    fill!(
+        SemanticTone::Problem,
+        button_danger,
+        button_danger_hover,
+        button_danger_active,
+        button_danger_foreground
+    );
     fill!(
         SemanticTone::Warning,
         button_warning,
@@ -293,7 +367,13 @@ pub(crate) fn theme_config(is_dark: bool, is_high_contrast: bool) -> ThemeConfig
         button_success_active,
         button_success_foreground
     );
-    fill!(SemanticTone::Info, button_info, button_info_hover, button_info_active, button_info_foreground);
+    fill!(
+        SemanticTone::Info,
+        button_info,
+        button_info_hover,
+        button_info_active,
+        button_info_foreground
+    );
 
     c.chart_1 = hex(accent);
     c.chart_2 = hex(tone(SemanticTone::Info).foreground);
@@ -317,7 +397,9 @@ pub fn install(cx: &mut App) {
 /// Changes the theme with the system's appearance for as long as `window` lives.
 pub fn follow_system_appearance(window: &mut Window, cx: &mut App) {
     Theme::sync_system_appearance(Some(window), cx);
-    window.observe_window_appearance(|window, cx| Theme::sync_system_appearance(Some(window), cx)).detach();
+    window
+        .observe_window_appearance(|window, cx| Theme::sync_system_appearance(Some(window), cx))
+        .detach();
 }
 
 /// The text sizes of the app, named as in Swift. In rems, so they grow with the text size.
@@ -377,13 +459,21 @@ pub trait Chrome: Styled + Sized {
 
     fn card_style_with(self, padding: f32, corner_radius: f32, cx: &App) -> Self {
         let theme = cx.theme();
-        self.p(px(padding)).rounded(px(corner_radius)).bg(theme.group_box).border_1().border_color(theme.border)
+        self.p(px(padding))
+            .rounded(px(corner_radius))
+            .bg(theme.group_box)
+            .border_1()
+            .border_color(theme.border)
     }
 
     /// The tinted surface of a tone. It gets its border when `always_bordered`, or with increased contrast.
     fn semantic_surface(self, tone: SemanticTone, always_bordered: bool, cx: &App) -> Self {
         let this = self.bg(tone.surface_fill(cx));
-        if always_bordered || increased_contrast(cx) { this.border_1().border_color(tone.border(cx)) } else { this }
+        if always_bordered || increased_contrast(cx) {
+            this.border_1().border_color(tone.border(cx))
+        } else {
+            this
+        }
     }
 }
 
@@ -396,7 +486,12 @@ pub fn pane_column() -> Div {
 }
 
 pub fn pane_column_of(max_width: f32) -> Div {
-    div().flex().flex_col().w_full().max_w(px(max_width)).p(px(20.))
+    div()
+        .flex()
+        .flex_col()
+        .w_full()
+        .max_w(px(max_width))
+        .p(px(20.))
 }
 
 /// A pane's whole height, scrolling its column. `id` keeps the scroll position.
@@ -408,7 +503,10 @@ pub struct PaneScroll {
 
 impl PaneScroll {
     pub fn new(id: impl Into<ElementId>) -> Self {
-        Self { id: id.into(), column: pane_column().gap_4() }
+        Self {
+            id: id.into(),
+            column: pane_column().gap_4(),
+        }
     }
 
     /// The column to put the content in, when the common one does not fit.
@@ -429,11 +527,13 @@ impl RenderOnce for PaneScroll {
         use gpui_kit::base::TestSupportExt as _;
         use gpui_kit::component::scroll::ScrollableElement;
         // Its children do not shrink to fit: the column is as high as what is in it, and scrolls.
-        div()
-            .id(self.id)
-            .test_support()
-            .size_full()
-            .child(div().id("scroll").size_full().overflow_y_scrollbar().child(self.column.flex_shrink_0()))
+        div().id(self.id).test_support().size_full().child(
+            div()
+                .id("scroll")
+                .size_full()
+                .overflow_y_scrollbar()
+                .child(self.column.flex_shrink_0()),
+        )
     }
 }
 
@@ -452,8 +552,16 @@ pub enum MetricValueStyle {
 }
 
 /// A count in its scale: bold, on one line, cut with an ellipsis when it does not fit.
-pub fn metric_value(id: impl Into<ElementId>, value: impl Into<SharedString>, style: MetricValueStyle) -> Label {
-    let label = Label::new(value).id(id).font_bold().whitespace_nowrap().overflow_hidden();
+pub fn metric_value(
+    id: impl Into<ElementId>,
+    value: impl Into<SharedString>,
+    style: MetricValueStyle,
+) -> Label {
+    let label = Label::new(value)
+        .id(id)
+        .font_bold()
+        .whitespace_nowrap()
+        .overflow_hidden();
     let label = label.text_overflow(TextOverflow::Truncate("…".into()));
     match style {
         MetricValueStyle::Hero => label.font_large_title().line_height(rems(2.125)),
@@ -465,7 +573,11 @@ pub fn metric_value(id: impl Into<ElementId>, value: impl Into<SharedString>, st
 
 /// A hairline across the width, as Swift's `Divider()`.
 pub fn divider(cx: &App) -> Div {
-    div().h(px(1.)).w_full().flex_shrink_0().bg(cx.theme().border)
+    div()
+        .h(px(1.))
+        .w_full()
+        .flex_shrink_0()
+        .bg(cx.theme().border)
 }
 
 /// Text cut to one line with an ellipsis; the whole of it is in the tooltip.
@@ -477,9 +589,16 @@ pub fn one_line(id: impl Into<ElementId>, text: impl Into<SharedString>) -> impl
         .overflow_hidden()
         .when(!text.is_empty(), |this| {
             let whole = text.clone();
-            this.tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(whole.clone()).build(window, cx))
+            this.tooltip(move |window, cx| {
+                gpui_kit::component::tooltip::Tooltip::new(whole.clone()).build(window, cx)
+            })
         })
-        .child(Label::new(text).whitespace_nowrap().overflow_hidden().text_ellipsis())
+        .child(
+            Label::new(text)
+                .whitespace_nowrap()
+                .overflow_hidden()
+                .text_ellipsis(),
+        )
 }
 
 #[cfg(test)]

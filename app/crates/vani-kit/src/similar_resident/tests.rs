@@ -9,7 +9,13 @@ use super::*;
 
 #[test]
 fn only_an_explicit_false_turns_it_off() {
-    for on in [None, Some(json!(true)), Some(json!("no")), Some(json!(0)), Some(json!(null))] {
+    for on in [
+        None,
+        Some(json!(true)),
+        Some(json!("no")),
+        Some(json!(0)),
+        Some(json!(null)),
+    ] {
         assert!(SimilarResident::is_enabled(on.as_ref()), "{on:?}");
     }
     assert!(!SimilarResident::is_enabled(Some(&json!(false))));
@@ -19,7 +25,10 @@ fn only_an_explicit_false_turns_it_off() {
 #[test]
 fn hello_problems() {
     let hello = |l: &str| SimilarResident::hello_problem(l.as_bytes());
-    assert_eq!(hello(r#"{"id":"hello","ok":true,"result":{"protocol":1,"ops":["hello","similar"]}}"#), None);
+    assert_eq!(
+        hello(r#"{"id":"hello","ok":true,"result":{"protocol":1,"ops":["hello","similar"]}}"#),
+        None
+    );
     for bad in [
         r#"{"id":"hello","ok":true,"result":{"protocol":2,"ops":["similar"]}}"#,
         r#"{"id":"hello","ok":true,"result":{"protocol":1,"ops":["hello"]}}"#,
@@ -41,10 +50,22 @@ fn an_oversized_complete_line_is_never_handed_on() {
     let long = "x".repeat(SimilarResident::MAX_LINE_BYTES + 1);
     let most = "y".repeat(SimilarResident::MAX_LINE_BYTES);
     for (payload, want) in [
-        (format!("{{\"id\":\"a\"}}\n{long}\n{{\"id\":\"b\"}}\n"), SimilarResidentLinesNext::TooLong),
-        (format!("{{\"id\":\"a\"}}\n{long}"), SimilarResidentLinesNext::TooLong),
-        (format!("{{\"id\":\"a\"}}\n{most}\n"), SimilarResidentLinesNext::Line(most.into_bytes())),
-        ("{\"id\":\"a\"}\n{\"id\":\"b\"".to_owned(), SimilarResidentLinesNext::Eof),
+        (
+            format!("{{\"id\":\"a\"}}\n{long}\n{{\"id\":\"b\"}}\n"),
+            SimilarResidentLinesNext::TooLong,
+        ),
+        (
+            format!("{{\"id\":\"a\"}}\n{long}"),
+            SimilarResidentLinesNext::TooLong,
+        ),
+        (
+            format!("{{\"id\":\"a\"}}\n{most}\n"),
+            SimilarResidentLinesNext::Line(most.into_bytes()),
+        ),
+        (
+            "{\"id\":\"a\"}\n{\"id\":\"b\"".to_owned(),
+            SimilarResidentLinesNext::Eof,
+        ),
     ] {
         let lines = SimilarResidentLines::new();
         SimilarResident::read(&mut payload.as_bytes(), &lines);
@@ -76,8 +97,8 @@ mod process {
     use super::json;
     use crate::similar_labels::tests::write_script;
     use crate::similar_labels::{
-        SimilarBackend, SimilarLabels, SimilarLabelsOptions, SimilarOpTiming, SimilarOpTimingVia,
-        PROCESS_SECONDS, VANI_SECONDS,
+        PROCESS_SECONDS, SimilarBackend, SimilarLabels, SimilarLabelsOptions, SimilarOpTiming,
+        SimilarOpTimingVia, VANI_SECONDS,
     };
 
     /// The shared registry is one per process, so its tests take turns.
@@ -170,11 +191,19 @@ printf '%s\n' '@REPLY@'
         }
 
         fn pids(&self) -> Vec<i32> {
-            self.lines("pids").iter().filter_map(|p| p.parse().ok()).collect()
+            self.lines("pids")
+                .iter()
+                .filter_map(|p| p.parse().ok())
+                .collect()
         }
 
         fn resident(&self) -> Arc<SimilarResident> {
-            Arc::new(make(self.vani(), None, None, vani_process::TERMINATION_GRACE))
+            Arc::new(make(
+                self.vani(),
+                None,
+                None,
+                vani_process::TERMINATION_GRACE,
+            ))
         }
 
         fn shared(&self, state: &str) -> Option<Arc<SimilarResident>> {
@@ -190,7 +219,9 @@ printf '%s\n' '@REPLY@'
 
     fn r3() -> SimilarOpRequest {
         SimilarOpRequest {
-            texts: ["value", "option one", "option two"].map(str::to_owned).into(),
+            texts: ["value", "option one", "option two"]
+                .map(str::to_owned)
+                .into(),
             split: 1,
             is_private: true,
             min_cos: 0.0,
@@ -199,7 +230,14 @@ printf '%s\n' '@REPLY@'
 
     fn labels(f: &Fake, timeout: Duration, resident: &Arc<SimilarResident>) -> SimilarLabels {
         let resident = Some(Arc::clone(resident));
-        SimilarLabels::new(f.vani(), SimilarLabelsOptions { timeout, resident, ..Default::default() })
+        SimilarLabels::new(
+            f.vani(),
+            SimilarLabelsOptions {
+                timeout,
+                resident,
+                ..Default::default()
+            },
+        )
     }
 
     fn timing(reply: &Map<String, Value>) -> SimilarOpTiming {
@@ -210,7 +248,10 @@ printf '%s\n' '@REPLY@'
     fn ask(r: &SimilarResident, limit: Duration) -> Result<bool, String> {
         match r.ask(&r3(), VANI_SECONDS, Instant::now() + limit) {
             SimilarResidentOutcome::Answered(reply, warm) => {
-                assert_eq!(Value::Object(reply), serde_json::from_str::<Value>(REPLY).unwrap());
+                assert_eq!(
+                    Value::Object(reply),
+                    serde_json::from_str::<Value>(REPLY).unwrap()
+                );
                 Ok(warm)
             }
             SimilarResidentOutcome::Failed(why) => Err(why),
@@ -285,7 +326,10 @@ printf '%s\n' '@REPLY@'
             }
         }
         let missing = make("/nonexistent/vani".into(), None, None, SECS5);
-        assert_eq!(ask(&missing, SECS5), Err("the vani binary could not be read".into()));
+        assert_eq!(
+            ask(&missing, SECS5),
+            Err("the vani binary could not be read".into())
+        );
         assert_eq!(missing.starts(), 0);
     }
 
@@ -299,13 +343,20 @@ printf '%s\n' '@REPLY@'
             let r = labels(&f, PROCESS_SECONDS, &f.resident()).similar(&r3());
             assert_eq!(r["available"], true, "{hello} {mode}: {r:?}");
             let t = timing(&r);
-            assert_eq!((t.via, t.warm), (SimilarOpTimingVia::Fallback, None), "{hello} {mode}");
+            assert_eq!(
+                (t.via, t.warm),
+                (SimilarOpTimingVia::Fallback, None),
+                "{hello} {mode}"
+            );
             assert_eq!(f.lines("oneshots").len(), 1, "{hello} {mode}: one one-shot");
             assert!(f.lines("oneshots")[0].starts_with("answers similar --json --timeout "));
         }
         // A binary that cannot start: both fail, and the reply says the check did not run.
         let resident = Arc::new(make("/nonexistent/vani".into(), None, None, SECS5));
-        let options = SimilarLabelsOptions { resident: Some(resident), ..Default::default() };
+        let options = SimilarLabelsOptions {
+            resident: Some(resident),
+            ..Default::default()
+        };
         let r = SimilarLabels::new("/nonexistent/vani".into(), options).similar(&r3());
         assert_eq!(r["available"], false);
         assert_eq!(timing(&r).via, SimilarOpTimingVia::Fallback);
@@ -322,13 +373,24 @@ printf '%s\n' '@REPLY@'
         let r = labels.similar(&r3());
         let took = started.elapsed().as_secs_f64();
         assert!((1.9..3.0).contains(&took), "the reply came after {took} s");
-        assert_eq!(r["available"], false, "no time was left for the one-shot: {r:?}");
-        assert!(r["reason"].as_str().unwrap().ends_with("no time was left to run vani on its own"));
+        assert_eq!(
+            r["available"], false,
+            "no time was left for the one-shot: {r:?}"
+        );
+        assert!(
+            r["reason"]
+                .as_str()
+                .unwrap()
+                .ends_with("no time was left to run vani on its own")
+        );
         assert_eq!(timing(&r).via, SimilarOpTimingVia::Fallback);
         assert_eq!(f.lines("oneshots").len(), 0);
         assert_gone(f.pids()[0], SECS5);
         f.set("mode", "answer");
-        assert_eq!(timing(&labels.similar(&r3())).via, SimilarOpTimingVia::Resident);
+        assert_eq!(
+            timing(&labels.similar(&r3())).via,
+            SimilarOpTimingVia::Resident
+        );
         assert_eq!(f.pids().len(), 2, "a fresh process answered");
     }
 
@@ -341,7 +403,9 @@ printf '%s\n' '@REPLY@'
         f.set("mode", "held");
         std::thread::scope(|s| {
             let first = s.spawn(|| ask(&r, PROCESS_SECONDS));
-            eventually("the first request", SECS5, || f.lines("requests").len() == 2);
+            eventually("the first request", SECS5, || {
+                f.lines("requests").len() == 2
+            });
             let started = Instant::now();
             let why = ask(&r, PROCESS_SECONDS).unwrap_err();
             assert!(why.contains("answering another request"), "{why}");
@@ -360,9 +424,17 @@ printf '%s\n' '@REPLY@'
         let r = f.resident();
         ask(&r, PROCESS_SECONDS).unwrap();
         r.stop_if_replaced();
-        assert_eq!(r.pid(), Some(f.pids()[0] as u32), "the sweep stopped a process whose binary is the same");
+        assert_eq!(
+            r.pid(),
+            Some(f.pids()[0] as u32),
+            "the sweep stopped a process whose binary is the same"
+        );
         f.replace("2");
-        assert_eq!(ask(&r, PROCESS_SECONDS), Ok(false), "the new process had no model loaded");
+        assert_eq!(
+            ask(&r, PROCESS_SECONDS),
+            Ok(false),
+            "the new process had no model loaded"
+        );
         assert_eq!(f.pids().len(), 2);
         assert_gone(f.pids()[0], SECS5);
 
@@ -393,7 +465,11 @@ printf '%s\n' '@REPLY@'
                 let why = request.join().unwrap().unwrap_err();
                 assert!(why.contains("stopped while it started"), "{why}");
             });
-            assert_eq!(r.pid(), None, "a process started before the stop was published after it");
+            assert_eq!(
+                r.pid(),
+                None,
+                "a process started before the stop was published after it"
+            );
             assert_gone(f.pids()[0], SECS5);
         }
     }
@@ -437,7 +513,10 @@ printf '%s\n' '@REPLY@'
         let why = ask(&r, limit).unwrap_err();
         let took = started.elapsed();
         assert!(why.contains("did not say hello by the hard limit"), "{why}");
-        assert!(took < limit + Duration::from_millis(400), "held the caller {took:?}");
+        assert!(
+            took < limit + Duration::from_millis(400),
+            "held the caller {took:?}"
+        );
         assert_eq!(r.pid(), None);
         assert_gone(f.pids()[0], SECS5);
     }
@@ -449,7 +528,11 @@ printf '%s\n' '@REPLY@'
         ask(&r, PROCESS_SECONDS).unwrap();
         drop(r);
         assert_gone(f.pids()[0], Duration::from_millis(500));
-        assert_eq!(f.lines("eof"), ["eof"], "it was asked to exit by its stdin closing");
+        assert_eq!(
+            f.lines("eof"),
+            ["eof"],
+            "it was asked to exit by its stdin closing"
+        );
     }
 
     /// The agent's stop before it exits ends the shared resident (stdin closed, then signals) and starts none again;
@@ -460,12 +543,22 @@ printf '%s\n' '@REPLY@'
         SimilarResident::clear_exiting();
         let f = Fake::new();
         let r = f.shared("/tmp/0").unwrap();
-        assert!(Arc::ptr_eq(&r, &f.shared("/tmp/0").unwrap()), "one per binary and paths");
+        assert!(
+            Arc::ptr_eq(&r, &f.shared("/tmp/0").unwrap()),
+            "one per binary and paths"
+        );
         ask(&r, PROCESS_SECONDS).unwrap();
         SimilarResident::stop_shared(true, true);
         assert_gone(f.pids()[0], Duration::from_millis(500));
-        assert_eq!(f.lines("eof"), ["eof"], "it was asked to exit by its stdin closing");
-        assert!(f.shared("/tmp/0").is_none(), "a resident started after the stop");
+        assert_eq!(
+            f.lines("eof"),
+            ["eof"],
+            "it was asked to exit by its stdin closing"
+        );
+        assert!(
+            f.shared("/tmp/0").is_none(),
+            "a resident started after the stop"
+        );
 
         SimilarResident::clear_exiting();
         let a = f.shared("/tmp/a").unwrap();
@@ -500,7 +593,10 @@ printf '%s\n' '@REPLY@'
         }));
         SimilarResident::stop_shared(false, true);
         *locked(&AFTER_UNREGISTER) = None;
-        assert!(refused.load(Ordering::SeqCst), "an ask in the gap was not refused as retired");
+        assert!(
+            refused.load(Ordering::SeqCst),
+            "an ask in the gap was not refused as retired"
+        );
         assert_eq!(f.pids().len(), 0, "an ask in the gap started a process");
         SimilarResident::clear_exiting();
     }
@@ -537,15 +633,27 @@ printf '%s\n' '@REPLY@'
         let backend = |resident, on| {
             DraftSettings::similar(settings.path(), &f.vani(), resident, Some(&json!(on)))
         };
-        assert_eq!(timing(&backend(true, true).similar(&r3())).via, SimilarOpTimingVia::Resident);
+        assert_eq!(
+            timing(&backend(true, true).similar(&r3())).via,
+            SimilarOpTimingVia::Resident
+        );
 
         let started = Instant::now();
         let off = backend(true, false);
-        assert!(started.elapsed() < Duration::from_millis(750), "waited for the resident to stop");
+        assert!(
+            started.elapsed() < Duration::from_millis(750),
+            "waited for the resident to stop"
+        );
         let r = off.similar(&r3());
-        assert_eq!((&r["available"], timing(&r).via), (&json!(true), SimilarOpTimingVia::Oneshot));
+        assert_eq!(
+            (&r["available"], timing(&r).via),
+            (&json!(true), SimilarOpTimingVia::Oneshot)
+        );
         assert_gone(f.pids()[0], Duration::from_secs(10));
-        assert_eq!(timing(&backend(false, true).similar(&r3())).via, SimilarOpTimingVia::Oneshot);
+        assert_eq!(
+            timing(&backend(false, true).similar(&r3())).via,
+            SimilarOpTimingVia::Oneshot
+        );
         assert_eq!((f.pids().len(), f.lines("oneshots").len()), (1, 2));
         SimilarResident::clear_exiting();
     }

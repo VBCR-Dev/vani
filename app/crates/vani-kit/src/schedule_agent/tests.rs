@@ -21,13 +21,19 @@ fn ms(ms: u64) -> Duration {
 // MARK: relaunch policy
 
 fn policy(base: u64, cap: u64, stable_after: u64) -> RelaunchPolicy {
-    RelaunchPolicy::new(Duration::from_secs(base), Duration::from_secs(cap), Duration::from_secs(stable_after))
+    RelaunchPolicy::new(
+        Duration::from_secs(base),
+        Duration::from_secs(cap),
+        Duration::from_secs(stable_after),
+    )
 }
 
 #[test]
 fn the_relaunch_wait_doubles_to_a_cap_and_never_spins() {
     let mut p = policy(10, 300, 300);
-    let waits: Vec<u64> = (0..9).map(|_| p.exited(Duration::from_secs(1)).as_secs()).collect();
+    let waits: Vec<u64> = (0..9)
+        .map(|_| p.exited(Duration::from_secs(1)).as_secs())
+        .collect();
     assert_eq!(waits, [10, 20, 40, 80, 160, 300, 300, 300, 300]);
     // A crash loop for a day is a bounded number of starts, not a tight loop.
     let mut day = RelaunchPolicy::default();
@@ -50,17 +56,31 @@ fn a_long_lived_daemon_starts_the_backoff_over() {
     for _ in 0..8 {
         p.exited(Duration::from_secs(2));
     }
-    assert_eq!(p.exited(Duration::from_secs(600)).as_secs(), 10, "it ran ten minutes: this is a fresh failure");
+    assert_eq!(
+        p.exited(Duration::from_secs(600)).as_secs(),
+        10,
+        "it ran ten minutes: this is a fresh failure"
+    );
     assert_eq!(p.exited(Duration::from_secs(2)).as_secs(), 20);
-    assert_eq!(p.exited(Duration::from_secs(299)).as_secs(), 40, "just under stable is still a short run");
+    assert_eq!(
+        p.exited(Duration::from_secs(299)).as_secs(),
+        40,
+        "just under stable is still a short run"
+    );
 }
 
 // MARK: log
 
 #[test]
 fn log_lines_are_one_bounded_line_each() {
-    let line = ScheduleLog::line(&format!("a\nb\r\nc {}", "é".repeat(1000)), OffsetDateTime::UNIX_EPOCH);
-    assert!(line.starts_with("1970-01-01T00:00:00Z vani-schedule-agent: a b c é"), "{line}");
+    let line = ScheduleLog::line(
+        &format!("a\nb\r\nc {}", "é".repeat(1000)),
+        OffsetDateTime::UNIX_EPOCH,
+    );
+    assert!(
+        line.starts_with("1970-01-01T00:00:00Z vani-schedule-agent: a b c é"),
+        "{line}"
+    );
     assert!(line.ends_with("…\n"));
     assert_eq!(line.matches('\n').count(), 1);
     assert!(line.chars().count() < 500);
@@ -78,13 +98,19 @@ fn the_log_appends_refuses_symlinks_and_rotates_when_large() {
     let text = std::fs::read_to_string(&path).expect("log");
     assert_eq!(text.lines().count(), 2);
     let mode = |path: &Path| std::fs::metadata(path).expect("there").permissions().mode() & 0o777;
-    assert_eq!((mode(&path), mode(&dir.path().join("logs"))), (0o600, 0o700));
+    assert_eq!(
+        (mode(&path), mode(&dir.path().join("logs"))),
+        (0o600, 0o700)
+    );
 
     ScheduleLog::rotate_if_large(&path, text.len() as u64);
     assert!(path.exists(), "not larger than the cap");
     ScheduleLog::rotate_if_large(&path, 5);
     assert!(!path.exists());
-    assert_eq!(std::fs::read_to_string(dir.path().join("logs/vani.err.log.1")).expect("aside"), text);
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("logs/vani.err.log.1")).expect("aside"),
+        text
+    );
 
     // A symlink planted at the log is not written through, and not rotated either.
     let target = dir.path().join("elsewhere");
@@ -102,7 +128,10 @@ fn a_missing_store_is_logged_as_a_fixed_line() {
     let path = dir.path().join("log");
     report_store_failure(&path, &ScheduleLog::new());
     let text = std::fs::read_to_string(&path).expect("log");
-    assert!(text.ends_with(&format!("vani-schedule-agent: {STORE_FAILURE_LINE}\n")), "{text}");
+    assert!(
+        text.ends_with(&format!("vani-schedule-agent: {STORE_FAILURE_LINE}\n")),
+        "{text}"
+    );
     assert_eq!(text.matches('/').count(), 0, "it names no path");
 }
 
@@ -111,18 +140,35 @@ fn the_descriptions_say_what_became_of_the_key_and_never_hold_it() {
     use DraftRunnerKeyOutcome::{Failed, NotFound, NotRequested, Present};
     assert_eq!(describe(&Present), "decision key read from the Keychain");
     assert_eq!(describe(&NotRequested), "decision key not requested");
-    for off in [NotFound, Failed("Keychain refused (status -25293)".to_owned())] {
-        assert!(describe(&off).ends_with("the daemon runs with the model disabled"), "{off:?}");
+    for off in [
+        NotFound,
+        Failed("Keychain refused (status -25293)".to_owned()),
+    ] {
+        assert!(
+            describe(&off).ends_with("the daemon runs with the model disabled"),
+            "{off:?}"
+        );
     }
     assert!(describe(&Failed("status -25293".to_owned())).contains("-25293"));
 }
 
 #[test]
 fn the_paths_are_the_saved_ones() {
-    let settings = DraftSettings { vani_config: "/c/config.json".into(), vani_state_dir: "/s".into(), ..Default::default() };
+    let settings = DraftSettings {
+        vani_config: "/c/config.json".into(),
+        vani_state_dir: "/s".into(),
+        ..Default::default()
+    };
     let paths = resolve(&settings);
-    assert_eq!((paths.config_path.as_str(), paths.state_dir.as_str()), ("/c/config.json", "/s"));
-    assert_eq!(log_url(&paths.state_dir), Path::new("/s/logs/vani.err.log"), "the log `vani launchd plist` also uses");
+    assert_eq!(
+        (paths.config_path.as_str(), paths.state_dir.as_str()),
+        ("/c/config.json", "/s")
+    );
+    assert_eq!(
+        log_url(&paths.state_dir),
+        Path::new("/s/logs/vani.err.log"),
+        "the log `vani launchd plist` also uses"
+    );
 }
 
 // MARK: supervisor (real children)
@@ -158,19 +204,40 @@ impl Rig {
     }
 
     fn pid(&self) -> i32 {
-        assert!(poll_until(LONG, || Path::new(&self.path("pid")).exists()), "the daemon came up: {}", self.log_text());
-        std::fs::read_to_string(self.path("pid")).expect("pid").trim().parse().expect("a pid")
+        assert!(
+            poll_until(LONG, || Path::new(&self.path("pid")).exists()),
+            "the daemon came up: {}",
+            self.log_text()
+        );
+        std::fs::read_to_string(self.path("pid"))
+            .expect("pid")
+            .trim()
+            .parse()
+            .expect("a pid")
     }
 
     fn start(&self, program: &Path) -> ScheduleAttempt {
         self.start_with(program, DraftRunnerKeyOutcome::Present, "fp")
     }
 
-    fn start_with(&self, program: &Path, decision_key: DraftRunnerKeyOutcome, fingerprint: &str) -> ScheduleAttempt {
+    fn start_with(
+        &self,
+        program: &Path,
+        decision_key: DraftRunnerKeyOutcome,
+        fingerprint: &str,
+    ) -> ScheduleAttempt {
         let environment = BTreeMap::from([("PATH".to_owned(), "/usr/bin:/bin".to_owned())]);
-        let launch =
-            DraftRunnerLaunch { program: program.to_owned(), arguments: vec!["daemon".into()], environment, decision_key };
-        ScheduleAttempt::Start { launch, log: self.log.clone(), fingerprint: fingerprint.to_owned() }
+        let launch = DraftRunnerLaunch {
+            program: program.to_owned(),
+            arguments: vec!["daemon".into()],
+            environment,
+            decision_key,
+        };
+        ScheduleAttempt::Start {
+            launch,
+            log: self.log.clone(),
+            fingerprint: fingerprint.to_owned(),
+        }
     }
 
     fn log_text(&self) -> String {
@@ -194,7 +261,10 @@ fn quick() -> ScheduleSupervisorOptions {
 #[cfg(unix)]
 fn gone(pid: i32) -> bool {
     // SAFETY: signal 0 only asks whether the process exists.
-    unsafe { libc::kill(pid, 0) != 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) }
+    unsafe {
+        libc::kill(pid, 0) != 0
+            && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+    }
 }
 
 /// A supervisor running on a thread of its own. A test that fails before it stops one leaves no daemon: dropping this
@@ -205,8 +275,16 @@ struct Supervised {
 }
 
 impl Supervised {
-    fn new(rig: &Rig, options: ScheduleSupervisorOptions, attempt: impl Fn() -> ScheduleAttempt + Send + Sync + 'static) -> Self {
-        let supervisor = Arc::new(ScheduleSupervisor::new(Arc::new(attempt), rig.log.clone(), options));
+    fn new(
+        rig: &Rig,
+        options: ScheduleSupervisorOptions,
+        attempt: impl Fn() -> ScheduleAttempt + Send + Sync + 'static,
+    ) -> Self {
+        let supervisor = Arc::new(ScheduleSupervisor::new(
+            Arc::new(attempt),
+            rig.log.clone(),
+            options,
+        ));
         let ended = Arc::new(AtomicBool::new(false));
         let (running, done) = (Arc::clone(&supervisor), Arc::clone(&ended));
         std::thread::spawn(move || {
@@ -231,7 +309,10 @@ impl Supervised {
 
     fn stop(&self) {
         self.supervisor.stop();
-        assert!(self.ends_within(LONG), "run() returns once the daemon is stopped");
+        assert!(
+            self.ends_within(LONG),
+            "run() returns once the daemon is stopped"
+        );
     }
 }
 
@@ -252,7 +333,10 @@ fn a_start_that_cannot_be_built_is_retried_and_logged_not_spun() {
     let (count, log) = (Arc::clone(&calls), r.log.clone());
     let s = Supervised::new(&r, quick(), move || {
         count.fetch_add(1, Ordering::SeqCst);
-        ScheduleAttempt::CannotStart { why: "settings are unreadable".into(), log: Some(log.clone()) }
+        ScheduleAttempt::CannotStart {
+            why: "settings are unreadable".into(),
+            log: Some(log.clone()),
+        }
     });
     assert!(poll_until(LONG, || calls.load(Ordering::SeqCst) >= 3));
     s.stop();
@@ -280,22 +364,28 @@ fn a_stop_during_the_attempt_starts_nothing() {
 fn a_restart_reason_is_a_key_added_rotated_or_removed_and_never_a_timeout() {
     use KeychainItemMetadata::Missing;
     let at = |seconds: i64| KeychainItemMetadata::Present {
-        modification_date: Some(OffsetDateTime::from_unix_timestamp(1_700_000_000 + seconds).expect("time")),
+        modification_date: Some(
+            OffsetDateTime::from_unix_timestamp(1_700_000_000 + seconds).expect("time"),
+        ),
     };
     let r = Rig::new();
-    let supervisor = |now: Option<KeychainItemMetadata>, slow: Duration, fingerprint: Option<&'static str>| {
-        let options = ScheduleSupervisorOptions {
-            current_fingerprint: Arc::new(move || fingerprint.map(str::to_owned)),
-            key_metadata: Some(Arc::new(move || {
-                std::thread::sleep(slow);
-                now
-            })),
-            watch_bound: ms(300),
-            ..Default::default()
+    let supervisor =
+        |now: Option<KeychainItemMetadata>, slow: Duration, fingerprint: Option<&'static str>| {
+            let options = ScheduleSupervisorOptions {
+                current_fingerprint: Arc::new(move || fingerprint.map(str::to_owned)),
+                key_metadata: Some(Arc::new(move || {
+                    std::thread::sleep(slow);
+                    now
+                })),
+                watch_bound: ms(300),
+                ..Default::default()
+            };
+            ScheduleSupervisor::new(Arc::new(|| unreachable!("not run")), r.log.clone(), options)
         };
-        ScheduleSupervisor::new(Arc::new(|| unreachable!("not run")), r.log.clone(), options)
-    };
-    let (present, not_found) = (DraftRunnerKeyOutcome::Present, DraftRunnerKeyOutcome::NotFound);
+    let (present, not_found) = (
+        DraftRunnerKeyOutcome::Present,
+        DraftRunnerKeyOutcome::NotFound,
+    );
     let failed = DraftRunnerKeyOutcome::Failed("Keychain refused".into());
     let added = Some("the decision key is now in the Keychain");
     let rotated = Some("the decision key changed in the Keychain");
@@ -312,16 +402,24 @@ fn a_restart_reason_is_a_key_added_rotated_or_removed_and_never_a_timeout() {
         // A refused or unanswered read would prompt again: only the owner's toggle retries it.
         (Some(at(0)), &failed, Some(at(0)), None),
     ] {
-        let reason = supervisor(now, Duration::ZERO, Some("fp")).restart_reason(key, "fp", started.as_ref());
+        let reason =
+            supervisor(now, Duration::ZERO, Some("fp")).restart_reason(key, "fp", started.as_ref());
         assert_eq!(reason, want, "{now:?} {key:?} {started:?}");
     }
     let slow = supervisor(Some(Missing), ms(900), Some("fp"));
     assert_eq!(slow.restart_reason(&present, "fp", Some(&at(0))), None);
 
     let changed = Some("the app's Vani settings changed");
-    assert_eq!(supervisor(None, Duration::ZERO, Some("new")).restart_reason(&present, "fp", None), changed);
+    assert_eq!(
+        supervisor(None, Duration::ZERO, Some("new")).restart_reason(&present, "fp", None),
+        changed
+    );
     let unreadable = supervisor(None, Duration::ZERO, None);
-    assert_eq!(unreadable.restart_reason(&present, "fp", None), None, "an edit in progress restarts nothing");
+    assert_eq!(
+        unreadable.restart_reason(&present, "fp", None),
+        None,
+        "an edit in progress restarts nothing"
+    );
 }
 
 #[cfg(unix)]
@@ -339,14 +437,19 @@ mod with_real_children {
         s.stop();
         assert!(s.starts() < 40, "bounded by the wait, not a tight loop");
         assert!(r.logged("daemon ended (status 3)") && r.logged("starting it again in"));
-        assert!(r.logged("vani: ledger: locked"), "the daemon's own output is in the same log, appended not truncated");
+        assert!(
+            r.logged("vani: ledger: locked"),
+            "the daemon's own output is in the same log, appended not truncated"
+        );
     }
 
     #[test]
     fn a_missing_binary_is_logged_and_retried() {
         let r = Rig::new();
         let rig = r.clone();
-        let s = Supervised::new(&r, quick(), move || rig.start(Path::new("/nonexistent/vani")));
+        let s = Supervised::new(&r, quick(), move || {
+            rig.start(Path::new("/nonexistent/vani"))
+        });
         assert!(poll_until(LONG, || r.logged("trying again in")));
         s.stop();
         assert!(r.logged("the vani binary is missing"), "{}", r.log_text());
@@ -356,19 +459,26 @@ mod with_real_children {
     fn the_key_reaches_the_child_and_nothing_else_writes_it() {
         let r = Rig::new();
         let marker = r.path("marker");
-        let program = r.script(&format!("printf '%s' \"$OPENROUTER_API_KEY\" > '{marker}'; exec sleep 30"));
+        let program = r.script(&format!(
+            "printf '%s' \"$OPENROUTER_API_KEY\" > '{marker}'; exec sleep 30"
+        ));
         let rig = r.clone();
         let s = Supervised::new(&r, quick(), move || {
             let mut attempt = rig.start(&program);
             if let ScheduleAttempt::Start { launch, .. } = &mut attempt {
-                launch.environment.insert("OPENROUTER_API_KEY".into(), SENTINEL.into());
+                launch
+                    .environment
+                    .insert("OPENROUTER_API_KEY".into(), SENTINEL.into());
             }
             attempt
         });
         let holds = || std::fs::read_to_string(&marker).is_ok_and(|text| text == SENTINEL);
         assert!(poll_until(LONG, holds), "the child holds the key");
         s.stop();
-        assert!(!r.logged("SENTINEL"), "the agent's own log lines never hold it");
+        assert!(
+            !r.logged("SENTINEL"),
+            "the agent's own log lines never hold it"
+        );
         assert!(r.logged("decision key read from the Keychain"));
     }
 
@@ -385,8 +495,14 @@ mod with_real_children {
         s.supervisor.stop();
         assert!(started.elapsed() < ms(250), "stop() itself does not wait");
         assert!(s.ends_within(LONG));
-        assert!(started.elapsed() > ms(250), "run() waited for the daemon's cleanup");
-        assert!(Path::new(&cleaned).exists(), "the daemon ran its SIGTERM cleanup before the agent returned");
+        assert!(
+            started.elapsed() > ms(250),
+            "run() waited for the daemon's cleanup"
+        );
+        assert!(
+            Path::new(&cleaned).exists(),
+            "the daemon ran its SIGTERM cleanup before the agent returned"
+        );
         assert!(gone(pid), "no daemon is left behind");
         assert_eq!(s.starts(), 1, "a stop is not followed by a restart");
     }
@@ -396,15 +512,24 @@ mod with_real_children {
         let r = Rig::new();
         let program = r.trapping("''");
         let rig = r.clone();
-        let options = ScheduleSupervisorOptions { stop_grace: ms(400), ..quick() };
+        let options = ScheduleSupervisorOptions {
+            stop_grace: ms(400),
+            ..quick()
+        };
         let s = Supervised::new(&r, options, move || rig.start(&program));
         let pid = r.pid();
         let started = Instant::now();
         s.supervisor.stop();
-        assert!(started.elapsed() < ms(300), "stop() returns during the grace instead of waiting it out");
+        assert!(
+            started.elapsed() < ms(300),
+            "stop() returns during the grace instead of waiting it out"
+        );
         assert!(s.ends_within(LONG));
         assert!(started.elapsed() >= ms(400));
-        assert!(poll_until(Duration::from_secs(3), || gone(pid)), "SIGKILL after the grace");
+        assert!(
+            poll_until(Duration::from_secs(3), || gone(pid)),
+            "SIGKILL after the grace"
+        );
     }
 
     #[test]
@@ -421,7 +546,10 @@ mod with_real_children {
         let s = Supervised::new(&r, options, move || rig.start(&program));
         let pid = r.pid();
         s.supervisor.force_stop_child();
-        assert!(poll_until(Duration::from_secs(2), || gone(pid)), "SIGKILL without waiting out the grace");
+        assert!(
+            poll_until(Duration::from_secs(2), || gone(pid)),
+            "SIGKILL without waiting out the grace"
+        );
         s.stop();
     }
 
@@ -430,7 +558,10 @@ mod with_real_children {
         let r = Rig::new();
         let program = r.script("exit 1");
         let rig = r.clone();
-        let options = ScheduleSupervisorOptions { policy: policy(600, 600, 3600), ..quick() };
+        let options = ScheduleSupervisorOptions {
+            policy: policy(600, 600, 3600),
+            ..quick()
+        };
         let s = Supervised::new(&r, options, move || rig.start(&program));
         assert!(poll_until(LONG, || r.logged("starting it again in 600 s")));
         s.supervisor.stop();
@@ -459,7 +590,11 @@ mod with_real_children {
         std::thread::sleep(ms(150)); // the watch check is inside the stuck fingerprint
         s.supervisor.stop();
         s.supervisor.stop(); // a second signal must not crash or start another daemon
-        assert!(poll_until(Duration::from_secs(2), || Path::new(&cleaned).exists()), "{}", r.log_text());
+        assert!(
+            poll_until(Duration::from_secs(2), || Path::new(&cleaned).exists()),
+            "{}",
+            r.log_text()
+        );
         assert!(s.ends_within(LONG));
         assert_eq!(s.starts(), 1);
     }
@@ -474,7 +609,10 @@ mod with_real_children {
             move || saved.lock().expect("lock").clone()
         };
         let (now, built_from, rig) = (read(&saved), read(&saved), r.clone());
-        let options = ScheduleSupervisorOptions { current_fingerprint: Arc::new(move || Some(now())), ..quick() };
+        let options = ScheduleSupervisorOptions {
+            current_fingerprint: Arc::new(move || Some(now())),
+            ..quick()
+        };
         let s = Supervised::new(&r, options, move || {
             rig.start_with(&program, DraftRunnerKeyOutcome::Present, &built_from())
         });
@@ -482,7 +620,11 @@ mod with_real_children {
         std::thread::sleep(ms(400));
         assert_eq!(s.starts(), 1, "unchanged settings: left running");
         *saved.lock().expect("lock") = "new".to_owned();
-        assert!(s.wait_starts(2), "it started again from the new settings: {}", r.log_text());
+        assert!(
+            s.wait_starts(2),
+            "it started again from the new settings: {}",
+            r.log_text()
+        );
         assert!(r.logged("restarting the daemon: the app's Vani settings changed"));
         s.stop();
     }
@@ -495,7 +637,9 @@ mod with_real_children {
             key_metadata: Some(Arc::new(move || {
                 Some(match *now.lock().expect("lock") {
                     None => KeychainItemMetadata::Missing,
-                    Some(at) => KeychainItemMetadata::Present { modification_date: OffsetDateTime::from_unix_timestamp(at).ok() },
+                    Some(at) => KeychainItemMetadata::Present {
+                        modification_date: OffsetDateTime::from_unix_timestamp(at).ok(),
+                    },
                 })
             })),
             ..quick()
@@ -513,8 +657,16 @@ mod with_real_children {
     fn a_key_added_rotated_or_removed_restarts_the_daemon_once_each() {
         for (before, after, reason) in [
             (None, Some(100), "the decision key is now in the Keychain"),
-            (Some(100), Some(200), "the decision key changed in the Keychain"),
-            (Some(100), None, "the decision key was removed from the Keychain"),
+            (
+                Some(100),
+                Some(200),
+                "the decision key changed in the Keychain",
+            ),
+            (
+                Some(100),
+                None,
+                "the decision key was removed from the Keychain",
+            ),
         ] {
             let r = Rig::new();
             let key = Arc::new(Mutex::new(before));
@@ -562,7 +714,10 @@ mod with_real_children {
         let r = Rig::new();
         let program = r.script("sleep 1.5; exit 75");
         let rig = r.clone();
-        let options = ScheduleSupervisorOptions { policy: policy(30, 30, 300), ..quick() };
+        let options = ScheduleSupervisorOptions {
+            policy: policy(30, 30, 300),
+            ..quick()
+        };
         let s = Supervised::new(&r, options, move || rig.start(&program));
         assert!(s.wait_starts(2), "{}", r.log_text());
         assert!(r.logged(CONFIG_RESTART_NOTE) && !r.logged("starting it again in 30"));
@@ -574,7 +729,11 @@ mod with_real_children {
         let s = Supervised::new(&r, quick(), move || rig.start(&program));
         assert!(s.wait_starts(2), "{}", r.log_text());
         s.stop();
-        assert!(r.logged("starting it again in") && !r.logged(CONFIG_RESTART_NOTE), "{}", r.log_text());
+        assert!(
+            r.logged("starting it again in") && !r.logged(CONFIG_RESTART_NOTE),
+            "{}",
+            r.log_text()
+        );
     }
 }
 
@@ -599,7 +758,13 @@ fn found(key: Option<&'static str>) -> KeyLookup {
 }
 
 fn attempted(dir: &Path, key: KeyLookup) -> ScheduleAttempt {
-    attempt(dir, Path::new(VANI), DraftRunnerKeySource::NoKey, ms(300), Some(key))
+    attempt(
+        dir,
+        Path::new(VANI),
+        DraftRunnerKeySource::NoKey,
+        ms(300),
+        Some(key),
+    )
 }
 
 fn launched(attempt: ScheduleAttempt) -> (DraftRunnerLaunch, PathBuf) {
@@ -620,7 +785,10 @@ fn refusal(attempt: ScheduleAttempt) -> (String, Option<PathBuf>) {
 fn the_daemon_gets_the_saved_pair_and_the_key_in_its_environment_only() {
     let dir = settings_dir("/Users/o/cfg/config.json", "/Users/o/cfg/state", "");
     let (l, log) = launched(attempted(dir.path(), found(Some(SENTINEL))));
-    assert_eq!((l.program.as_path(), l.arguments.as_slice()), (Path::new(VANI), &["daemon".to_owned()][..]));
+    assert_eq!(
+        (l.program.as_path(), l.arguments.as_slice()),
+        (Path::new(VANI), &["daemon".to_owned()][..])
+    );
     for (name, want) in [
         ("VANI_CONFIG", "/Users/o/cfg/config.json"),
         ("VANI_STATE_DIR", "/Users/o/cfg/state"),
@@ -628,7 +796,11 @@ fn the_daemon_gets_the_saved_pair_and_the_key_in_its_environment_only() {
         // The app read the key; vani must not read the Keychain again.
         ("VANI_NO_KEYCHAIN", "1"),
     ] {
-        assert_eq!(l.environment.get(name).map(String::as_str), Some(want), "{name}");
+        assert_eq!(
+            l.environment.get(name).map(String::as_str),
+            Some(want),
+            "{name}"
+        );
     }
     assert_eq!(l.decision_key, DraftRunnerKeyOutcome::Present);
     assert_eq!(log, Path::new("/Users/o/cfg/state/logs/vani.err.log"));
@@ -641,7 +813,8 @@ fn the_daemon_gets_the_saved_pair_and_the_key_in_its_environment_only() {
         Some(found(Some(SENTINEL))),
         JarvisLocationState::Absent,
     );
-    let DraftRunnerPrepared::Launch(m) = manual.prepare(&["run-once".to_owned()], true, true) else {
+    let DraftRunnerPrepared::Launch(m) = manual.prepare(&["run-once".to_owned()], true, true)
+    else {
         panic!("manual run refused")
     };
     assert_eq!(m.environment, l.environment);
@@ -651,8 +824,14 @@ fn the_daemon_gets_the_saved_pair_and_the_key_in_its_environment_only() {
 fn empty_settings_pin_the_default_pair_not_nothing() {
     let dir = settings_dir("", "", "");
     let (l, log) = launched(attempted(dir.path(), found(None)));
-    assert_eq!(l.environment.get("VANI_CONFIG"), Some(&vani_process::default_config_path()));
-    assert_eq!(l.environment.get("VANI_STATE_DIR"), Some(&vani_process::default_state_dir()));
+    assert_eq!(
+        l.environment.get("VANI_CONFIG"),
+        Some(&vani_process::default_config_path())
+    );
+    assert_eq!(
+        l.environment.get("VANI_STATE_DIR"),
+        Some(&vani_process::default_state_dir())
+    );
     assert_eq!(log, log_url(&vani_process::default_state_dir()));
 }
 
@@ -662,40 +841,66 @@ fn a_missing_refused_or_unanswered_key_starts_the_daemon_without_it_and_says_why
     let start = |lookup| {
         let (l, _) = launched(attempted(dir.path(), lookup));
         assert!(!l.environment.contains_key("OPENROUTER_API_KEY"));
-        assert_eq!(l.environment.get("VANI_NO_KEYCHAIN").map(String::as_str), Some("1"), "vani does not retry the read");
+        assert_eq!(
+            l.environment.get("VANI_NO_KEYCHAIN").map(String::as_str),
+            Some("1"),
+            "vani does not retry the read"
+        );
         l.decision_key
     };
     for lookup in [found(None), found(Some("")), found(Some("  \n"))] {
-        assert_eq!(start(lookup), DraftRunnerKeyOutcome::NotFound, "a visible outcome, not a quiet no-op");
+        assert_eq!(
+            start(lookup),
+            DraftRunnerKeyOutcome::NotFound,
+            "a visible outcome, not a quiet no-op"
+        );
     }
-    let denied: KeyLookup =
-        Arc::new(|| Err(BankError::new("Keychain refused access to openrouter-api-key (status -25293)", None)));
+    let denied: KeyLookup = Arc::new(|| {
+        Err(BankError::new(
+            "Keychain refused access to openrouter-api-key (status -25293)",
+            None,
+        ))
+    });
     assert!(matches!(start(denied), DraftRunnerKeyOutcome::Failed(why) if why.contains("-25293")));
     let began = Instant::now();
     let hung: KeyLookup = Arc::new(|| {
         std::thread::sleep(Duration::from_secs(30));
         Ok(Some(SENTINEL.to_owned()))
     });
-    assert!(matches!(start(hung), DraftRunnerKeyOutcome::Failed(why) if why.contains("not answered")));
-    assert!(began.elapsed() < Duration::from_secs(3), "the read is abandoned at its bound, not waited out");
+    assert!(
+        matches!(start(hung), DraftRunnerKeyOutcome::Failed(why) if why.contains("not answered"))
+    );
+    assert!(
+        began.elapsed() < Duration::from_secs(3),
+        "the read is abandoned at its bound, not waited out"
+    );
 }
 
 #[test]
 fn unreadable_or_relative_settings_refuse_instead_of_starting_against_the_wrong_pair() {
     let dir = tempfile::tempdir().expect("tempdir");
     let file = dir.path().join(DraftSettings::FILE_NAME);
-    for (text, want) in [("{not json", "unreadable"), (r#"{"vaniConfig":"rel/config.json"}"#, "absolute")] {
+    for (text, want) in [
+        ("{not json", "unreadable"),
+        (r#"{"vaniConfig":"rel/config.json"}"#, "absolute"),
+    ] {
         std::fs::write(&file, text).expect("write");
         let (why, _) = refusal(attempted(dir.path(), found(Some(SENTINEL))));
         assert!(why.contains(want), "{why}");
-        assert_eq!(current_fingerprint(dir.path(), None), None, "an edit in progress never restarts a running daemon");
+        assert_eq!(
+            current_fingerprint(dir.path(), None),
+            None,
+            "an edit in progress never restarts a running daemon"
+        );
     }
 }
 
 /// Answers `config models` with the providers `$VANI_CONFIG` names, as vani does.
 fn models_vani(dir: &Path) -> PathBuf {
     let choice = |id: &str, service: &str, env: &str| {
-        format!(r#"{{"id":"{id}","label":"{id}","model":"m","host":"h","keychain_service":"{service}","key_envs":["{env}"]}}"#)
+        format!(
+            r#"{{"id":"{id}","label":"{id}","model":"m","host":"h","keychain_service":"{service}","key_envs":["{env}"]}}"#
+        )
     };
     let decision = [
         choice("openrouter", "openrouter-api-key", "OPENROUTER_API_KEY"),
@@ -734,11 +939,19 @@ fn the_fingerprint_tracks_the_providers_keys_the_pair_and_the_account() {
     assert_ne!(liquid, subq);
     assert_ne!(subq, gemini);
     let edited = print(r#"{"decide":{"model":"b"},"llm":{"provider":"anthropic"},"watchlist":[]}"#);
-    assert_eq!(liquid, edited, "an edit that changes no key does not restart it");
+    assert_eq!(
+        liquid, edited,
+        "an edit that changes no key does not restart it"
+    );
     assert!(subq.contains("subq-api-key SUBQ_API_KEY"));
-    assert_eq!(decision_key_service(dir.path(), Some(&vani)), "openrouter-api-key");
+    assert_eq!(
+        decision_key_service(dir.path(), Some(&vani)),
+        "openrouter-api-key"
+    );
 
-    let of = |config, state, account| current_fingerprint(settings_dir(config, state, account).path(), None);
+    let of = |config, state, account| {
+        current_fingerprint(settings_dir(config, state, account).path(), None)
+    };
     let a = of("/a/config.json", "/a/state", "");
     assert!(a.is_some());
     assert_eq!(a, of("/a/config.json", "/a/state", ""));
@@ -752,9 +965,19 @@ fn an_anthropic_config_without_the_launcher_refuses_rather_than_start_keyless() 
     let vani = models_vani(cfg.path());
     let config = cfg.path().join("config.json");
     std::fs::write(&config, r#"{"llm":{"provider":"anthropic"}}"#).expect("write");
-    let dir = settings_dir(&config.to_string_lossy(), &cfg.path().join("state").to_string_lossy(), "");
+    let dir = settings_dir(
+        &config.to_string_lossy(),
+        &cfg.path().join("state").to_string_lossy(),
+        "",
+    );
     let keys = DraftRunnerKeySource::AnthropicAccount(None);
-    let (why, log) = refusal(attempt(dir.path(), &vani, keys, Duration::from_secs(5), Some(found(None))));
+    let (why, log) = refusal(attempt(
+        dir.path(),
+        &vani,
+        keys,
+        Duration::from_secs(5),
+        Some(found(None)),
+    ));
     assert!(why.contains("anthropic-account is not installed"), "{why}");
     assert!(log.is_some(), "the refusal is written to the daemon log");
 }
@@ -775,8 +998,16 @@ fn jarvis_reaches_the_daemon_and_a_broken_one_refuses_without_leaking_its_file()
     std::fs::write(&file, named.to_string()).expect("write");
     let configured = print();
     let (l, _) = launched(attempted(dir.path(), found(Some(SENTINEL))));
-    for (name, want) in [("VANI_JARVIS_BINARY", &binary), ("VANI_JARVIS_ROOT", &root), ("VANI_JARVIS_BANK", &bank)] {
-        assert_eq!(l.environment.get(name).map(String::as_str), want.to_str(), "{name}");
+    for (name, want) in [
+        ("VANI_JARVIS_BINARY", &binary),
+        ("VANI_JARVIS_ROOT", &root),
+        ("VANI_JARVIS_BANK", &bank),
+    ] {
+        assert_eq!(
+            l.environment.get(name).map(String::as_str),
+            want.to_str(),
+            "{name}"
+        );
     }
     contacts::write(dir.path());
     let copied = print();
@@ -795,7 +1026,11 @@ fn jarvis_reaches_the_daemon_and_a_broken_one_refuses_without_leaking_its_file()
     assert!(why.contains("Jarvis") && log.is_some(), "{why}");
 
     let all = [&absent, &configured, &copied, &broken, &marker_only];
-    assert_eq!(std::collections::HashSet::from(all).len(), all.len(), "each state restarts the daemon");
+    assert_eq!(
+        std::collections::HashSet::from(all).len(),
+        all.len(),
+        "each state restarts the daemon"
+    );
     std::fs::remove_file(dir.path().join(contacts::NAME)).expect("remove");
     assert_eq!(print(), absent);
 }
@@ -837,7 +1072,12 @@ impl Bundle {
         std::fs::create_dir_all(&agents).expect("folder");
         std::fs::create_dir_all(helper.parent().expect("folder")).expect("folder");
         script(&helper, "#!/bin/sh\nexit 0\n");
-        Bundle { root, plist: agents.join(PLIST_NAME), app, helper }
+        Bundle {
+            root,
+            plist: agents.join(PLIST_NAME),
+            app,
+            helper,
+        }
     }
 
     fn write(&self, data: impl AsRef<[u8]>) -> &Bundle {
@@ -852,9 +1092,10 @@ impl Bundle {
     /// The sentence this bundle is refused with, after "The schedule agent ".
     fn refused(&self) -> String {
         match self.inspected() {
-            ScheduleAgentBundleCopy::Unusable(why) => {
-                why.strip_prefix("The schedule agent ").expect("one of this module's sentences").to_owned()
-            }
+            ScheduleAgentBundleCopy::Unusable(why) => why
+                .strip_prefix("The schedule agent ")
+                .expect("one of this module's sentences")
+                .to_owned(),
             other => panic!("{other:?}"),
         }
     }
@@ -868,7 +1109,10 @@ fn inspect_refuses_a_bundle_that_cannot_register_this_agent() {
     use std::os::unix::fs::{PermissionsExt, symlink};
     let b = Bundle::new();
     assert_eq!(b.inspected(), ScheduleAgentBundleCopy::Absent);
-    assert_eq!(inspect(&b.root.path().join("missing.app")), ScheduleAgentBundleCopy::Absent);
+    assert_eq!(
+        inspect(&b.root.path().join("missing.app")),
+        ScheduleAgentBundleCopy::Absent
+    );
 
     std::fs::create_dir(&b.plist).expect("folder");
     assert_eq!(b.refused(), "plist is not a file.");
@@ -897,7 +1141,7 @@ fn inspect_refuses_a_bundle_that_cannot_register_this_agent() {
         assert_eq!(b.write(data).refused(), want);
     }
     b.write(GOOD);
-    std::fs::set_permissions(&b.plist, std::fs::Permissions::from_mode(0)).expect("mode");
+    std::fs::set_permissions(&b.plist, std::fs::Permissions::from_mode(0o0)).expect("mode");
     // Root reads a file of any mode.
     if std::fs::File::open(&b.plist).is_err() {
         assert_eq!(b.refused(), "plist could not be read.");
@@ -911,13 +1155,28 @@ fn inspect_accepts_only_this_agents_plist_and_an_inside_executable_helper() {
     let b = Bundle::new();
     assert_eq!(b.write(GOOD).inspected(), ScheduleAgentBundleCopy::Ready);
     let with = |key: &str| format!("{GOOD}\n{key}");
-    assert_eq!(b.write(with("MachServices")).refused(), "plist contains MachServices, so it was not registered.");
+    assert_eq!(
+        b.write(with("MachServices")).refused(),
+        "plist contains MachServices, so it was not registered."
+    );
     let both = with("MachServices\nEnvironmentVariables");
-    assert_eq!(b.write(both).refused(), "plist contains EnvironmentVariables, so it was not registered.");
-    assert_eq!(b.write(GOOD.replace("dev.vbcr", "other")).refused(), "plist is not the schedule agent.");
-    assert_eq!(b.write(GOOD.replace("Label=", "Label")).refused(), "plist is not the schedule agent.");
+    assert_eq!(
+        b.write(both).refused(),
+        "plist contains EnvironmentVariables, so it was not registered."
+    );
+    assert_eq!(
+        b.write(GOOD.replace("dev.vbcr", "other")).refused(),
+        "plist is not the schedule agent."
+    );
+    assert_eq!(
+        b.write(GOOD.replace("Label=", "Label")).refused(),
+        "plist is not the schedule agent."
+    );
     let elsewhere = GOOD.replace("Contents/Helpers/vani-schedule-agent", "/usr/bin/true");
-    assert_eq!(b.write(elsewhere).refused(), "plist does not name its helper.");
+    assert_eq!(
+        b.write(elsewhere).refused(),
+        "plist does not name its helper."
+    );
 
     b.write(GOOD);
     std::fs::remove_file(&b.helper).expect("remove");
@@ -942,7 +1201,9 @@ fn inspect_accepts_only_this_agents_plist_and_an_inside_executable_helper() {
 }
 
 fn shipped_plist() -> String {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../macos/Support/LaunchAgents").join(PLIST_NAME);
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../macos/Support/LaunchAgents")
+        .join(PLIST_NAME);
     std::fs::read_to_string(path).expect("the shipped plist")
 }
 
@@ -956,7 +1217,9 @@ fn the_shipped_schedule_agent_plist_stays_registrable() {
     let value = plist::Value::from_reader(std::io::Cursor::new(shipped_plist())).expect("a plist");
     value.to_file_binary(&b.plist).expect("written");
     assert_eq!(inspect(&b.app), ScheduleAgentBundleCopy::Ready);
-    plist::Value::Array(vec!["nope".into()]).to_file_xml(&b.plist).expect("written");
+    plist::Value::Array(vec!["nope".into()])
+        .to_file_xml(&b.plist)
+        .expect("written");
     let why = "The schedule agent plist is not a dictionary.".to_owned();
     assert_eq!(inspect(&b.app), ScheduleAgentBundleCopy::Unusable(why));
 }
@@ -965,21 +1228,46 @@ fn the_shipped_schedule_agent_plist_stays_registrable() {
 fn the_shipped_plist_names_the_helper_listens_on_nothing_and_holds_no_key() {
     let text = shipped_plist();
     let value = |key: &str| {
-        let (_, after) = text.split_once(&format!("<key>{key}</key>")).unwrap_or_else(|| panic!("no {key}"));
-        after.trim_start().lines().next().expect("a value").trim().to_owned()
+        let (_, after) = text
+            .split_once(&format!("<key>{key}</key>"))
+            .unwrap_or_else(|| panic!("no {key}"));
+        after
+            .trim_start()
+            .lines()
+            .next()
+            .expect("a value")
+            .trim()
+            .to_owned()
     };
     assert_eq!(value("Label"), format!("<string>{LABEL}</string>"));
-    assert_eq!(value("BundleProgram"), format!("<string>Contents/Helpers/{HELPER_NAME}</string>"));
+    assert_eq!(
+        value("BundleProgram"),
+        format!("<string>Contents/Helpers/{HELPER_NAME}</string>")
+    );
     assert_eq!(value("RunAtLoad"), "<true/>");
-    assert_eq!(value("SuccessfulExit"), "<false/>", "a crash restarts the helper; a clean exit stays down");
+    assert_eq!(
+        value("SuccessfulExit"),
+        "<false/>",
+        "a crash restarts the helper; a clean exit stays down"
+    );
     let number = |key: &str| {
         let value = value(key);
-        value.trim_start_matches("<integer>").trim_end_matches("</integer>").parse::<u64>().expect("a number")
+        value
+            .trim_start_matches("<integer>")
+            .trim_end_matches("</integer>")
+            .parse::<u64>()
+            .expect("a number")
     };
     assert!(number("ThrottleInterval") >= 10);
-    assert!(number("ExitTimeOut") > STOP_GRACE.as_secs(), "launchd must not kill the helper before the daemon's grace is up");
+    assert!(
+        number("ExitTimeOut") > STOP_GRACE.as_secs(),
+        "launchd must not kill the helper before the daemon's grace is up"
+    );
     for forbidden in FORBIDDEN_PLIST_KEYS {
-        assert!(!text.contains(&format!("<key>{forbidden}</key>")), "{forbidden}");
+        assert!(
+            !text.contains(&format!("<key>{forbidden}</key>")),
+            "{forbidden}"
+        );
     }
     for secret in ["OPENROUTER", "ANTHROPIC", "sk-"] {
         assert!(!text.contains(secret), "{secret}");
@@ -992,9 +1280,14 @@ fn the_shipped_plist_names_the_helper_listens_on_nothing_and_holds_no_key() {
 pub(crate) fn real_vani() -> Option<PathBuf> {
     let built = std::env::var_os("VANI_TEST_BINARY").map(PathBuf::from);
     let beside = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../build/vani");
-    let found = built.into_iter().chain([beside]).find(|path| path.is_file());
+    let found = built
+        .into_iter()
+        .chain([beside])
+        .find(|path| path.is_file());
     if found.is_none() {
-        eprintln!("SKIPPED: no Go vani in build/ and VANI_TEST_BINARY is not set; build it to run the contract test");
+        eprintln!(
+            "SKIPPED: no Go vani in build/ and VANI_TEST_BINARY is not set; build it to run the contract test"
+        );
     }
     found
 }
@@ -1012,7 +1305,12 @@ pub(crate) fn demo() -> Option<(tempfile::TempDir, PathBuf, Option<String>, Opti
     let world = tempfile::tempdir().expect("tempdir");
     let copy = |name: &str| {
         let from = Path::new(&seeded).join(name);
-        let copied = std::process::Command::new("cp").arg("-a").arg(from).arg(world.path()).status().expect("cp");
+        let copied = std::process::Command::new("cp")
+            .arg("-a")
+            .arg(from)
+            .arg(world.path())
+            .status()
+            .expect("cp");
         assert!(copied.success(), "{name}");
         Some(world.path().join(name).to_string_lossy().into_owned())
     };
@@ -1029,27 +1327,67 @@ fn the_supervised_real_daemon_keeps_the_schedule_with_and_without_the_key() {
     for key in [Some(SENTINEL), None] {
         let world = tempfile::tempdir().expect("tempdir");
         let (config, state) = (world.path().join("config.json"), world.path().join("state"));
-        let (config, state) = (config.to_string_lossy().into_owned(), state.to_string_lossy().into_owned());
+        let (config, state) = (
+            config.to_string_lossy().into_owned(),
+            state.to_string_lossy().into_owned(),
+        );
         let environment = vani_process::environment(Some(&config), Some(&state), None, None);
         let run = |arguments: &[&str], environment: &BTreeMap<String, String>| {
-            vani_process::run(&vani, arguments, environment, None, Duration::from_secs(30), 64 * 1024, None, None)
+            vani_process::run(
+                &vani,
+                arguments,
+                environment,
+                None,
+                Duration::from_secs(30),
+                64 * 1024,
+                None,
+                None,
+            )
         };
         let made = run(&["init"], &environment);
-        assert_eq!(made.status, Some(0), "{}", String::from_utf8_lossy(&made.stderr));
+        assert_eq!(
+            made.status,
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&made.stderr)
+        );
         let settings = settings_dir(&config, &state, "");
         let again = {
             let (vani, settings) = (vani.clone(), settings.path().to_owned());
-            move || attempt(&settings, &vani, DraftRunnerKeySource::NoKey, Duration::from_secs(5), Some(found(key)))
+            move || {
+                attempt(
+                    &settings,
+                    &vani,
+                    DraftRunnerKeySource::NoKey,
+                    Duration::from_secs(5),
+                    Some(found(key)),
+                )
+            }
         };
-        let rig = Rig { dir: Arc::new(tempfile::tempdir().expect("tempdir")), log: log_url(&state) };
+        let rig = Rig {
+            dir: Arc::new(tempfile::tempdir().expect("tempdir")),
+            log: log_url(&state),
+        };
         let s = Supervised::new(&rig, ScheduleSupervisorOptions::default(), again.clone());
         let record = Path::new(&state).join("runs/daemon.json");
-        assert!(poll_until(Duration::from_secs(30), || record.exists()), "{}", rig.log_text());
-        let client = PipelineClient::new(vani.clone(), Some(config.clone()), Some(state.clone()), PipelineClient::TIMEOUT);
+        assert!(
+            poll_until(Duration::from_secs(30), || record.exists()),
+            "{}",
+            rig.log_text()
+        );
+        let client = PipelineClient::new(
+            vani.clone(),
+            Some(config.clone()),
+            Some(state.clone()),
+            PipelineClient::TIMEOUT,
+        );
         let status = || -> PipelineStatus { client.status().expect("a status") };
         let seen = status();
         let daemon = seen.daemon.as_ref().expect("a daemon");
-        let model = daemon.model.as_ref().expect("a vani that reports its model");
+        let model = daemon
+            .model
+            .as_ref()
+            .expect("a vani that reports its model");
         assert!(daemon.running && seen.schedule.kept == Some(true));
         assert_eq!(model.enabled, key.is_some());
         let toggle = ScheduleToggle::make(
@@ -1064,17 +1402,27 @@ fn the_supervised_real_daemon_keeps_the_schedule_with_and_without_the_key() {
             // A second daemon (another copy, a shell) is refused by the ledger lock and exits.
             let (launch, _) = launched(again());
             let second = run(&["daemon"], &launch.environment);
-            assert!(!second.timed_out && second.status != Some(0), "a second daemon must not run beside the first");
+            assert!(
+                !second.timed_out && second.status != Some(0),
+                "a second daemon must not run beside the first"
+            );
             assert_eq!(status().daemon.and_then(|d| d.pid), daemon.pid);
         } else {
             let reason = model.reason.as_deref().unwrap_or_default();
-            assert!(reason.contains("OPENROUTER_API_KEY is not set") && reason.contains("VANI_NO_KEYCHAIN is set"), "{reason}");
+            assert!(
+                reason.contains("OPENROUTER_API_KEY is not set")
+                    && reason.contains("VANI_NO_KEYCHAIN is set"),
+                "{reason}"
+            );
             assert_eq!(toggle.tone, ScheduleToggleTone::Warning);
             assert!(rig.logged("no decision key in the Keychain"));
         }
         s.supervisor.stop();
         assert!(s.ends_within(Duration::from_secs(60)));
-        assert!(!record.exists(), "a stop ends the daemon with SIGTERM, which removes daemon.json");
+        assert!(
+            !record.exists(),
+            "a stop ends the daemon with SIGTERM, which removes daemon.json"
+        );
         assert!(!rig.logged("SENTINEL"));
         assert_eq!(s.starts(), 1);
     }
@@ -1096,19 +1444,27 @@ fn a_termination_signal_is_sent_on_and_does_not_end_the_process() {
             terminated.recv_timeout(LONG).expect("told of the signal");
         }
         // A child started now ends on SIGTERM: it has neither the handler nor a blocked signal.
-        let mut child = std::process::Command::new("/bin/sleep").arg("30").spawn().expect("sleep");
+        let mut child = std::process::Command::new("/bin/sleep")
+            .arg("30")
+            .spawn()
+            .expect("sleep");
         // SAFETY: the child is this test's own and is not reaped yet.
         assert_eq!(unsafe { libc::kill(child.id() as i32, libc::SIGTERM) }, 0);
         use std::os::unix::process::ExitStatusExt;
         assert_eq!(child.wait().expect("ended").signal(), Some(libc::SIGTERM));
         return;
     }
-    let name = "schedule_agent::tests::a_termination_signal_is_sent_on_and_does_not_end_the_process";
+    let name =
+        "schedule_agent::tests::a_termination_signal_is_sent_on_and_does_not_end_the_process";
     let ran = std::process::Command::new(std::env::current_exe().expect("this binary"))
         .args([name, "--exact", "--nocapture"])
         .env(CHILD, "1")
         .output()
         .expect("ran");
     let said = String::from_utf8_lossy(&ran.stdout).into_owned();
-    assert!(ran.status.success() && said.contains("1 passed"), "{said}{}", String::from_utf8_lossy(&ran.stderr));
+    assert!(
+        ran.status.success() && said.contains("1 passed"),
+        "{said}{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
 }

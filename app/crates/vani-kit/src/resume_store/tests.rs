@@ -31,8 +31,12 @@ pub(crate) fn temp_resumes() -> (TempDir, ResumeStore) {
 
 /// The stored files whose names end so.
 pub(crate) fn files(dir: &Path, suffix: &str) -> Vec<PathBuf> {
-    let all = fs::read_dir(dir).into_iter().flatten().map(|f| f.unwrap().path());
-    all.filter(|f| f.to_str().unwrap().ends_with(suffix)).collect()
+    let all = fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .map(|f| f.unwrap().path());
+    all.filter(|f| f.to_str().unwrap().ends_with(suffix))
+        .collect()
 }
 
 fn names(listed: &[ResumeStoreListed]) -> Vec<&str> {
@@ -44,7 +48,10 @@ fn matched(url: &str, listed: &[ResumeStoreListed]) -> Option<String> {
 }
 
 fn candidates(url: &str, listed: &[ResumeStoreListed]) -> Vec<String> {
-    ResumeStore::ambiguous_legacy_matches(&[url.to_owned()], listed).into_iter().map(|l| l.name).collect()
+    ResumeStore::ambiguous_legacy_matches(&[url.to_owned()], listed)
+        .into_iter()
+        .map(|l| l.name)
+        .collect()
 }
 
 fn code<T: std::fmt::Debug>(result: Result<T, ResumeStoreFailure>) -> String {
@@ -56,7 +63,10 @@ fn put_then_get_returns_the_same_bytes() {
     let (_dir, store) = temp_resumes();
     let bytes = pdf(2048, b'A');
     let entry = store.put(JOB, "Resume_Test.pdf", &bytes).unwrap();
-    assert_eq!((entry.bytes, entry.name.as_str()), (2048, "Resume_Test.pdf"));
+    assert_eq!(
+        (entry.bytes, entry.name.as_str()),
+        (2048, "Resume_Test.pdf")
+    );
     assert_eq!(entry.sha256, ResumeStore::hex(&bytes));
     assert!(!entry.picked_at.is_empty());
     assert_eq!(store.get(JOB).unwrap(), Some((entry.clone(), bytes)));
@@ -71,13 +81,20 @@ fn put_then_get_returns_the_same_bytes() {
 fn the_file_is_a_private_copy_named_by_its_hash() {
     let (_dir, store) = temp_resumes();
     let entry = store.put(JOB, "Resume_Test.pdf", &pdf(2048, b'A')).unwrap();
-    assert_eq!(files(&store.directory, ".pdf"), [store.directory.join(format!("{}.pdf", entry.sha256))]);
+    assert_eq!(
+        files(&store.directory, ".pdf"),
+        [store.directory.join(format!("{}.pdf", entry.sha256))]
+    );
     assert!(store.index_url().exists());
     #[cfg(unix)]
     {
         use crate::bank_store::tests::mode;
         assert_eq!(mode(&store.directory), 0o700);
-        for file in [store.directory.join(entry.file), store.index_url(), store.lock_url()] {
+        for file in [
+            store.directory.join(entry.file),
+            store.index_url(),
+            store.lock_url(),
+        ] {
             assert_eq!(mode(&file), 0o600, "{}", file.display());
         }
     }
@@ -95,8 +112,15 @@ fn rebinding_replaces_and_shared_bytes_are_kept_until_unused() {
 
     assert!(store.delete(OTHER).unwrap());
     assert_eq!(store.get(OTHER).unwrap(), None);
-    assert_eq!(files(&store.directory, ".pdf").len(), 1, "the unused copy is removed");
-    assert!(!store.delete(OTHER).unwrap(), "deleting what is not bound is not an error");
+    assert_eq!(
+        files(&store.directory, ".pdf").len(),
+        1,
+        "the unused copy is removed"
+    );
+    assert!(
+        !store.delete(OTHER).unwrap(),
+        "deleting what is not bound is not an error"
+    );
 }
 
 #[test]
@@ -111,19 +135,35 @@ fn refusals_store_nothing() {
     }
     assert_eq!(store.get(JOB).unwrap(), None);
     assert!(files(&store.directory, ".pdf").is_empty());
-    store.put(JOB, "a.pdf", &pdf(ResumeStore::MAX_BYTES, b'A')).unwrap();
+    store
+        .put(JOB, "a.pdf", &pdf(ResumeStore::MAX_BYTES, b'A'))
+        .unwrap();
 }
 
 #[test]
 fn names_that_are_not_a_plain_pdf_name_are_refused() {
     let long = "x".repeat(300) + ".pdf";
-    for bad in
-        ["a.docx", "../a.pdf", "a\\b.pdf", "a\n.pdf", ".pdf", "", &long, "Resume_\u{202E}fdp.pdf", "a\u{200B}b.pdf"]
-    {
+    for bad in [
+        "a.docx",
+        "../a.pdf",
+        "a\\b.pdf",
+        "a\n.pdf",
+        ".pdf",
+        "",
+        &long,
+        "Resume_\u{202E}fdp.pdf",
+        "a\u{200B}b.pdf",
+    ] {
         assert_eq!(ResumeStore::checked_name(bad), None, "{bad:?}");
     }
-    assert_eq!(ResumeStore::checked_name("résumé.PDF").as_deref(), Some("résumé.PDF"));
-    assert_eq!(ResumeStore::checked_name(" Resume_Built.pdf ").as_deref(), Some("Resume_Built.pdf"));
+    assert_eq!(
+        ResumeStore::checked_name("résumé.PDF").as_deref(),
+        Some("résumé.PDF")
+    );
+    assert_eq!(
+        ResumeStore::checked_name(" Resume_Built.pdf ").as_deref(),
+        Some("Resume_Built.pdf")
+    );
 }
 
 #[test]
@@ -150,7 +190,12 @@ fn a_missing_or_tampered_file_is_reported_never_sent_as_is() {
 fn a_corrupt_index_is_reported_and_left_in_place() {
     let (_dir, store) = temp_resumes();
     fs::create_dir(&store.directory).unwrap();
-    for bad in ["{not json", "", r#"{"version":9,"entries":{}}"#, r#"{"version":1,"entries":{"k":{"name":"a.pdf"}}}"#] {
+    for bad in [
+        "{not json",
+        "",
+        r#"{"version":9,"entries":{}}"#,
+        r#"{"version":1,"entries":{"k":{"name":"a.pdf"}}}"#,
+    ] {
         fs::write(store.index_url(), bad).unwrap();
         assert_eq!(code(store.get(JOB)), "unreadable", "{bad}");
         // A write over a corrupt index would drop every binding.
@@ -167,7 +212,8 @@ fn an_index_that_names_another_file_reaches_none() {
     store.put(JOB, "Resume_Test.pdf", &pdf(2048, b'A')).unwrap();
     let victim = dir.path().join("victim.pdf");
     fs::write(&victim, pdf(64, b'V')).unwrap();
-    let mut index: serde_json::Value = serde_json::from_slice(&fs::read(store.index_url()).unwrap()).unwrap();
+    let mut index: serde_json::Value =
+        serde_json::from_slice(&fs::read(store.index_url()).unwrap()).unwrap();
     index["entries"][JOB]["file"] = "../victim.pdf".into();
     fs::write(store.index_url(), index.to_string()).unwrap();
     assert_eq!(code(store.get(JOB)), "unreadable");
@@ -183,7 +229,10 @@ fn the_binding_count_is_bounded() {
     for i in 0..ResumeStore::MAX_ENTRIES {
         store.put(&at(i), "a.pdf", &bytes).unwrap();
     }
-    assert_eq!(code(store.put(&at(ResumeStore::MAX_ENTRIES), "a.pdf", &bytes)), "full");
+    assert_eq!(
+        code(store.put(&at(ResumeStore::MAX_ENTRIES), "a.pdf", &bytes)),
+        "full"
+    );
     // Rebinding a job already in the index is still allowed when full.
     store.put(&at(0), "a.pdf", &pdf(64, b'C')).unwrap();
 }
@@ -205,7 +254,8 @@ fn a_preview_copy_refuses_a_path_and_caps_the_copies() {
     let bytes = pdf(2048, b'B');
     // Its own root: the system's temporary folder is shared with every other process that opens a preview.
     let temp = tempfile::tempdir().unwrap();
-    let copy = |name: &str| ResumeStore::preview_copy(name, &bytes, Some(temp.path()), None).unwrap();
+    let copy =
+        |name: &str| ResumeStore::preview_copy(name, &bytes, Some(temp.path()), None).unwrap();
     let root = temp.path().join(ResumeStore::preview_root_name());
     for name in ["../Resume_Secret.pdf", "Resume_\u{202E}fdp.pdf", "a.docx"] {
         let path = copy(name);
@@ -220,14 +270,28 @@ fn a_preview_copy_refuses_a_path_and_caps_the_copies() {
     assert_eq!(last.file_name().unwrap(), "Resume_Acme.pdf");
     assert_eq!(fs::read(&last).unwrap(), bytes);
     let kept = fs::read_dir(&root).unwrap().count();
-    assert!((1..=ResumeStore::MAX_PREVIEW_COPIES).contains(&kept), "{kept}");
+    assert!(
+        (1..=ResumeStore::MAX_PREVIEW_COPIES).contains(&kept),
+        "{kept}"
+    );
     #[cfg(unix)]
     {
         use crate::bank_store::tests::mode;
-        assert_eq!([mode(&root), mode(last.parent().unwrap()), mode(&last)], [0o700, 0o700, 0o600]);
+        assert_eq!(
+            [mode(&root), mode(last.parent().unwrap()), mode(&last)],
+            [0o700, 0o700, 0o600]
+        );
     }
     for bad in [&b"<html>"[..], b""] {
-        assert_eq!(code(ResumeStore::preview_copy("a.pdf", bad, Some(temp.path()), None)), "bad_request");
+        assert_eq!(
+            code(ResumeStore::preview_copy(
+                "a.pdf",
+                bad,
+                Some(temp.path()),
+                None
+            )),
+            "bad_request"
+        );
     }
 }
 
@@ -236,15 +300,30 @@ fn catalog_and_match() {
     let (_dir, store) = temp_resumes();
     let host = "https://utaustin.wd1.myworkdayjobs.com";
     let slug = "Forward-Deployed-Engineer_R_00049483";
-    store.put(&format!("{host}/UTstaff/job/{slug}"), "Resume_Acme.pdf", &pdf(64, b'A')).unwrap();
+    store
+        .put(
+            &format!("{host}/UTstaff/job/{slug}"),
+            "Resume_Acme.pdf",
+            &pdf(64, b'A'),
+        )
+        .unwrap();
     std::thread::sleep(Duration::from_millis(5)); // picked_at is in milliseconds
-    store.put(OTHER, "Resume_Other.pdf", &pdf(64, b'C')).unwrap();
+    store
+        .put(OTHER, "Resume_Other.pdf", &pdf(64, b'C'))
+        .unwrap();
     let listed = store.catalog().unwrap();
-    assert_eq!(names(&listed), ["Resume_Other.pdf", "Resume_Acme.pdf"], "newest first");
+    assert_eq!(
+        names(&listed),
+        ["Resume_Other.pdf", "Resume_Acme.pdf"],
+        "newest first"
+    );
     let apply = format!("{host}/en-US/UTstaff/job/AUSTIN%2C-TX/{slug}/apply/applyManually");
     assert_eq!(matched(&apply, &listed).as_deref(), Some("Resume_Acme.pdf"));
     let urls = ["javascript:alert(1)".to_owned(), OTHER.to_owned()];
-    assert_eq!(ResumeStore::match_urls(&urls, &listed).unwrap().name, "Resume_Other.pdf");
+    assert_eq!(
+        ResumeStore::match_urls(&urls, &listed).unwrap().name,
+        "Resume_Other.pdf"
+    );
     assert_eq!(matched("https://example.com/nope", &listed), None);
     assert_eq!(ResumeStore::match_urls(&[], &listed), None);
 }
@@ -261,7 +340,13 @@ fn match_reads_the_posting_key_before_workday_id_segments() {
     let first = format!("{W}/en-US/careers/job/Austin-TX/JR-1001/Engineer/apply");
     let second = format!("{W}/en-US/careers/job/Seattle-WA/JR-2002/Engineer/apply");
     let designer = format!("{W}/careers/job/JR-2002/Designer");
-    store.put(&format!("{W}/careers/job/Engineer"), "Resume_Old.pdf", &pdf(64, b'A')).unwrap();
+    store
+        .put(
+            &format!("{W}/careers/job/Engineer"),
+            "Resume_Old.pdf",
+            &pdf(64, b'A'),
+        )
+        .unwrap();
     let listed = store.catalog().unwrap();
     for url in [&first, &second, &designer] {
         assert_eq!(matched(url, &listed), None, "{url}");
@@ -273,7 +358,9 @@ fn match_reads_the_posting_key_before_workday_id_segments() {
 
     // Explicit reuse onto JR-1001 binds the current key without touching the shared legacy entry.
     let current = format!("{W}/careers/job/JR-1001/Engineer");
-    store.put(&current, "Resume_New.pdf", &pdf(64, b'C')).unwrap();
+    store
+        .put(&current, "Resume_New.pdf", &pdf(64, b'C'))
+        .unwrap();
     let both = store.catalog().unwrap();
     assert_eq!(matched(&first, &both).as_deref(), Some("Resume_New.pdf"));
     assert_eq!(matched(&second, &both), None);
@@ -292,14 +379,25 @@ fn match_reads_the_posting_key_before_workday_id_segments() {
 fn a_linked_in_search_key_before_current_job_id_is_offered_only_for_reuse() {
     let (_dir, store) = temp_resumes();
     let li = "https://www.linkedin.com/jobs";
-    store.put(&format!("{li}/search"), "Resume_Search.pdf", &pdf(64, b'A')).unwrap();
-    store.put(&format!("{li}/view/staff-engineer-4489148114"), "Resume_View.pdf", &pdf(64, b'B')).unwrap();
+    store
+        .put(&format!("{li}/search"), "Resume_Search.pdf", &pdf(64, b'A'))
+        .unwrap();
+    store
+        .put(
+            &format!("{li}/view/staff-engineer-4489148114"),
+            "Resume_View.pdf",
+            &pdf(64, b'B'),
+        )
+        .unwrap();
     let listed = store.catalog().unwrap();
     let search = format!("{li}/search/?currentJobId=5550001111&keywords=engineer");
     let bare = Some(format!("{li}/search"));
     assert_eq!(resume_page_key::legacy_posting_key(&search), bare);
     assert_eq!(resume_page_key::old_swift_posting_key(&search), bare);
-    assert_eq!(resume_page_key::page_key(&search), Some(format!("{li}/search?currentJobId=5550001111")));
+    assert_eq!(
+        resume_page_key::page_key(&search),
+        Some(format!("{li}/search?currentJobId=5550001111"))
+    );
     assert_eq!(matched(&search, &listed), None);
     assert_eq!(candidates(&search, &listed), ["Resume_Search.pdf"]);
 
@@ -307,7 +405,11 @@ fn a_linked_in_search_key_before_current_job_id_is_offered_only_for_reuse() {
     // ?currentJobId= naming its own posting, which folds to it (PR #636 round 3).
     for query in ["refId=x", "currentJobId=4489148114"] {
         let view = format!("{li}/view/staff-engineer-4489148114/?{query}");
-        assert_eq!(matched(&view, &listed).as_deref(), Some("Resume_View.pdf"), "{query}");
+        assert_eq!(
+            matched(&view, &listed).as_deref(),
+            Some("Resume_View.pdf"),
+            "{query}"
+        );
         assert!(candidates(&view, &listed).is_empty(), "{query}");
     }
 }
@@ -319,9 +421,21 @@ fn a_linked_in_search_key_before_current_job_id_is_offered_only_for_reuse() {
 fn match_reads_keys_the_old_swift_normalizer_wrote() {
     let (_dir, store) = temp_resumes();
     for (key, name, fill) in [
-        (format!("{W}/careers/job/Engineer-II"), "Resume_Ambiguous.pdf", b'A'),
-        (format!("{W}/careers/job/Engineer%2DII_JR1001"), "Resume_EscapeOnly.pdf", b'B'),
-        ("https://jobs.example.com/a-b".to_owned(), "Resume_Board.pdf", b'C'),
+        (
+            format!("{W}/careers/job/Engineer-II"),
+            "Resume_Ambiguous.pdf",
+            b'A',
+        ),
+        (
+            format!("{W}/careers/job/Engineer%2DII_JR1001"),
+            "Resume_EscapeOnly.pdf",
+            b'B',
+        ),
+        (
+            "https://jobs.example.com/a-b".to_owned(),
+            "Resume_Board.pdf",
+            b'C',
+        ),
     ] {
         store.put(&key, name, &pdf(64, fill)).unwrap();
     }
@@ -329,19 +443,43 @@ fn match_reads_keys_the_old_swift_normalizer_wrote() {
     // A stripped requisition ID (JR-1001) is ambiguous: never auto-matched, surfaced as an opt-in candidate.
     let stripped = format!("{W}/careers/job/JR-1001/Engineer%2DII");
     assert_eq!(matched(&stripped, &listed), None);
-    assert_eq!(matched(&format!("{W}/en-US/careers/job/Austin-TX/JR-1001/Engineer%2dII/apply"), &listed), None);
+    assert_eq!(
+        matched(
+            &format!("{W}/en-US/careers/job/Austin-TX/JR-1001/Engineer%2dII/apply"),
+            &listed
+        ),
+        None
+    );
     assert_eq!(candidates(&stripped, &listed), ["Resume_Ambiguous.pdf"]);
 
     // Unambiguous percent-escape-only keys (ID in slug, or non-Workday board) still auto-match.
     let in_slug = format!("{W}/en-US/careers/job/Austin-TX/Engineer%2DII_JR1001/apply");
-    assert_eq!(matched(&in_slug, &listed).as_deref(), Some("Resume_EscapeOnly.pdf"));
-    assert_eq!(matched("https://jobs.example.com/a%2Db", &listed).as_deref(), Some("Resume_Board.pdf"));
-    assert_eq!(matched(&format!("{W}/careers/job/JR-1001/Engineer%2DIII"), &listed), None);
+    assert_eq!(
+        matched(&in_slug, &listed).as_deref(),
+        Some("Resume_EscapeOnly.pdf")
+    );
+    assert_eq!(
+        matched("https://jobs.example.com/a%2Db", &listed).as_deref(),
+        Some("Resume_Board.pdf")
+    );
+    assert_eq!(
+        matched(&format!("{W}/careers/job/JR-1001/Engineer%2DIII"), &listed),
+        None
+    );
     assert_eq!(matched("https://jobs.example.com/a%2Dc", &listed), None);
 
     // A binding under the current key still comes first.
-    store.put(&format!("{W}/careers/job/JR-1001/Engineer-II"), "Resume_New.pdf", &pdf(64, b'D')).unwrap();
-    assert_eq!(matched(&stripped, &store.catalog().unwrap()).as_deref(), Some("Resume_New.pdf"));
+    store
+        .put(
+            &format!("{W}/careers/job/JR-1001/Engineer-II"),
+            "Resume_New.pdf",
+            &pdf(64, b'D'),
+        )
+        .unwrap();
+    assert_eq!(
+        matched(&stripped, &store.catalog().unwrap()).as_deref(),
+        Some("Resume_New.pdf")
+    );
 }
 
 #[cfg(unix)]
@@ -351,9 +489,14 @@ fn delete_keeps_the_entry_when_the_file_cannot_be_removed_and_retries() {
     let (_dir, store) = temp_resumes();
     let entry = store.put(JOB, "Resume.pdf", &pdf(64, b'A')).unwrap();
     let file = store.directory.join(entry.file);
-    let Some(held) = Immutable::new(&file) else { return };
+    let Some(held) = Immutable::new(&file) else {
+        return;
+    };
     assert_eq!(code(store.delete(JOB)), "io");
-    assert!(store.info(JOB).unwrap().is_some(), "the entry stays so a retry can remove the file");
+    assert!(
+        store.info(JOB).unwrap().is_some(),
+        "the entry stays so a retry can remove the file"
+    );
     drop(held);
     assert!(store.delete(JOB).unwrap());
     assert!(!file.exists());
@@ -374,7 +517,10 @@ fn the_seeded_demos_resumes_read() {
     let listed = store.catalog().unwrap();
     assert!(!listed.is_empty());
     let keys: BTreeSet<&str> = listed.iter().map(|l| l.key.as_str()).collect();
-    assert!(keys.iter().all(|key| store.get(key).unwrap().is_some()), "{keys:?}");
+    assert!(
+        keys.iter().all(|key| store.get(key).unwrap().is_some()),
+        "{keys:?}"
+    );
 }
 
 /// Off the Mac all users share the temporary directory, and another's folder there cannot be used. A plain file stands

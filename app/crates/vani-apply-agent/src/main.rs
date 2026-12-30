@@ -11,12 +11,12 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
-use vani_kit::preferences::Preferences;
 use vani_kit::agent::{self, AgentDataReply, AgentJobs, AgentJobsResult, AgentXPC};
 use vani_kit::diagnostic_bundle::DiagnosticBundleClient;
 use vani_kit::draft_settings::DraftSettings;
 use vani_kit::drafting::{DraftRunner, DraftRunnerKeySource, candidates, locate};
 use vani_kit::job_applied::AgentJobsBackends;
+use vani_kit::preferences::Preferences;
 use vani_kit::similar_resident::SimilarResident;
 use vani_kit::{app_group, contacts, native_protocol, similar_labels, vani_process};
 
@@ -39,9 +39,13 @@ fn main() -> ExitCode {
 
 fn serve() -> anyhow::Result<std::convert::Infallible> {
     let argv0 = std::env::args().next().unwrap_or_default();
-    let vani = vani_process::helpers_directory(&argv0, std::env::current_exe().ok().as_deref()).join("vani");
+    let vani = vani_process::helpers_directory(&argv0, std::env::current_exe().ok().as_deref())
+        .join("vani");
     let service = Arc::new(Service::new(app_group::store_directory()?, vani));
-    agent::listen(&agent::mach_service(), Arc::clone(&service) as Arc<dyn AgentXPC>)?;
+    agent::listen(
+        &agent::mach_service(),
+        Arc::clone(&service) as Arc<dyn AgentXPC>,
+    )?;
 
     // Exiting alone does not end serve: the kernel's closing of this process's end of serve's stdin
     // would, but only if no other process held a copy. Serve is asked to exit (stdin closed), waited
@@ -62,7 +66,11 @@ fn serve() -> anyhow::Result<std::convert::Infallible> {
 /// The runner for the settings saved in `store`, read again for each job, so a change in the app applies to the next
 /// one. An unreadable settings file makes it refuse the job with code "settings".
 fn runner(store: &Path, vani: &Path) -> DraftRunner {
-    DraftSettings::runner_loading_from(store, vani, DraftRunnerKeySource::AnthropicAccount(locate(&candidates())))
+    DraftSettings::runner_loading_from(
+        store,
+        vani,
+        DraftRunnerKeySource::AnthropicAccount(locate(&candidates())),
+    )
 }
 
 struct Service {
@@ -76,7 +84,8 @@ struct Service {
 impl Service {
     fn new(store: PathBuf, vani: PathBuf) -> Service {
         let (settings, binary) = (store.clone(), vani.clone());
-        let run = Arc::new(move |kind, request: &[u8]| runner(&settings, &binary).run_job(kind, request));
+        let run =
+            Arc::new(move |kind, request: &[u8]| runner(&settings, &binary).run_job(kind, request));
         Service {
             jobs: AgentJobs::live(run),
             backends: AgentJobsBackends::new(&store, &vani, AgentJobsBackends::FIND_TIMEOUT),
@@ -91,7 +100,10 @@ impl Service {
     }
 
     fn idle(&self) -> Duration {
-        self.last.lock().unwrap_or_else(|e| e.into_inner()).elapsed()
+        self.last
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .elapsed()
     }
 
     /// Every call but `identity` and `contacts` warms `vani jobs serve` (a find by asking it); the app's own launch-time
@@ -116,7 +128,12 @@ fn answer(reply: AgentDataReply, result: Result<Vec<u8>, String>) {
 }
 
 impl AgentXPC for Service {
-    fn start(&self, kind: &str, request: &[u8], reply: Box<dyn FnOnce(Option<String>, Option<String>) + Send>) {
+    fn start(
+        &self,
+        kind: &str,
+        request: &[u8],
+        reply: Box<dyn FnOnce(Option<String>, Option<String>) + Send>,
+    ) {
         self.warm();
         match self.jobs.start(kind, request) {
             Ok(job) => reply(Some(job), None),
@@ -124,7 +141,11 @@ impl AgentXPC for Service {
         }
     }
 
-    fn result(&self, job: &str, reply: Box<dyn FnOnce(Option<Vec<u8>>, bool, Option<String>) + Send>) {
+    fn result(
+        &self,
+        job: &str,
+        reply: Box<dyn FnOnce(Option<Vec<u8>>, bool, Option<String>) + Send>,
+    ) {
         self.warm();
         match self.jobs.result(job) {
             AgentJobsResult::Data(data) => reply(Some(data), false, None),
@@ -166,14 +187,27 @@ impl AgentXPC for Service {
     fn contacts(&self, request: &[u8], reply: AgentDataReply) {
         self.touch();
         let environment = vani_process::process_environment();
-        answer(reply, contacts::agent_reply(request, &self.store, &environment, || runner(&self.store, &self.vani)));
+        answer(
+            reply,
+            contacts::agent_reply(request, &self.store, &environment, || {
+                runner(&self.store, &self.vani)
+            }),
+        );
     }
 
     fn export_diagnostic_bundle(&self, payload: &[u8], reply: AgentDataReply) {
         self.touch();
-        let backend =
-            DraftSettings::diagnostic_bundle_backend(&self.store, &self.vani, DiagnosticBundleClient::TIMEOUT);
-        answer(reply, backend.export_diagnostic_bundle(payload).map_err(|error| error.to_string()));
+        let backend = DraftSettings::diagnostic_bundle_backend(
+            &self.store,
+            &self.vani,
+            DiagnosticBundleClient::TIMEOUT,
+        );
+        answer(
+            reply,
+            backend
+                .export_diagnostic_bundle(payload)
+                .map_err(|error| error.to_string()),
+        );
     }
 
     // Lets the app see whose copy of `vani` this agent runs, and take the job back.

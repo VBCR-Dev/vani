@@ -65,7 +65,8 @@ pub(crate) enum BundleMemberMemberRun {
 /// where it stands (or fails), which would report a link to the outside as missing.
 pub fn place(bundle: &Path, relative: &str) -> BundleMemberPlace {
     let root = resolved(bundle);
-    let member = |part: &str| !part.is_empty() && part != "." && part != ".." && !part.contains('\0');
+    let member =
+        |part: &str| !part.is_empty() && part != "." && part != ".." && !part.contains('\0');
     if !relative.split('/').all(member) {
         return BundleMemberPlace::Absent;
     }
@@ -133,7 +134,10 @@ pub(crate) fn contains(file: &Path, root: &Path) -> bool {
 
 fn comparable(path: &Path) -> Vec<std::ffi::OsString> {
     let mut parts: Vec<_> = standardized(path).iter().map(ToOwned::to_owned).collect();
-    if parts.len() >= 3 && parts[1] == "private" && ["var", "tmp", "etc"].iter().any(|dir| parts[2] == *dir) {
+    if parts.len() >= 3
+        && parts[1] == "private"
+        && ["var", "tmp", "etc"].iter().any(|dir| parts[2] == *dir)
+    {
         parts.remove(1);
     }
     parts
@@ -160,7 +164,12 @@ fn resolved(path: &Path) -> PathBuf {
     let mut at = path;
     loop {
         if let Ok(real) = at.canonicalize() {
-            return standardized(&missing.iter().rev().fold(real, |path, part| path.join(part)));
+            return standardized(
+                &missing
+                    .iter()
+                    .rev()
+                    .fold(real, |path, part| path.join(part)),
+            );
         }
         let (Some(parent), Some(name)) = (at.parent(), at.components().next_back()) else {
             return standardized(path);
@@ -183,7 +192,9 @@ fn resolve_links(current: &mut PathBuf, root: &Path) -> Walk {
         if !current.is_symlink() {
             return Walk::Ok;
         }
-        let Ok(destination) = std::fs::read_link(&*current) else { return Walk::Loop };
+        let Ok(destination) = std::fs::read_link(&*current) else {
+            return Walk::Loop;
+        };
         if destination.as_os_str().is_empty() {
             return Walk::Loop;
         }
@@ -193,7 +204,11 @@ fn resolve_links(current: &mut PathBuf, root: &Path) -> Walk {
             return Walk::Outside;
         }
     }
-    if current.is_symlink() { Walk::Loop } else { Walk::Ok }
+    if current.is_symlink() {
+        Walk::Loop
+    } else {
+        Walk::Ok
+    }
 }
 
 enum Opened {
@@ -224,8 +239,15 @@ fn open_member(file: &Path, bundle: &Path) -> Opened {
 #[cfg(unix)]
 fn open_plain(path: &Path, folder: bool) -> std::io::Result<File> {
     use std::os::unix::fs::OpenOptionsExt;
-    let kind = if folder { libc::O_DIRECTORY } else { libc::O_NOFOLLOW | libc::O_NONBLOCK };
-    std::fs::OpenOptions::new().read(true).custom_flags(kind | libc::O_CLOEXEC).open(path)
+    let kind = if folder {
+        libc::O_DIRECTORY
+    } else {
+        libc::O_NOFOLLOW | libc::O_NONBLOCK
+    };
+    std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(kind | libc::O_CLOEXEC)
+        .open(path)
 }
 
 #[cfg(unix)]
@@ -281,7 +303,10 @@ pub(crate) fn is_newline(c: char) -> bool {
 
 /// Swift's `CharacterSet.controlCharacters`: the control and format categories.
 pub(crate) fn is_control(c: char) -> bool {
-    matches!(c.general_category(), GeneralCategory::Control | GeneralCategory::Format)
+    matches!(
+        c.general_category(),
+        GeneralCategory::Control | GeneralCategory::Format
+    )
 }
 
 /// The cap of `sentence`, in characters.
@@ -345,13 +370,19 @@ pub fn team_id() -> String {
 }
 
 pub fn client_requirement() -> String {
-    format!("anchor apple generic and certificate leaf[subject.OU] = \"{}\"", team_id())
+    format!(
+        "anchor apple generic and certificate leaf[subject.OU] = \"{}\"",
+        team_id()
+    )
 }
 
 // MARK: AgentXPC
 
 /// How the agent answers one call: a payload and an error, either absent.
 pub type AgentDataReply = Box<dyn FnOnce(Option<Vec<u8>>, Option<String>) + Send>;
+
+/// How the agent answers a job-result poll: result JSON, whether still pending, and an error.
+pub type AgentResultReply = Box<dyn FnOnce(Option<Vec<u8>>, bool, Option<String>) + Send>;
 
 /// The agent's interface. Requests and replies are JSON bytes, so the agent stays
 /// a thin job table over `vani` and every shape check has one owner.
@@ -360,10 +391,15 @@ pub type AgentDataReply = Box<dyn FnOnce(Option<Vec<u8>>, Option<String>) + Send
 /// bounds its wait (`XPCAgentClient::call`).
 pub trait AgentXPC: Send + Sync {
     /// Start a job. Replies with a job id, or an error message.
-    fn start(&self, kind: &str, request: &[u8], reply: Box<dyn FnOnce(Option<String>, Option<String>) + Send>);
+    fn start(
+        &self,
+        kind: &str,
+        request: &[u8],
+        reply: Box<dyn FnOnce(Option<String>, Option<String>) + Send>,
+    );
     /// Ask for a job. Replies (result JSON, pending, error): pending is true
     /// while it runs; a finished job's result is handed out once.
-    fn result(&self, job: &str, reply: Box<dyn FnOnce(Option<Vec<u8>>, bool, Option<String>) + Send>);
+    fn result(&self, job: &str, reply: AgentResultReply);
     /// `vani jobs find --url`: which tracked posting a page is. Not a job: it answers
     /// at once and is never held up by a running draft. Replies (JobMatch JSON, error).
     fn find(&self, url: &str, reply: AgentDataReply);
@@ -432,7 +468,11 @@ pub enum AgentIdentityReregister {
 }
 
 /// `agent_bundle` is the agent's `identity` reply, `None` when it did not answer.
-pub fn reregister(repair: bool, agent_bundle: Option<&str>, own_bundle: &Path) -> Option<AgentIdentityReregister> {
+pub fn reregister(
+    repair: bool,
+    agent_bundle: Option<&str>,
+    own_bundle: &Path,
+) -> Option<AgentIdentityReregister> {
     if repair {
         return Some(AgentIdentityReregister::Repair);
     }
@@ -442,7 +482,9 @@ pub fn reregister(repair: bool, agent_bundle: Option<&str>, own_bundle: &Path) -
     if !theirs.is_empty() && resolved(own_bundle) == resolved(Path::new(theirs)) {
         return None;
     }
-    Some(AgentIdentityReregister::Foreign(theirs.graphemes(true).take(512).collect()))
+    Some(AgentIdentityReregister::Foreign(
+        theirs.graphemes(true).take(512).collect(),
+    ))
 }
 
 // MARK: JobKind
@@ -467,8 +509,13 @@ pub enum JobKind {
 }
 
 impl JobKind {
-    pub const ALL_CASES: [JobKind; 5] =
-        [JobKind::Draft, JobKind::Suggest, JobKind::Resume, JobKind::ResumeJob, JobKind::Autofill];
+    pub const ALL_CASES: [JobKind; 5] = [
+        JobKind::Draft,
+        JobKind::Suggest,
+        JobKind::Resume,
+        JobKind::ResumeJob,
+        JobKind::Autofill,
+    ];
 
     pub fn raw_value(self) -> &'static str {
         match self {
@@ -497,7 +544,9 @@ impl JobKind {
             // the whole run 30 s past it.
             JobKind::Autofill => Duration::from_secs(200),
             JobKind::Resume => Duration::from_secs(375),
-            JobKind::ResumeJob => DraftRunner::RESUME_BUILD_TIMEOUT + DraftRunner::RESUME_USE_TIMEOUT,
+            JobKind::ResumeJob => {
+                DraftRunner::RESUME_BUILD_TIMEOUT + DraftRunner::RESUME_USE_TIMEOUT
+            }
         }
     }
 
@@ -543,8 +592,13 @@ impl JobKind {
         if self != JobKind::Autofill {
             return self.uses_model();
         }
-        let Ok(Value::Object(request)) = serde_json::from_slice(input) else { return true };
-        let named = request.get("provider").and_then(Value::as_str).filter(|p| !p.is_empty());
+        let Ok(Value::Object(request)) = serde_json::from_slice(input) else {
+            return true;
+        };
+        let named = request
+            .get("provider")
+            .and_then(Value::as_str)
+            .filter(|p| !p.is_empty());
         named.unwrap_or(default_autofill_provider) == "manvi"
     }
 }
@@ -592,15 +646,28 @@ impl AgentJobs {
         AgentJobs::new(Self::TTL, Arc::new(OffsetDateTime::now_utc), runner)
     }
 
-    pub fn new(ttl: Duration, now: Arc<dyn Fn() -> OffsetDateTime + Send + Sync>, runner: AgentJobsRunner) -> AgentJobs {
-        AgentJobs { jobs: Arc::new(Mutex::new(HashMap::new())), runner, ttl, now }
+    pub fn new(
+        ttl: Duration,
+        now: Arc<dyn Fn() -> OffsetDateTime + Send + Sync>,
+        runner: AgentJobsRunner,
+    ) -> AgentJobs {
+        AgentJobs {
+            jobs: Arc::new(Mutex::new(HashMap::new())),
+            runner,
+            ttl,
+            now,
+        }
     }
 
     /// The table, without the results nobody fetched in time.
     fn unexpired(&self) -> MutexGuard<'_, HashMap<String, AgentJobsEntry>> {
         let mut jobs = self.jobs.lock().unwrap_or_else(|e| e.into_inner());
         let now = (self.now)();
-        jobs.retain(|_, entry| entry.finished.is_none_or(|finished| now - finished < self.ttl));
+        jobs.retain(|_, entry| {
+            entry
+                .finished
+                .is_none_or(|finished| now - finished < self.ttl)
+        });
         jobs
     }
 
@@ -612,11 +679,17 @@ impl AgentJobs {
     /// The new job's id, or why it was refused ("busy" while another runs).
     pub fn start(&self, kind: &str, request: &[u8]) -> Result<String, String> {
         let Some(kind) = JobKind::from_raw_value(kind) else {
-            return Err(format!("unknown job kind {}", kind.graphemes(true).take(40).collect::<String>()));
+            return Err(format!(
+                "unknown job kind {}",
+                kind.graphemes(true).take(40).collect::<String>()
+            ));
         };
         let name = kind.raw_value();
         if request.is_empty() || request.len() > kind.max_request_bytes() {
-            return Err(format!("{name} request must be 1..{} bytes", kind.max_request_bytes()));
+            return Err(format!(
+                "{name} request must be 1..{} bytes",
+                kind.max_request_bytes()
+            ));
         }
         if !matches!(serde_json::from_slice(request), Ok(Value::Object(_))) {
             return Err(format!("{name} request is not a JSON object"));
@@ -630,12 +703,26 @@ impl AgentJobs {
                 return Err("too many unfetched results".to_owned());
             }
             let id = job_id();
-            jobs.insert(id.clone(), AgentJobsEntry { result: None, finished: None });
+            jobs.insert(
+                id.clone(),
+                AgentJobsEntry {
+                    result: None,
+                    finished: None,
+                },
+            );
             id
         };
         // A runner that panics leaves no entry, so the job reads as lost and the next one is not "busy" for ever.
-        let running = RunningJob { jobs: Arc::clone(&self.jobs), id: id.clone(), finished: None };
-        let (runner, now, request) = (Arc::clone(&self.runner), Arc::clone(&self.now), request.to_vec());
+        let running = RunningJob {
+            jobs: Arc::clone(&self.jobs),
+            id: id.clone(),
+            finished: None,
+        };
+        let (runner, now, request) = (
+            Arc::clone(&self.runner),
+            Arc::clone(&self.now),
+            request.to_vec(),
+        );
         std::thread::Builder::new()
             .name("vani-agent-job".to_owned())
             .spawn(move || {
@@ -688,7 +775,10 @@ impl Drop for RunningJob {
             }
             Some((out, at)) => {
                 if let Some(entry) = jobs.get_mut(&self.id) {
-                    *entry = AgentJobsEntry { result: Some(out), finished: Some(at) };
+                    *entry = AgentJobsEntry {
+                        result: Some(out),
+                        finished: Some(at),
+                    };
                 }
             }
         }
@@ -703,7 +793,14 @@ fn job_id() -> String {
     let bits = half() << 64 | half();
     let bits = bits & !(0xf << 76) & !(0x3 << 62) | 0x4 << 76 | 0x2 << 62;
     let hex = format!("{bits:032X}");
-    [&hex[..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..]].join("-")
+    [
+        &hex[..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..],
+    ]
+    .join("-")
 }
 
 // MARK: The client
@@ -751,10 +848,13 @@ impl XPCAgentClient {
     /// inside the extension's 15s job budget (leaving 4s Safari lane wait plus headroom). The model does not run on this hop.
     pub const JOB_CALL_TIMEOUT: Duration = Duration::from_secs(10);
     /// Room for `vani jobs ingest` (`JobsClient::INGEST_TIMEOUT`) plus the hop.
-    pub const INGEST_CALL_TIMEOUT: Duration = Duration::from_secs(JobsClient::INGEST_TIMEOUT.as_secs() + 5);
+    pub const INGEST_CALL_TIMEOUT: Duration =
+        Duration::from_secs(JobsClient::INGEST_TIMEOUT.as_secs() + 5);
 
     pub fn new(service_name: impl Into<String>) -> XPCAgentClient {
-        XPCAgentClient { service_name: service_name.into() }
+        XPCAgentClient {
+            service_name: service_name.into(),
+        }
     }
 
     pub fn timeout(budget: XPCAgentClientHopBudget) -> Duration {
@@ -789,13 +889,24 @@ impl XPCAgentClient {
         let reply = ReplyBox::<T>::new();
         // A test supplies the clock and records `timeout`. It must not reach for an agent or sleep.
         #[cfg(test)]
-        if let Some(answered) = REPLY_WAIT_HOOK.with_borrow_mut(|hook| hook.as_mut().map(|wait| wait(timeout))) {
-            return if answered { reply.wait(Duration::ZERO) } else { None };
+        if let Some(answered) =
+            REPLY_WAIT_HOOK.with_borrow_mut(|hook| hook.as_mut().map(|wait| wait(timeout)))
+        {
+            return if answered {
+                reply.wait(Duration::ZERO)
+            } else {
+                None
+            };
         }
         #[cfg(target_os = "macos")]
         return xpc::call(&self.service_name, timeout, reply, body);
         #[cfg(all(unix, not(target_os = "macos")))]
-        return socket::call(&socket::path(&self.service_name).ok()?, timeout, reply, body);
+        return socket::call(
+            &socket::path(&self.service_name).ok()?,
+            timeout,
+            reply,
+            body,
+        );
         #[cfg(not(unix))]
         {
             let _ = (reply, body);
@@ -824,16 +935,31 @@ impl XPCAgentClient {
 
 impl AgentClient for XPCAgentClient {
     fn start(&self, kind: &str, request: &[u8]) -> Map<String, Value> {
-        self.call(Self::timeout(XPCAgentClientHopBudget::Job), |agent, reply| {
-            agent.start(kind, request, Box::new(move |id, error| reply.set(start_reply(id, error))));
-        })
+        self.call(
+            Self::timeout(XPCAgentClientHopBudget::Job),
+            |agent, reply| {
+                agent.start(
+                    kind,
+                    request,
+                    Box::new(move |id, error| reply.set(start_reply(id, error))),
+                );
+            },
+        )
         .unwrap_or_else(Self::unreachable)
     }
 
     fn result(&self, job: &str) -> Map<String, Value> {
-        self.call(Self::timeout(XPCAgentClientHopBudget::Job), |agent, reply| {
-            agent.result(job, Box::new(move |data, pending, error| reply.set(result_reply(data, pending, error))));
-        })
+        self.call(
+            Self::timeout(XPCAgentClientHopBudget::Job),
+            |agent, reply| {
+                agent.result(
+                    job,
+                    Box::new(move |data, pending, error| {
+                        reply.set(result_reply(data, pending, error))
+                    }),
+                );
+            },
+        )
         .unwrap_or_else(Self::unreachable)
     }
 }
@@ -853,7 +979,10 @@ impl OnDemandAgent {
 
     /// `helpers` is the folder the agent's program is in.
     pub fn new(helpers: &Path) -> OnDemandAgent {
-        OnDemandAgent { client: XPCAgentClient::default(), helper: helpers.join(HELPER_NAME) }
+        OnDemandAgent {
+            client: XPCAgentClient::default(),
+            helper: helpers.join(HELPER_NAME),
+        }
     }
 
     /// Starts the agent where nothing listens. One that listens and does not answer is not joined by a second.
@@ -862,20 +991,32 @@ impl OnDemandAgent {
         use std::os::unix::process::CommandExt;
         use std::process::{Command, Stdio};
 
-        let Ok(path) = socket::path(&self.client.service_name) else { return };
+        let Ok(path) = socket::path(&self.client.service_name) else {
+            return;
+        };
         if socket::is_listening(&path) {
             return;
         }
         let mut environment = vani_process::environment(None, None, None, DemoMode::root());
         // What this app's own programs read, beside what a child needs.
         let passed = |name: &str| {
-            name == "VANI_APPLY_STORE_DIR" || name == "VANI_NO_KEYCHAIN" || name.starts_with("VANI_JARVIS_")
+            name == "VANI_APPLY_STORE_DIR"
+                || name == "VANI_NO_KEYCHAIN"
+                || name.starts_with("VANI_JARVIS_")
         };
-        environment.extend(vani_process::process_environment().into_iter().filter(|(name, _)| passed(name)));
+        environment.extend(
+            vani_process::process_environment()
+                .into_iter()
+                .filter(|(name, _)| passed(name)),
+        );
         let mut agent = Command::new(&self.helper);
         agent.env_clear().envs(environment).current_dir("/");
         // None of the host's pipes, whose end the browser waits for, and not its process group.
-        agent.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).process_group(0);
+        agent
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .process_group(0);
         let Ok(mut agent) = agent.spawn() else { return };
         // One that ends at once lost to another host's, which is about to listen.
         let until = Instant::now() + Self::START_WAIT;
@@ -904,14 +1045,21 @@ impl AgentClient for OnDemandAgent {
 }
 
 fn object<const N: usize>(fields: [(&str, Value); N]) -> Map<String, Value> {
-    fields.into_iter().map(|(key, value)| (key.to_owned(), value)).collect()
+    fields
+        .into_iter()
+        .map(|(key, value)| (key.to_owned(), value))
+        .collect()
 }
 
 fn start_reply(id: Option<String>, error: Option<String>) -> Map<String, Value> {
     if let Some(id) = id {
         return object([("job", id.into())]);
     }
-    let code = if error.as_deref() == Some("busy") { "busy" } else { "bad_request" };
+    let code = if error.as_deref() == Some("busy") {
+        "busy"
+    } else {
+        "bad_request"
+    };
     let error = error.unwrap_or_else(|| "the agent refused the job".to_owned());
     object([("error", error.into()), ("code", code.into())])
 }
@@ -920,7 +1068,8 @@ fn result_reply(data: Option<Vec<u8>>, pending: bool, error: Option<String>) -> 
     if pending {
         return object([("pending", true.into())]);
     }
-    if let Some(reply @ Value::Object(_)) = data.and_then(|data| serde_json::from_slice(&data).ok()) {
+    if let Some(reply @ Value::Object(_)) = data.and_then(|data| serde_json::from_slice(&data).ok())
+    {
         return object([("done", true.into()), ("reply", reply)]);
     }
     let error = error.unwrap_or_else(|| "the agent sent no result".to_owned());
@@ -941,13 +1090,23 @@ struct ReplySlot<T> {
 
 impl<T> Clone for ReplyBox<T> {
     fn clone(&self) -> Self {
-        ReplyBox { slot: Arc::clone(&self.slot) }
+        ReplyBox {
+            slot: Arc::clone(&self.slot),
+        }
     }
 }
 
 impl<T> ReplyBox<T> {
     pub(crate) fn new() -> ReplyBox<T> {
-        ReplyBox { slot: Arc::new((Mutex::new(ReplySlot { value: None, closed: false }), Condvar::new())) }
+        ReplyBox {
+            slot: Arc::new((
+                Mutex::new(ReplySlot {
+                    value: None,
+                    closed: false,
+                }),
+                Condvar::new(),
+            )),
+        }
     }
 
     fn lock(&self) -> MutexGuard<'_, ReplySlot<T>> {
@@ -978,7 +1137,12 @@ impl<T> ReplyBox<T> {
             if slot.value.is_some() || slot.closed || left.is_zero() {
                 return slot.value.take();
             }
-            slot = self.slot.1.wait_timeout(slot, left).unwrap_or_else(|e| e.into_inner()).0;
+            slot = self
+                .slot
+                .1
+                .wait_timeout(slot, left)
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
         }
     }
 }

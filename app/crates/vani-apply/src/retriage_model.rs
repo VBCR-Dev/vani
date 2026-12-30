@@ -5,7 +5,8 @@ use gpui_kit::{App, Context, Entity};
 use time::OffsetDateTime;
 use vani_kit::jobs::Job;
 use vani_kit::retriage::{
-    self, RetriageCleared, RetriageClient, RetriageDryRun, RetriageFailure, RetriageOutcome, RetriageResult,
+    self, RetriageCleared, RetriageClient, RetriageDryRun, RetriageFailure, RetriageOutcome,
+    RetriageResult,
 };
 use vani_kit::vani_process::CancelFlag;
 
@@ -139,12 +140,15 @@ impl RetriageModel {
 
     /// Ask vani what re-triaging `job` would cost. Nothing is spent.
     pub fn start(&mut self, job: &Job, cx: &mut Context<Self>) {
-        let Some(client) = self.client.clone() else { return };
+        let Some(client) = self.client.clone() else {
+            return;
+        };
         if self.blocked_reason(job, cx).is_some() {
             return;
         }
         let key = job.key.clone();
-        let (flag, generation) = self.begin(RetriageModelPhase::Estimating { key: key.clone() }, cx);
+        let (flag, generation) =
+            self.begin(RetriageModelPhase::Estimating { key: key.clone() }, cx);
         self.announce("Asking Vani what re-triaging this posting would cost.", cx);
         let c = client(cx);
         let asked = key.clone();
@@ -156,7 +160,9 @@ impl RetriageModel {
                     return;
                 }
                 match result {
-                    RetriageOutcome::Success(dry) => m.set_phase(RetriageModelPhase::Confirming { key, dry }, cx),
+                    RetriageOutcome::Success(dry) => {
+                        m.set_phase(RetriageModelPhase::Confirming { key, dry }, cx)
+                    }
                     RetriageOutcome::Failure(failure) => m.fail(key, failure, cx),
                     RetriageOutcome::Cancelled => m.set_phase(RetriageModelPhase::Idle, cx),
                 }
@@ -166,13 +172,23 @@ impl RetriageModel {
 
     /// The owner confirmed the cost: ask Sonnet. This is what spends.
     pub fn confirm(&mut self, cx: &mut Context<Self>) {
-        let Some(client) = self.client.clone() else { return };
-        let RetriageModelPhase::Confirming { key, dry } = &self.phase else { return };
+        let Some(client) = self.client.clone() else {
+            return;
+        };
+        let RetriageModelPhase::Confirming { key, dry } = &self.phase else {
+            return;
+        };
         if !retriage::confirmation(dry).can_confirm {
             return;
         }
         let (key, model) = (key.clone(), retriage::display_model(dry.model.as_deref()));
-        let (flag, generation) = self.begin(RetriageModelPhase::Running { key: key.clone(), cancelling: false }, cx);
+        let (flag, generation) = self.begin(
+            RetriageModelPhase::Running {
+                key: key.clone(),
+                cancelling: false,
+            },
+            cx,
+        );
         self.announce(&format!("Asking {model} to re-triage this posting."), cx);
         let c = client(cx);
         let asked = key.clone();
@@ -187,7 +203,14 @@ impl RetriageModel {
                     RetriageOutcome::Success(result) => {
                         let order = retriage::order_note(result.before.as_ref(), &result.after);
                         let at = OffsetDateTime::now_utc();
-                        m.set_phase(RetriageModelPhase::Succeeded { key: key.clone(), result, at }, cx);
+                        m.set_phase(
+                            RetriageModelPhase::Succeeded {
+                                key: key.clone(),
+                                result,
+                                at,
+                            },
+                            cx,
+                        );
                         m.announce(&format!("Re-triage complete. {order}"), cx);
                         true
                     }
@@ -226,7 +249,13 @@ impl RetriageModel {
             RetriageModelPhase::Running { key, .. } => {
                 let key = key.clone();
                 self.stop();
-                self.set_phase(RetriageModelPhase::Running { key, cancelling: true }, cx);
+                self.set_phase(
+                    RetriageModelPhase::Running {
+                        key,
+                        cancelling: true,
+                    },
+                    cx,
+                );
                 self.announce("Stopping re-triage.", cx);
             }
             _ => {}
@@ -243,15 +272,21 @@ impl RetriageModel {
 
     /// Try the same posting again from the confirmation (a retry never spends without it).
     pub fn retry(&mut self, cx: &mut Context<Self>) {
-        let RetriageModelPhase::Failed { key, .. } = &self.phase else { return };
-        let Some(job) = (self.candidate)(key, cx) else { return };
+        let RetriageModelPhase::Failed { key, .. } = &self.phase else {
+            return;
+        };
+        let Some(job) = (self.candidate)(key, cx) else {
+            return;
+        };
         self.set_phase(RetriageModelPhase::Idle, cx);
         self.start(&job, cx);
     }
 
     /// Forget the stored reading. Spends nothing.
     pub fn clear(&mut self, job: &Job, cx: &mut Context<Self>) {
-        let Some(client) = self.client.clone() else { return };
+        let Some(client) = self.client.clone() else {
+            return;
+        };
         if self.is_busy() || (self.other_busy)(cx) {
             return;
         }
@@ -275,7 +310,14 @@ impl RetriageModel {
                             "The manual reading was cleared."
                         };
                         let key = key.clone();
-                        m.set_phase(RetriageModelPhase::Cleared { key, result, relevance_before: before }, cx);
+                        m.set_phase(
+                            RetriageModelPhase::Cleared {
+                                key,
+                                result,
+                                relevance_before: before,
+                            },
+                            cx,
+                        );
                         m.announce(said, cx);
                         return Some(Rc::clone(&m.on_manual_change));
                     }
@@ -293,7 +335,10 @@ impl RetriageModel {
     /// Close a result, an error or a note.
     pub fn dismiss(&mut self, cx: &mut Context<Self>) {
         use RetriageModelPhase::*;
-        if matches!(self.phase, Succeeded { .. } | Failed { .. } | Cleared { .. }) {
+        if matches!(
+            self.phase,
+            Succeeded { .. } | Failed { .. } | Cleared { .. }
+        ) {
             self.set_phase(Idle, cx);
         }
     }
@@ -325,7 +370,11 @@ impl RetriageModel {
         }
     }
 
-    fn begin(&mut self, next: RetriageModelPhase, cx: &mut Context<Self>) -> (Arc<CancelFlag>, u64) {
+    fn begin(
+        &mut self,
+        next: RetriageModelPhase,
+        cx: &mut Context<Self>,
+    ) -> (Arc<CancelFlag>, u64) {
         self.generation += 1;
         let flag = Arc::new(CancelFlag::new());
         self.flag = Some(Arc::clone(&flag));

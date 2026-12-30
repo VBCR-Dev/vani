@@ -134,10 +134,7 @@ fn system_store_directories(
     container: Option<PathBuf>,
 ) -> Vec<PathBuf> {
     if cfg!(target_os = "macos") {
-        let mut dirs: Vec<PathBuf> = container
-            .into_iter()
-            .map(|c| c.join("apply"))
-            .collect();
+        let mut dirs: Vec<PathBuf> = container.into_iter().map(|c| c.join("apply")).collect();
         dirs.push(
             home.join("Library/Group Containers")
                 .join(identifier())

@@ -28,7 +28,13 @@ pub struct ProviderDraft {
 
 /// `s` with case and accents taken off, for comparing and for ids (Foundation's `folding`).
 pub(crate) fn folded(s: &str) -> String {
-    s.nfd().filter(|c| !is_combining_mark(*c)).collect::<String>().to_lowercase().replace('ß', "ss").nfc().collect()
+    s.nfd()
+        .filter(|c| !is_combining_mark(*c))
+        .collect::<String>()
+        .to_lowercase()
+        .replace('ß', "ss")
+        .nfc()
+        .collect()
 }
 
 /// An http(s) address with a host. `Url` alone would also take "https:host".
@@ -188,8 +194,10 @@ impl ProviderDraft {
     /// Lowercase letters, digits and single hyphens, so the Keychain item built on it is valid.
     pub fn slug(s: &str) -> String {
         let folded = folded(s);
-        let parts: Vec<&str> =
-            folded.split(|c: char| !c.is_ascii_alphanumeric()).filter(|part| !part.is_empty()).collect();
+        let parts: Vec<&str> = folded
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .filter(|part| !part.is_empty())
+            .collect();
         let mut slug = parts.join("-");
         slug.truncate(40);
         slug.trim_end_matches('-').to_owned()
@@ -224,7 +232,11 @@ impl ProviderDraft {
             return typed.to_owned();
         }
         let derived = Self::slug(&self.id()).replace('-', "_").to_uppercase() + "_API_KEY";
-        if derived.starts_with(|c: char| c.is_ascii_digit()) { format!("_{derived}") } else { derived }
+        if derived.starts_with(|c: char| c.is_ascii_digit()) {
+            format!("_{derived}")
+        } else {
+            derived
+        }
     }
 
     /// The first thing that stops the form from being saved; vani checks the rest.
@@ -237,10 +249,14 @@ impl ProviderDraft {
             return Some("The name needs a letter or a digit.".into());
         }
         if self.editing.is_none() && existing.contains(&id) {
-            return Some(format!("A provider with the ID \u{201C}{id}\u{201D} already exists."));
+            return Some(format!(
+                "A provider with the ID \u{201C}{id}\u{201D} already exists."
+            ));
         }
         if !is_api_address(self.base_url.trim()) {
-            return Some("Enter the provider's API address, such as https://api.example.com/v1.".into());
+            return Some(
+                "Enter the provider's API address, such as https://api.example.com/v1.".into(),
+            );
         }
         if self.needs_key && !is_valid_model_service(&self.keychain_service()) {
             return Some(format!(
@@ -249,7 +265,9 @@ impl ProviderDraft {
         }
         for (label, text) in [("input", &self.input_price), ("output", &self.output_price)] {
             if !text.trim().is_empty() && nano_usd(text).is_none() {
-                return Some(format!("The {label} price must be US dollars per 1M tokens, such as 4 or 0.25."));
+                return Some(format!(
+                    "The {label} price must be US dollars per 1M tokens, such as 4 or 0.25."
+                ));
             }
         }
         None

@@ -11,9 +11,10 @@ use gpui_kit::component::label::Label;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
-    ParentElement as _, Render, Role, ScrollStrategy, SharedString, StatefulInteractiveElement as _, Styled as _,
-    UniformListScrollHandle, Window, div, px, uniform_list,
+    AnyElement, App, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
+    KeyDownEvent, MouseButton, ParentElement as _, Render, Role, ScrollStrategy, SharedString,
+    StatefulInteractiveElement as _, Styled as _, UniformListScrollHandle, Window, div, px,
+    uniform_list,
 };
 use vani_kit::model_catalog::{ModelCatalog, ModelCatalogClient};
 use vani_kit::model_price;
@@ -24,7 +25,9 @@ use crate::accessibility_controls::InlineLoadingStatus;
 use crate::feedback_coordinator::InlineErrorBanner;
 use crate::model_work::{blocking, run};
 use crate::responsive_layout::{AdaptiveModalSheet, Sheet, SheetSize, close_sheet};
-use crate::settings_view::form::{caption, confirming, empty_state, focus_first, in_words, text_input};
+use crate::settings_view::form::{
+    caption, confirming, empty_state, focus_first, in_words, text_input,
+};
 use crate::vani_chrome::TextStyles as _;
 
 type Choose = Rc<dyn Fn(ModelChoicesLLMModel, &mut App)>;
@@ -56,10 +59,16 @@ impl ModelCatalogSheet {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let search = text_input("", "Search models", window, cx, |this: &mut Self, text, cx| {
-            this.query = text;
-            this.filter(cx);
-        });
+        let search = text_input(
+            "",
+            "Search models",
+            window,
+            cx,
+            |this: &mut Self, text, cx| {
+                this.query = text;
+                this.filter(cx);
+            },
+        );
         let focus = cx.focus_handle();
         let taking = focus.clone();
         window.defer(cx, move |window, cx| taking.focus(window, cx));
@@ -111,14 +120,21 @@ impl ModelCatalogSheet {
     }
 
     fn filter(&mut self, cx: &mut Context<Self>) {
-        self.shown = Rc::new(self.catalog.as_ref().map(|c| c.matching(&self.query)).unwrap_or_default());
+        self.shown = Rc::new(
+            self.catalog
+                .as_ref()
+                .map(|c| c.matching(&self.query))
+                .unwrap_or_default(),
+        );
         self.scroll.scroll_to_item(0, ScrollStrategy::Top);
         cx.notify();
     }
 
     /// The chosen model, while the search leaves it in the list.
     fn selected_index(&self) -> Option<usize> {
-        self.shown.iter().position(|m| Some(&m.id) == self.selected.as_ref())
+        self.shown
+            .iter()
+            .position(|m| Some(&m.id) == self.selected.as_ref())
     }
 
     fn select(&mut self, ix: usize, cx: &mut Context<Self>) {
@@ -130,7 +146,9 @@ impl ModelCatalogSheet {
     }
 
     fn choose_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(model) = self.selected_index().map(|ix| self.shown[ix].clone()) else { return };
+        let Some(model) = self.selected_index().map(|ix| self.shown[ix].clone()) else {
+            return;
+        };
         let choose = Rc::clone(&self.choose);
         let id = cx.entity_id();
         window.defer(cx, move |window, cx| {
@@ -153,45 +171,64 @@ impl ModelCatalogSheet {
     }
 
     fn list(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let (shown, selected, view) = (Rc::clone(&self.shown), self.selected.clone(), cx.entity().downgrade());
+        let (shown, selected, view) = (
+            Rc::clone(&self.shown),
+            self.selected.clone(),
+            cx.entity().downgrade(),
+        );
         let count = shown.len();
-        uniform_list("settings.models.catalog.list", count, move |range, _, cx| {
-            range
-                .filter_map(|ix| shown.get(ix).map(|m| (ix, m)))
-                .map(|(ix, model)| {
-                    let is_selected = selected.as_ref() == Some(&model.id);
-                    let (picked, used) = (view.clone(), view.clone());
-                    let detail = detail(model);
-                    div()
-                        .id(SharedString::from(format!("settings.models.catalog.model.{ix}")))
-                        .test_support()
-                        .role(Role::ListBoxOption)
-                        .aria_label(format!("{}, {detail}", model.name()))
-                        .aria_selected(is_selected)
-                        .aria_position_in_set(ix + 1)
-                        .aria_size_of_set(count)
-                        .w_full()
-                        .h(px(ROW_HEIGHT))
-                        .px_3()
-                        .flex()
-                        .flex_col()
-                        .justify_center()
-                        .when(is_selected, |this| this.bg(cx.theme().list_active))
-                        .when(!is_selected, |this| this.hover(|this| this.bg(cx.theme().list_hover)))
-                        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                            // The sheet is there as long as its rows are.
-                            let _ = picked.update(cx, |this, cx| this.select(ix, cx));
-                        })
-                        .on_click(move |event, window, cx| {
-                            if event.click_count() == 2 {
-                                let _ = used.update(cx, |this, cx| this.choose_selected(window, cx));
-                            }
-                        })
-                        .child(Label::new(model.name().to_owned()).id("name").truncate())
-                        .child(Label::new(detail).id("detail").truncate().font_caption().text_secondary(cx))
-                })
-                .collect()
-        })
+        uniform_list(
+            "settings.models.catalog.list",
+            count,
+            move |range, _, cx| {
+                range
+                    .filter_map(|ix| shown.get(ix).map(|m| (ix, m)))
+                    .map(|(ix, model)| {
+                        let is_selected = selected.as_ref() == Some(&model.id);
+                        let (picked, used) = (view.clone(), view.clone());
+                        let detail = detail(model);
+                        div()
+                            .id(SharedString::from(format!(
+                                "settings.models.catalog.model.{ix}"
+                            )))
+                            .test_support()
+                            .role(Role::ListBoxOption)
+                            .aria_label(format!("{}, {detail}", model.name()))
+                            .aria_selected(is_selected)
+                            .aria_position_in_set(ix + 1)
+                            .aria_size_of_set(count)
+                            .w_full()
+                            .h(px(ROW_HEIGHT))
+                            .px_3()
+                            .flex()
+                            .flex_col()
+                            .justify_center()
+                            .when(is_selected, |this| this.bg(cx.theme().list_active))
+                            .when(!is_selected, |this| {
+                                this.hover(|this| this.bg(cx.theme().list_hover))
+                            })
+                            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                                // The sheet is there as long as its rows are.
+                                let _ = picked.update(cx, |this, cx| this.select(ix, cx));
+                            })
+                            .on_click(move |event, window, cx| {
+                                if event.click_count() == 2 {
+                                    let _ = used
+                                        .update(cx, |this, cx| this.choose_selected(window, cx));
+                                }
+                            })
+                            .child(Label::new(model.name().to_owned()).id("name").truncate())
+                            .child(
+                                Label::new(detail)
+                                    .id("detail")
+                                    .truncate()
+                                    .font_caption()
+                                    .text_secondary(cx),
+                            )
+                    })
+                    .collect()
+            },
+        )
         .track_scroll(&self.scroll)
         .size_full()
     }
@@ -221,7 +258,9 @@ impl ModelCatalogSheet {
         };
         let (shown, all) = (self.shown.len(), catalog.models.len());
         let count = if catalog.truncated {
-            format!("Showing {shown} of the first {all} models. {label} lists more; type an ID that is not here.")
+            format!(
+                "Showing {shown} of the first {all} models. {label} lists more; type an ID that is not here."
+            )
         } else {
             format!("Showing {shown} of {all} models.")
         };
@@ -232,14 +271,25 @@ impl ModelCatalogSheet {
             } else {
                 format!("No Results for “{}”", self.query.trim())
             };
-            empty_state("settings.models.catalog.empty", IconName::Search, title, words, cx).into_any_element()
+            empty_state(
+                "settings.models.catalog.empty",
+                IconName::Search,
+                title,
+                words,
+                cx,
+            )
+            .into_any_element()
         } else {
             self.list(cx).into_any_element()
         };
         v_flex()
             .size_full()
             .gap_3()
-            .child(Input::new(&self.search).id("settings.models.catalog.search").aria_label("Search models"))
+            .child(
+                Input::new(&self.search)
+                    .id("settings.models.catalog.search")
+                    .aria_label("Search models"),
+            )
             .child(
                 div()
                     .id("settings.models.catalog.frame")
@@ -263,7 +313,10 @@ impl ModelCatalogSheet {
 fn detail(m: &ModelChoicesLLMModel) -> String {
     let id = (!m.label.is_empty()).then(|| m.id.clone());
     let price = model_price::summary(m.input_nano_usd, m.output_nano_usd);
-    id.into_iter().chain(price).collect::<Vec<_>>().join(" \u{00B7} ")
+    id.into_iter()
+        .chain(price)
+        .collect::<Vec<_>>()
+        .join(" \u{00B7} ")
 }
 
 impl Sheet for ModelCatalogSheet {
@@ -284,11 +337,16 @@ impl Render for ModelCatalogSheet {
             .track_focus(&self.focus)
             .capture_key_down(cx.listener(Self::on_key))
             .child(
-                AdaptiveModalSheet::new("settings.models.catalog", format!("{} models", self.provider.label), self, cx)
-                    .scrolls_body(false)
-                    .dismiss_label("Cancel")
-                    .child(div().flex_1().min_h_0().w_full().p_5().child(body))
-                    .primary_action(choose),
+                AdaptiveModalSheet::new(
+                    "settings.models.catalog",
+                    format!("{} models", self.provider.label),
+                    self,
+                    cx,
+                )
+                .scrolls_body(false)
+                .dismiss_label("Cancel")
+                .child(div().flex_1().min_h_0().w_full().p_5().child(body))
+                .primary_action(choose),
             )
     }
 }

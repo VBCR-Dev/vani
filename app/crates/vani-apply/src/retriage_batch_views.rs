@@ -13,9 +13,9 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Disableable as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Div, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-    Keystroke, ParentElement as _, Render, RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled,
-    Subscription, Window, div, px,
+    AnyElement, App, AppContext as _, Context, Div, Entity, FocusHandle, InteractiveElement as _,
+    IntoElement, Keystroke, ParentElement as _, Render, RenderOnce, Role, SharedString,
+    StatefulInteractiveElement as _, Styled, Subscription, Window, div, px,
 };
 use time::OffsetDateTime;
 use vani_kit::jobs::{Job, JobsExportScope};
@@ -23,7 +23,9 @@ use vani_kit::retriage::{self, RetriageFailure};
 use vani_kit::retriage_batch::{self, RetriageBatchPlan, RetriageBatchSummary, RetriageRowState};
 
 use crate::AppModels;
-use crate::accessibility_controls::{AccessibilityAnnouncer, AccessibleSectionCard, InlineLoadingStatus, perform_copy};
+use crate::accessibility_controls::{
+    AccessibilityAnnouncer, AccessibleSectionCard, InlineLoadingStatus, perform_copy,
+};
 use crate::jobs_model::JobsModel;
 use crate::responsive_layout::{AdaptiveModalSheet, Sheet, SheetSize, close_sheet, open_sheet};
 use crate::retriage_batch_model::{RetriageBatchModel, RetriageBatchModelPhase};
@@ -35,7 +37,11 @@ const RETRIAGE_KEYS: &str = "secondary-alt-r";
 
 fn is_retriage_key(key: &Keystroke, focus: WindowKeyFocus) -> bool {
     let m = key.modifiers;
-    let secondary = if cfg!(target_os = "macos") { m.platform && !m.control } else { m.control && !m.platform };
+    let secondary = if cfg!(target_os = "macos") {
+        m.platform && !m.control
+    } else {
+        m.control && !m.platform
+    };
     key.key == "r" && secondary && m.alt && !m.shift && !m.function && !focus.sheet
 }
 
@@ -136,7 +142,12 @@ impl SelectionPane {
             .child(v_flex().w_full().gap(px(2.)).children(rows))
             .when(picked.len() > Self::SHOWN_ROLES, |card| {
                 let more = format!("and {} more", picked.len() - Self::SHOWN_ROLES);
-                card.child(Label::new(more).id("selection.more").font_caption().text_secondary(cx))
+                card.child(
+                    Label::new(more)
+                        .id("selection.more")
+                        .font_caption()
+                        .text_secondary(cx),
+                )
             })
     }
 }
@@ -191,7 +202,14 @@ fn role_row(
     let mut name = vec![job.title.clone(), job.company.clone()];
     name.extend(chip.as_ref().map(|(text, ..)| text.clone()));
     let (key, jobs) = (job.key.clone(), jobs.clone());
-    let line = |text: &str| div().w_full().overflow_hidden().whitespace_nowrap().text_ellipsis().child(text.to_owned());
+    let line = |text: &str| {
+        div()
+            .w_full()
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .text_ellipsis()
+            .child(text.to_owned())
+    };
     Button::new(SharedString::from(format!("selection.role.{}", job.key)))
         .ghost()
         .w_full()
@@ -200,7 +218,9 @@ fn role_row(
         .px_1p5()
         .accessibility_label(name.join(", "))
         .tooltip("Open this role alone")
-        .on_click(move |_, _, cx| jobs.update(cx, |jobs, cx| jobs.set_selection(Some(key.clone()), cx)))
+        .on_click(move |_, _, cx| {
+            jobs.update(cx, |jobs, cx| jobs.set_selection(Some(key.clone()), cx))
+        })
         .child(
             v_flex()
                 .flex_1()
@@ -224,7 +244,12 @@ fn role_row(
                 })
                 .child(text)
         }))
-        .child(Icon::new(IconName::ChevronRight).small().flex_shrink_0().text_secondary(cx))
+        .child(
+            Icon::new(IconName::ChevronRight)
+                .small()
+                .flex_shrink_0()
+                .text_secondary(cx),
+        )
 }
 
 /// How a batch's reading of a role stands, as a tone: never a colour alone, `row_label` says it.
@@ -249,7 +274,10 @@ pub fn selection_menu(
     let model = jobs.read(cx);
     let count = picked.len();
     let keys: Vec<String> = picked.iter().map(|j| j.key.clone()).collect();
-    let titles: Vec<String> = picked.iter().map(|j| format!("{} · {}", j.title, j.company)).collect();
+    let titles: Vec<String> = picked
+        .iter()
+        .map(|j| format!("{} · {}", j.title, j.company))
+        .collect();
     let links: Vec<String> = picked.iter().filter_map(Job::share_link).collect();
     let is_exporting = model.exporting();
     let batch = model.batch.read(cx);
@@ -257,27 +285,40 @@ pub fn selection_menu(
         let title = retriage_batch::action_title(&retriage_batch::selection(&picked), None);
         let is_blocked = batch.blocked_reason(&picked, cx).is_some();
         let (jobs, keys) = (jobs.clone(), keys.clone());
-        menu.item(PopupMenuItem::new(title).icon(IconName::Sparkles).disabled(is_blocked).on_click(move |_, _, cx| {
-            let batch = jobs.update(cx, |jobs, cx| {
-                jobs.set_selected_keys(keys.iter().cloned().collect(), cx);
-                jobs.batch.clone()
-            });
-            batch.update(cx, |batch, cx| batch.start(&picked, cx));
-        }))
+        menu.item(
+            PopupMenuItem::new(title)
+                .icon(IconName::Sparkles)
+                .disabled(is_blocked)
+                .on_click(move |_, _, cx| {
+                    let batch = jobs.update(cx, |jobs, cx| {
+                        jobs.set_selected_keys(keys.iter().cloned().collect(), cx);
+                        jobs.batch.clone()
+                    });
+                    batch.update(cx, |batch, cx| batch.start(&picked, cx));
+                }),
+        )
         .separator()
     } else {
         menu
     };
-    menu.item(copy_item(format!("Copy {count} Titles"), IconName::Type, titles))
-        .when(!links.is_empty(), |menu| {
-            menu.item(copy_item(format!("Copy {} Links", links.len()), IconName::Link, links))
-        })
-        .item(
-            PopupMenuItem::new(format!("Export {count} to Excel…"))
-                .icon(IconName::Table)
-                .disabled(is_exporting)
-                .on_click(move |_, window, cx| export(JobsExportScope::Keys(keys.clone()), window, cx)),
-        )
+    menu.item(copy_item(
+        format!("Copy {count} Titles"),
+        IconName::Type,
+        titles,
+    ))
+    .when(!links.is_empty(), |menu| {
+        menu.item(copy_item(
+            format!("Copy {} Links", links.len()),
+            IconName::Link,
+            links,
+        ))
+    })
+    .item(
+        PopupMenuItem::new(format!("Export {count} to Excel…"))
+            .icon(IconName::Table)
+            .disabled(is_exporting)
+            .on_click(move |_, window, cx| export(JobsExportScope::Keys(keys.clone()), window, cx)),
+    )
 }
 
 fn copy_item(title: String, icon: IconName, lines: Vec<String>) -> PopupMenuItem {
@@ -285,7 +326,9 @@ fn copy_item(title: String, icon: IconName, lines: Vec<String>) -> PopupMenuItem
     let text = lines.join("\n");
     PopupMenuItem::new(title)
         .icon(icon)
-        .on_click(move |_, _, cx| perform_copy(text.clone(), &said, &AccessibilityAnnouncer::live(), cx))
+        .on_click(move |_, _, cx| {
+            perform_copy(text.clone(), &said, &AccessibilityAnnouncer::live(), cx)
+        })
 }
 
 /// A batch's progress bar, counts and Stop. Nothing while none runs.
@@ -345,7 +388,10 @@ impl RetriageBatchBanner {
     pub fn new(_: &mut Window, cx: &mut Context<Self>) -> Self {
         let jobs = cx.global::<AppModels>().jobs.clone();
         let batch = jobs.read(cx).batch.clone();
-        Self { _batch: cx.observe(&batch, |_, _, cx| cx.notify()), jobs }
+        Self {
+            _batch: cx.observe(&batch, |_, _, cx| cx.notify()),
+            jobs,
+        }
     }
 
     fn batch(&self, cx: &App) -> Entity<RetriageBatchModel> {
@@ -354,7 +400,10 @@ impl RetriageBatchBanner {
 
     fn finished(&self, summary: &RetriageBatchSummary, cx: &mut Context<Self>) -> Div {
         let batch = self.batch(cx);
-        let (changed, retryable) = (batch.read(cx).changed_keys().len(), batch.read(cx).retryable().len());
+        let (changed, retryable) = (
+            batch.read(cx).changed_keys().len(),
+            batch.read(cx).retryable().len(),
+        );
         let is_whole = is_whole(summary);
         let (icon, tone) = if is_whole {
             (IconName::CircleCheck, SemanticTone::Healthy)
@@ -412,7 +461,9 @@ impl RetriageBatchBanner {
     fn failed(&self, failure: &RetriageFailure, cx: &mut Context<Self>) -> Div {
         let kept = self.batch(cx).read(cx).kept();
         let text = retriage::error_text(failure, None);
-        let message = text.as_ref().map_or_else(|| failure.message.clone(), |t| t.message.clone());
+        let message = text
+            .as_ref()
+            .map_or_else(|| failure.message.clone(), |t| t.message.clone());
         v_flex()
             .w_full()
             .gap_1p5()
@@ -423,20 +474,38 @@ impl RetriageBatchBanner {
                 Label::new(message).id("batch.errorText").selectable(true),
                 cx,
             ))
-            .children(text.and_then(|t| t.cost_note).map(|cost| Label::new(cost).font_caption()))
+            .children(
+                text.and_then(|t| t.cost_note)
+                    .map(|cost| Label::new(cost).font_caption()),
+            )
             .when(kept > 0, |this| {
                 let words = plural(kept, "reading was", "readings were");
                 this.child(
-                    Label::new(format!("{kept} {words} kept before it failed.")).font_caption().text_secondary(cx),
+                    Label::new(format!("{kept} {words} kept before it failed."))
+                        .font_caption()
+                        .text_secondary(cx),
                 )
             })
-            .child(h_flex().w_full().justify_end().child(self.dismiss_button("batch.dismiss", "Dismiss", cx)))
+            .child(h_flex().w_full().justify_end().child(self.dismiss_button(
+                "batch.dismiss",
+                "Dismiss",
+                cx,
+            )))
     }
 
-    fn dismiss_button(&self, id: &'static str, label: &'static str, cx: &mut Context<Self>) -> Button {
-        Button::new(id).outline().small().label(label).on_click(cx.listener(|this, _, _, cx| {
-            this.batch(cx).update(cx, |b, cx| b.dismiss(cx));
-        }))
+    fn dismiss_button(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        cx: &mut Context<Self>,
+    ) -> Button {
+        Button::new(id)
+            .outline()
+            .small()
+            .label(label)
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.batch(cx).update(cx, |b, cx| b.dismiss(cx));
+            }))
     }
 }
 
@@ -448,22 +517,32 @@ impl Render for RetriageBatchBanner {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let phase = self.batch(cx).read(cx).phase().clone();
         let (tone, content) = match &phase {
-            RetriageBatchModelPhase::Idle | RetriageBatchModelPhase::Confirming(_) => return div().into_any_element(),
+            RetriageBatchModelPhase::Idle | RetriageBatchModelPhase::Confirming(_) => {
+                return div().into_any_element();
+            }
             RetriageBatchModelPhase::Estimating { count } => {
                 let words = format!(
                     "Asking Vani what reading {count} {} would cost… Nothing is spent yet.",
                     plural(*count, "role", "roles")
                 );
-                let row =
-                    h_flex()
-                        .w_full()
-                        .gap_2()
-                        .child(div().flex_1().min_w_0().child(InlineLoadingStatus::new("batch.estimating", &words)))
-                        .child(
-                            Button::new("batch.cancelEstimate").outline().small().label("Cancel").on_click(
-                                cx.listener(|this, _, _, cx| this.batch(cx).update(cx, |b, cx| b.cancel(cx))),
-                            ),
-                        );
+                let row = h_flex()
+                    .w_full()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(InlineLoadingStatus::new("batch.estimating", &words)),
+                    )
+                    .child(
+                        Button::new("batch.cancelEstimate")
+                            .outline()
+                            .small()
+                            .label("Cancel")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.batch(cx).update(cx, |b, cx| b.cancel(cx))
+                            })),
+                    );
                 (SemanticTone::Neutral, row)
             }
             RetriageBatchModelPhase::Running { .. } => {
@@ -486,10 +565,16 @@ impl Render for RetriageBatchBanner {
                 (SemanticTone::Accent, column)
             }
             RetriageBatchModelPhase::Finished(summary) => {
-                let tone = if is_whole(summary) { SemanticTone::Healthy } else { SemanticTone::Warning };
+                let tone = if is_whole(summary) {
+                    SemanticTone::Healthy
+                } else {
+                    SemanticTone::Warning
+                };
                 (tone, self.finished(summary, cx))
             }
-            RetriageBatchModelPhase::Failed(failure) => (SemanticTone::Warning, self.failed(failure, cx)),
+            RetriageBatchModelPhase::Failed(failure) => {
+                (SemanticTone::Warning, self.failed(failure, cx))
+            }
         };
         v_flex()
             .id("batch.banner")
@@ -502,13 +587,25 @@ impl Render for RetriageBatchBanner {
 }
 
 /// A line of text after a tinted icon that stays at its first line.
-fn icon_line(id: &'static str, icon: IconName, tone: SemanticTone, text: Label, cx: &App) -> impl IntoElement + use<> {
+fn icon_line(
+    id: &'static str,
+    icon: IconName,
+    tone: SemanticTone,
+    text: Label,
+    cx: &App,
+) -> impl IntoElement + use<> {
     h_flex()
         .id(id)
         .w_full()
         .items_start()
         .gap_1p5()
-        .child(Icon::new(icon).small().mt(px(2.)).flex_shrink_0().text_color(tone.foreground(cx)))
+        .child(
+            Icon::new(icon)
+                .small()
+                .mt(px(2.))
+                .flex_shrink_0()
+                .text_color(tone.foreground(cx)),
+        )
         .child(text.flex_1().min_w_0())
 }
 
@@ -546,8 +643,17 @@ impl RetriageBatchConfirmSheet {
         })
     }
 
-    fn new(batch: Entity<RetriageBatchModel>, plan: RetriageBatchPlan, cx: &mut Context<Self>) -> Self {
-        Self { _batch: cx.observe(&batch, |_, _, cx| cx.notify()), ask_focus: cx.focus_handle(), batch, plan }
+    fn new(
+        batch: Entity<RetriageBatchModel>,
+        plan: RetriageBatchPlan,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self {
+            _batch: cx.observe(&batch, |_, _, cx| cx.notify()),
+            ask_focus: cx.focus_handle(),
+            batch,
+            plan,
+        }
     }
 }
 
@@ -571,7 +677,10 @@ impl Render for RetriageBatchConfirmSheet {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let skip_read = self.batch.read(cx).skip_read();
         let c = retriage_batch::confirmation(&self.plan, skip_read);
-        let ask = format!("Ask {}", retriage::display_model(self.plan.model.as_deref()));
+        let ask = format!(
+            "Ask {}",
+            retriage::display_model(self.plan.model.as_deref())
+        );
         let price = c.price_source.filter(|s| !s.is_empty());
         let sheet = AdaptiveModalSheet::new("batch.sheet", c.title, self, cx);
         sheet

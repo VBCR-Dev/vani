@@ -154,11 +154,13 @@ fn a_writes_line_never_leaves_it_to_the_command_once_taken() {
 
 // The client's rules, against a transport of the test's.
 
+type ScriptedAnswer = Box<dyn Fn(&Value) -> Option<Value> + Send + Sync>;
+
 /// A serve that is a closure from a request line to its response.
 struct Scripted {
     replies: Mutex<Option<mpsc::Sender<Vec<u8>>>>,
     lines: Mutex<mpsc::Receiver<Vec<u8>>>,
-    answer: Box<dyn Fn(&Value) -> Option<Value> + Send + Sync>,
+    answer: ScriptedAnswer,
 }
 
 impl ServeTransport for Scripted {
@@ -687,7 +689,9 @@ echo eof >> "$d/eof"
                     let request: Value = serde_json::from_slice(&line).unwrap();
                     match hello(&request, 1, ALL) {
                         Some(hello) => {
-                            bridge.answer(session.id, hello.to_string().as_bytes(), &go).unwrap();
+                            bridge
+                                .answer(session.id, hello.to_string().as_bytes(), &go)
+                                .unwrap();
                         }
                         None => taken.push(request["op"].as_str().unwrap().to_owned()),
                     }
@@ -698,7 +702,8 @@ echo eof >> "$d/eof"
             })
         };
         let launcher = launcher_for(&f.vani, Some(&f.vani), Some(Arc::clone(&bridge)));
-        let c = JobsServeClient::new_with_launcher(&f.vani, None, None, false, Arc::clone(&launcher));
+        let c =
+            JobsServeClient::new_with_launcher(&f.vani, None, None, false, Arc::clone(&launcher));
         c.start();
         eventually("the host never said hello", || c.is_ready());
         assert!(f.starts().is_empty(), "a child was started beside the host");
@@ -710,15 +715,25 @@ echo eof >> "$d/eof"
         };
         assert_eq!(find(&c).unwrap(), None);
         let e = error(mark.join().unwrap());
-        assert!(e.contains("did not settle (vani jobs serve stopped before it answered)"), "{e}");
+        assert!(
+            e.contains("did not settle (vani jobs serve stopped before it answered)"),
+            "{e}"
+        );
         assert_eq!(host.join().unwrap(), ["find", "mark"]);
 
         back_off();
         assert_eq!(find(&c).unwrap(), found());
-        assert_eq!((f.starts().len(), f.requests().len()), (1, 1), "the mark was made again");
+        assert_eq!(
+            (f.starts().len(), f.requests().len()),
+            (1, 1),
+            "the mark was made again"
+        );
         bridge.shut_down();
         assert!(c.stop_and_wait(vani_process::TERMINATION_GRACE));
-        let key = ServeKey { binary: f.vani.clone(), environment: Default::default() };
+        let key = ServeKey {
+            binary: f.vani.clone(),
+            environment: Default::default(),
+        };
         assert!(launcher(&key).is_err(), "a closed window started a serve");
     }
 
@@ -1316,12 +1331,22 @@ fn only_this_very_program_is_served_through_the_bridge() {
     let bridge = crate::bridge::Bridge::new();
     let sessions = |binary: &Path, program: Option<&Path>| {
         let before = bridge.open_sessions();
-        let key = crate::bridge::ServeKey { binary: binary.to_owned(), environment: Default::default() };
+        let key = crate::bridge::ServeKey {
+            binary: binary.to_owned(),
+            environment: Default::default(),
+        };
         let _serve = launcher_for(binary, program, Some(Arc::clone(&bridge)))(&key);
         bridge.open_sessions() - before
     };
     assert_eq!(sessions(&this, Some(&this)), 1);
-    assert_eq!(sessions(&other, Some(&this)), 0, "a vani the settings name answers for itself");
+    assert_eq!(
+        sessions(&other, Some(&this)),
+        0,
+        "a vani the settings name answers for itself"
+    );
     assert_eq!(sessions(&this, None), 0);
-    assert_eq!(sessions(&dir.path().join("gone"), Some(&dir.path().join("gone"))), 0);
+    assert_eq!(
+        sessions(&dir.path().join("gone"), Some(&dir.path().join("gone"))),
+        0
+    );
 }

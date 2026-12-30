@@ -34,13 +34,19 @@ struct CompletionState<R> {
 impl<R> Completion<R> {
     /// A completion and the end that finishes it.
     pub fn pending() -> (Self, Ending<R>) {
-        let state = Rc::new(RefCell::new(CompletionState { result: None, waker: None }));
+        let state = Rc::new(RefCell::new(CompletionState {
+            result: None,
+            waker: None,
+        }));
         (Self(Rc::clone(&state)), Ending(state))
     }
 
     /// Work that is already over.
     pub fn ready(result: R) -> Self {
-        Self(Rc::new(RefCell::new(CompletionState { result: Some(result), waker: None })))
+        Self(Rc::new(RefCell::new(CompletionState {
+            result: Some(result),
+            waker: None,
+        })))
     }
 }
 
@@ -81,14 +87,19 @@ pub fn run<T: 'static, R: 'static>(
     work: impl AsyncFnOnce(WeakEntity<T>, &mut AsyncApp) -> R + 'static,
 ) -> Completion<R> {
     let (done, end) = Completion::pending();
-    cx.spawn(async move |this, cx| end.finish(work(this, cx).await)).detach();
+    cx.spawn(async move |this, cx| end.finish(work(this, cx).await))
+        .detach();
     done
 }
 
 /// The same for work that belongs to no model.
-pub fn run_app<R: 'static>(cx: &App, work: impl AsyncFnOnce(&mut AsyncApp) -> R + 'static) -> Completion<R> {
+pub fn run_app<R: 'static>(
+    cx: &App,
+    work: impl AsyncFnOnce(&mut AsyncApp) -> R + 'static,
+) -> Completion<R> {
     let (done, end) = Completion::pending();
-    cx.spawn(async move |cx| end.finish(work(cx).await)).detach();
+    cx.spawn(async move |cx| end.finish(work(cx).await))
+        .detach();
     done
 }
 
@@ -114,7 +125,10 @@ impl<V> Clone for Inbox<V> {
 
 impl<V> Default for Inbox<V> {
     fn default() -> Self {
-        Self(Arc::new(Mutex::new(InboxState { values: VecDeque::new(), waker: None })))
+        Self(Arc::new(Mutex::new(InboxState {
+            values: VecDeque::new(),
+            waker: None,
+        })))
     }
 }
 
@@ -168,7 +182,10 @@ struct SettingsQueue {
 
 impl SettingsWriter {
     pub fn new(preferences: Preferences) -> Self {
-        Self { preferences, waiting: Arc::default() }
+        Self {
+            preferences,
+            waiting: Arc::default(),
+        }
     }
 
     pub fn set(&self, key: &str, value: Option<Value>, cx: &App) {
@@ -191,7 +208,10 @@ impl SettingsWriter {
             while let Some((key, value)) = lock(&waiting) {
                 if let Err(e) = preferences.set(&key, value) {
                     // As `UserDefaults`, a setting that cannot be kept is not an error the owner is stopped with.
-                    let _ = writeln!(std::io::stderr(), "vani: app: the setting {key} was not saved: {e}");
+                    let _ = writeln!(
+                        std::io::stderr(),
+                        "vani: app: the setting {key} was not saved: {e}"
+                    );
                 }
             }
         })
@@ -232,11 +252,18 @@ pub fn present_error(
         let on_dismiss = Rc::clone(&on_dismiss);
         cx.defer(move |cx| on_dismiss(cx));
     });
-    feedback.update(cx, |f, cx| f.present_error(error.clone(), title, on_retry, Some(on_dismiss), cx));
+    feedback.update(cx, |f, cx| {
+        f.present_error(error.clone(), title, on_retry, Some(on_dismiss), cx)
+    });
 }
 
 /// Offers to undo what was just done.
-pub fn show_undo(feedback: &Entity<FeedbackCoordinator>, message: &str, undo: Action, cx: &mut App) {
+pub fn show_undo(
+    feedback: &Entity<FeedbackCoordinator>,
+    message: &str,
+    undo: Action,
+    cx: &mut App,
+) {
     feedback.update(cx, |f, cx| f.show_undo(message, undo, cx));
 }
 

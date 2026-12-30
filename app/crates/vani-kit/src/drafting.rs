@@ -23,7 +23,10 @@ use unicode_segmentation::UnicodeSegmentation;
 use crate::agent::{DEFAULT_AUTOFILL_PROVIDER, JobKind};
 use crate::app_group::home_directory;
 use crate::bank_validator::BankError;
-use crate::contacts::{CHOOSE_TIMEOUT, JarvisLocation, JarvisLocationState, SHORT_TIMEOUT, bad_request_reply, not_run_reply};
+use crate::contacts::{
+    CHOOSE_TIMEOUT, JarvisLocation, JarvisLocationState, SHORT_TIMEOUT, bad_request_reply,
+    not_run_reply,
+};
 use crate::demo_mode::DemoMode;
 use crate::model_switch::{ModelChoices, ModelSwitchClient};
 use crate::vani_process::{self, CancelFlag, VaniProcessOutcome};
@@ -97,7 +100,12 @@ impl DraftRequest {
         max_words: Option<i64>,
         attempt: Option<i64>,
     ) -> Self {
-        Self { question: question.into(), job, max_words, attempt }
+        Self {
+            question: question.into(),
+            job,
+            max_words,
+            attempt,
+        }
     }
 }
 
@@ -149,13 +157,17 @@ impl DraftReply {
                 "The draft named a figure (a number or a count) that isn't in your knowledge base or the posting, {tail}"
             ),
             Some("years") => {
-                format!("The draft named a number of years of experience that isn't in {own}, {tail}")
+                format!(
+                    "The draft named a number of years of experience that isn't in {own}, {tail}"
+                )
             }
             Some("credential") => format!(
                 "The draft named a credential (a degree, a certification or a licence) that isn't in {own}, {tail}"
             ),
             Some("acronym") => {
-                format!("The draft named an acronym that isn't in your knowledge base or the posting, {tail}")
+                format!(
+                    "The draft named an acronym that isn't in your knowledge base or the posting, {tail}"
+                )
             }
             _ => format!(
                 "The draft said something your records don't back (a figure, years of experience, a credential or an acronym), {tail}"
@@ -164,7 +176,11 @@ impl DraftReply {
     }
 
     pub(crate) fn failure(code: impl Into<String>, message: impl Into<String>) -> DraftReply {
-        DraftReply { error: Some(message.into()), code: Some(code.into()), ..Default::default() }
+        DraftReply {
+            error: Some(message.into()),
+            code: Some(code.into()),
+            ..Default::default()
+        }
     }
 
     pub fn as_json_object(&self) -> Map<String, Value> {
@@ -177,7 +193,11 @@ impl DraftReply {
         if let Some(n) = self.evidence_items {
             out.insert("evidence_items".into(), n.into());
         }
-        for (key, value) in [("error", &self.error), ("code", &self.code), ("kind", &self.kind)] {
+        for (key, value) in [
+            ("error", &self.error),
+            ("code", &self.code),
+            ("kind", &self.kind),
+        ] {
             if let Some(v) = value {
                 out.insert(key.into(), v.as_str().into());
             }
@@ -219,7 +239,9 @@ pub fn is_valid_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 64
         && !name.starts_with('-')
-        && name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
 /// Whether `path` is a file this user may run.
@@ -230,7 +252,9 @@ pub(crate) fn is_executable_file(path: &Path) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::ffi::OsStrExt;
-        let Ok(path) = std::ffi::CString::new(path.as_os_str().as_bytes()) else { return false };
+        let Ok(path) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
+            return false;
+        };
         // SAFETY: `path` is a NUL-terminated string that outlives the call.
         unsafe { libc::access(path.as_ptr(), libc::X_OK) == 0 }
     }
@@ -258,10 +282,17 @@ pub fn exec_arguments(account: Option<&str>, command: &Path, arguments: &[String
 pub(crate) fn refusal(stderr: &[u8]) -> Option<String> {
     let text = String::from_utf8_lossy(&stderr[..stderr.len().min(16 * 1024)]);
     let first = text.split('\n').find(|l| !l.is_empty())?;
-    if !first.starts_with("anthropic-account: ") || first.starts_with("anthropic-account: warning:") {
+    if !first.starts_with("anthropic-account: ") || first.starts_with("anthropic-account: warning:")
+    {
         return None;
     }
-    Some(text.graphemes(true).take(1500).collect::<String>().trim().to_owned())
+    Some(
+        text.graphemes(true)
+            .take(1500)
+            .collect::<String>()
+            .trim()
+            .to_owned(),
+    )
 }
 
 /// The default of `list`'s `timeout`.
@@ -289,18 +320,29 @@ pub fn list(launcher: &Path, timeout: Duration) -> Result<Vec<String>, BankError
         return Err(BankError::new(launch_error, None));
     }
     if out.timed_out {
-        let why = format!("anthropic-account list did not finish within {} s", timeout.as_secs());
+        let why = format!(
+            "anthropic-account list did not finish within {} s",
+            timeout.as_secs()
+        );
         return Err(BankError::new(why, None));
     }
     if out.status != Some(0) {
-        let why = refusal(&out.stderr)
-            .unwrap_or_else(|| format!("anthropic-account list exited {}", out.status.unwrap_or(-1)));
+        let why = refusal(&out.stderr).unwrap_or_else(|| {
+            format!("anthropic-account list exited {}", out.status.unwrap_or(-1))
+        });
         return Err(BankError::new(why, None));
     }
     let rows: Vec<Row> = serde_json::from_slice(&out.stdout).map_err(|_| {
-        BankError::new("anthropic-account list --json printed something that is not an account list", None)
+        BankError::new(
+            "anthropic-account list --json printed something that is not an account list",
+            None,
+        )
     })?;
-    Ok(rows.into_iter().map(|r| r.name).filter(|n| is_valid_name(n)).collect())
+    Ok(rows
+        .into_iter()
+        .map(|r| r.name)
+        .filter(|n| is_valid_name(n))
+        .collect())
 }
 
 // MARK: VaniConfig
@@ -319,7 +361,11 @@ fn config_object(config_path: Option<&str>) -> Option<Map<String, Value>> {
         (None, None) => vani_process::default_config_path().into(),
     };
     let mut data = Vec::new();
-    std::fs::File::open(path).ok()?.take(MAX_BYTES as u64 + 1).read_to_end(&mut data).ok()?;
+    std::fs::File::open(path)
+        .ok()?
+        .take(MAX_BYTES as u64 + 1)
+        .read_to_end(&mut data)
+        .ok()?;
     if data.len() > MAX_BYTES {
         return None;
     }
@@ -347,13 +393,20 @@ pub fn autofill_provider(config_path: Option<&str>) -> String {
 /// owner's Adzuna app id and key (cmd/vani adzunaCredentials reads the same variables).
 /// False when the file is missing, unreadable, oversized or not the shape vani writes.
 pub fn has_adzuna_board(config_path: Option<&str>) -> bool {
-    let Some(config) = config_object(config_path) else { return false };
-    let Some(boards) = config.get("watchlist").and_then(Value::as_array) else { return false };
+    let Some(config) = config_object(config_path) else {
+        return false;
+    };
+    let Some(boards) = config.get("watchlist").and_then(Value::as_array) else {
+        return false;
+    };
     // One board that is not the shape vani writes makes the whole list unreadable.
     let shaped = boards
         .iter()
         .all(|b| b.is_object() && b.get("ats").is_none_or(|a| a.is_string() || a.is_null()));
-    shaped && boards.iter().any(|b| b.get("ats").and_then(Value::as_str) == Some("ad"))
+    shaped
+        && boards
+            .iter()
+            .any(|b| b.get("ats").and_then(Value::as_str) == Some("ad"))
 }
 
 // MARK: keys
@@ -369,7 +422,10 @@ pub struct ModelKeyRoute {
 impl ModelKeyRoute {
     /// The Google AI Studio key: the gemini llm provider and the Gemini decision model.
     pub fn ai_studio() -> Self {
-        Self { service: GEMINI_SERVICE.into(), env_var: "GEMINI_API_KEY".into() }
+        Self {
+            service: GEMINI_SERVICE.into(),
+            env_var: "GEMINI_API_KEY".into(),
+        }
     }
 }
 
@@ -414,7 +470,11 @@ pub const KEY_STORE: &str = if cfg!(target_os = "macos") {
 };
 
 /// `KEY_STORE` where the words say whose it is.
-pub const LOGIN_KEY_STORE: &str = if cfg!(target_os = "macos") { "login Keychain" } else { KEY_STORE };
+pub const LOGIN_KEY_STORE: &str = if cfg!(target_os = "macos") {
+    "login Keychain"
+} else {
+    KEY_STORE
+};
 
 /// The login name every item is kept under (`NSUserName()`), as Go's `user.Current` gives it.
 #[cfg(unix)]
@@ -425,10 +485,17 @@ fn user_name() -> String {
     // while `entry` and `buffer`, which its strings point into, are alive.
     unsafe {
         let mut entry: libc::passwd = std::mem::zeroed();
-        let status =
-            libc::getpwuid_r(libc::getuid(), &mut entry, buffer.as_mut_ptr().cast(), buffer.len(), &mut found);
+        let status = libc::getpwuid_r(
+            libc::getuid(),
+            &mut entry,
+            buffer.as_mut_ptr().cast(),
+            buffer.len(),
+            &mut found,
+        );
         if status == 0 && !found.is_null() && !entry.pw_name.is_null() {
-            return std::ffi::CStr::from_ptr(entry.pw_name).to_string_lossy().into_owned();
+            return std::ffi::CStr::from_ptr(entry.pw_name)
+                .to_string_lossy()
+                .into_owned();
         }
     }
     std::env::var("USER").unwrap_or_default()
@@ -447,9 +514,15 @@ pub fn is_valid_model_service(service: &str) -> bool {
     if service.len() > MAX_MODEL_SERVICE_BYTES {
         return false;
     }
-    let Some(slug) = service.strip_suffix(MODEL_SERVICE_SUFFIX) else { return false };
-    slug.split('-')
-        .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()))
+    let Some(slug) = service.strip_suffix(MODEL_SERVICE_SUFFIX) else {
+        return false;
+    };
+    slug.split('-').all(|part| {
+        !part.is_empty()
+            && part
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+    })
 }
 
 /// A pasted key as it will be stored: trimmed, one line, printable ASCII, bounded. The
@@ -460,7 +533,10 @@ pub fn validated_model_key(raw: &str) -> Result<String, BankError> {
         return Err(BankError::new("The key is empty", None));
     }
     if key.len() > MAX_MODEL_KEY_BYTES {
-        return Err(BankError::new(format!("The key is longer than {MAX_MODEL_KEY_BYTES} bytes"), None));
+        return Err(BankError::new(
+            format!("The key is longer than {MAX_MODEL_KEY_BYTES} bytes"),
+            None,
+        ));
     }
     if !key.bytes().all(|b| b.is_ascii_graphic()) {
         return Err(BankError::new(
@@ -480,10 +556,14 @@ pub fn is_allowed_model_key_service(service: &str) -> bool {
     if service == ANTHROPIC_SERVICE || service.len() > 128 {
         return false;
     }
-    let Some(slug) = service.strip_suffix(MODEL_SERVICE_SUFFIX) else { return false };
+    let Some(slug) = service.strip_suffix(MODEL_SERVICE_SUFFIX) else {
+        return false;
+    };
     !slug.is_empty()
         && !slug.starts_with('-')
-        && slug.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        && slug
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
 /// How the key store answered when it did not do what it was asked.
@@ -512,7 +592,13 @@ pub fn set_model_key(raw: &str, service: &str) -> Result<(), BankError> {
         // The same checks, and nothing kept.
         return set_model_key_with(raw, service, "", |_, _, _| Ok(()), |_, _, _| Ok(()));
     }
-    set_model_key_with(raw, service, &user_name(), key_store::update, key_store::add)
+    set_model_key_with(
+        raw,
+        service,
+        &user_name(),
+        key_store::update,
+        key_store::add,
+    )
 }
 
 /// `set_model_key` with the store's update and add injected. Each is given the service, the
@@ -525,14 +611,22 @@ pub(crate) fn set_model_key_with(
     add: impl FnOnce(&str, &str, &str) -> Result<(), KeychainFailure>,
 ) -> Result<(), BankError> {
     if !is_valid_model_service(service) {
-        return Err(BankError::new(format!("{service} is not a model-key item"), None));
+        return Err(BankError::new(
+            format!("{service} is not a model-key item"),
+            None,
+        ));
     }
     let key = validated_model_key(raw)?;
     let result = match update(service, account, &key) {
         Err(KeychainFailure::NotFound) => add(service, account, &key),
         r => r,
     };
-    result.map_err(|e| BankError::new(format!("The {KEY_STORE} refused to save {service} ({e})"), None))
+    result.map_err(|e| {
+        BankError::new(
+            format!("The {KEY_STORE} refused to save {service} ({e})"),
+            None,
+        )
+    })
 }
 
 /// Removes the model key for (service, current user); removing an absent one is not an error.
@@ -550,11 +644,17 @@ pub(crate) fn remove_model_key_with(
     delete: impl FnOnce(&str, &str) -> Result<(), KeychainFailure>,
 ) -> Result<(), BankError> {
     if !is_valid_model_service(service) {
-        return Err(BankError::new(format!("{service} is not a model-key item"), None));
+        return Err(BankError::new(
+            format!("{service} is not a model-key item"),
+            None,
+        ));
     }
     match delete(service, account) {
         Ok(()) | Err(KeychainFailure::NotFound) => Ok(()),
-        Err(e) => Err(BankError::new(format!("The {KEY_STORE} refused to remove {service} ({e})"), None)),
+        Err(e) => Err(BankError::new(
+            format!("The {KEY_STORE} refused to remove {service} ({e})"),
+            None,
+        )),
     }
 }
 
@@ -563,7 +663,9 @@ pub(crate) fn remove_model_key_with(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeychainItemMetadata {
     Missing,
-    Present { modification_date: Option<OffsetDateTime> },
+    Present {
+        modification_date: Option<OffsetDateTime>,
+    },
 }
 
 /// Attributes-only metadata for (service, current user), without reading its secret value.
@@ -571,7 +673,9 @@ pub enum KeychainItemMetadata {
 pub fn item_metadata(service: &str) -> Option<KeychainItemMetadata> {
     if DemoMode::root().is_some() {
         return Some(if MODEL_KEY_SERVICES.contains(&service) {
-            KeychainItemMetadata::Present { modification_date: None }
+            KeychainItemMetadata::Present {
+                modification_date: None,
+            }
         } else {
             KeychainItemMetadata::Missing
         });
@@ -598,7 +702,10 @@ pub fn generic_password(service: &str) -> Result<Option<String>, BankError> {
         // An item that is not text is no key.
         Ok(data) => Ok(String::from_utf8(data).ok().map(|s| s.trim().to_owned())),
         Err(KeychainFailure::NotFound) => Ok(None),
-        Err(e) => Err(BankError::new(format!("{KEY_STORE} refused access to {service} ({e})"), None)),
+        Err(e) => Err(BankError::new(
+            format!("{KEY_STORE} refused access to {service} ({e})"),
+            None,
+        )),
     }
 }
 
@@ -756,7 +863,7 @@ pub(crate) struct DraftRunnerInvokeOptions {
     pub(crate) extra_environment: BTreeMap<String, String>,
     pub(crate) cancellation: Option<Arc<CancelFlag>>,
     pub(crate) keep_cancelled_output: Option<KeepCancelledOutput>,
-    pub(crate) on_stdout: Option<Arc<dyn Fn(&[u8]) + Send + Sync>>,
+    pub(crate) on_stdout: Option<vani_process::StdoutCallback>,
 }
 
 impl Default for DraftRunnerInvokeOptions {
@@ -794,7 +901,11 @@ impl DraftRunner {
             config_path: options.config_path,
             state_dir: options.state_dir,
             // A demo's vani is the shim, which spends no key, so it starts directly whatever provider the config names.
-            keys: if DemoMode::root().is_none() { options.keys } else { DraftRunnerKeySource::NoKey },
+            keys: if DemoMode::root().is_none() {
+                options.keys
+            } else {
+                DraftRunnerKeySource::NoKey
+            },
             account: options.account,
             workspace: options.workspace,
             jarvis: options.jarvis,
@@ -814,16 +925,24 @@ impl DraftRunner {
         let Some(Value::Object(dict)) = raw else {
             return Err(BankError::new("draft needs a request object", None));
         };
-        if let Some(extra) = dict.keys().find(|k| !["question", "job", "max_words", "attempt"].contains(&k.as_str())) {
+        if let Some(extra) = dict
+            .keys()
+            .find(|k| !["question", "job", "max_words", "attempt"].contains(&k.as_str()))
+        {
             let name: String = extra.graphemes(true).take(40).collect();
-            return Err(BankError::new(format!("draft request has an unknown field {name}"), None));
+            return Err(BankError::new(
+                format!("draft request has an unknown field {name}"),
+                None,
+            ));
         }
         DraftRequest::deserialize(Value::Object(dict.clone()))
             .map_err(|_| BankError::new("draft request is malformed", None))
     }
 
     fn broken_jarvis_refusal(&self) -> Option<DraftReply> {
-        let JarvisLocationState::Broken(reason) = &self.jarvis else { return None };
+        let JarvisLocationState::Broken(reason) = &self.jarvis else {
+            return None;
+        };
         let why = format!(
             "Jarvis is configured but unusable ({reason}); refusing to run a model call without PII protection"
         );
@@ -832,10 +951,15 @@ impl DraftRunner {
 
     /// The reply for a vani that exited without one: the launcher's own refusal when it wrote one.
     fn no_reply(&self, command: &str, out: &VaniProcessOutcome) -> DraftReply {
-        if self.keys != DraftRunnerKeySource::NoKey && let Some(refusal) = refusal(&out.stderr) {
+        if self.keys != DraftRunnerKeySource::NoKey
+            && let Some(refusal) = refusal(&out.stderr)
+        {
             return DraftReply::failure("account", refusal);
         }
-        DraftReply::failure("provider", vani_process::no_reply(command, out, "without a reply", None))
+        DraftReply::failure(
+            "provider",
+            vani_process::no_reply(command, out, "without a reply", None),
+        )
     }
 
     /// Queries `vani config models` once to discover active provider and key routing.
@@ -861,19 +985,27 @@ impl DraftRunner {
             return broken;
         }
         if !is_executable_file(&self.vani_binary) {
-            let why = format!("the vani binary is missing at {}", self.vani_binary.display());
+            let why = format!(
+                "the vani binary is missing at {}",
+                self.vani_binary.display()
+            );
             return DraftReply::failure("config", why);
         }
         let Ok(input) = serde_json::to_vec(request) else {
             return DraftReply::failure("bad_request", "could not encode the request");
         };
-        let options = DraftRunnerInvokeOptions { input: Some(input), ..Default::default() };
+        let options = DraftRunnerInvokeOptions {
+            input: Some(input),
+            ..Default::default()
+        };
         match self.invoke(&["draft".to_owned()], options) {
             DraftRunnerInvocation::Failure(f) => f,
-            DraftRunnerInvocation::Output(out) => match serde_json::from_slice::<DraftReply>(&out.stdout) {
-                Ok(reply) if reply.draft.is_some() || reply.error.is_some() => reply,
-                _ => self.no_reply("vani draft", &out),
-            },
+            DraftRunnerInvocation::Output(out) => {
+                match serde_json::from_slice::<DraftReply>(&out.stdout) {
+                    Ok(reply) if reply.draft.is_some() || reply.error.is_some() => reply,
+                    _ => self.no_reply("vani draft", &out),
+                }
+            }
         }
     }
 
@@ -892,7 +1024,11 @@ impl DraftRunner {
         };
         let options = DraftRunnerInvokeOptions {
             input: Some(input.to_vec()),
-            timeout: Some(if kind == JobKind::Draft { self.timeout } else { kind.timeout() }),
+            timeout: Some(if kind == JobKind::Draft {
+                self.timeout
+            } else {
+                kind.timeout()
+            }),
             with_decision_key: kind == JobKind::Suggest,
             uses_model,
             max_output_bytes: kind.max_reply_bytes(),
@@ -922,18 +1058,28 @@ impl DraftRunner {
         models: Option<&ModelChoices>,
     ) -> DraftRunnerCommand {
         let direct = || DraftRunnerCommand::Run(self.vani_binary.clone(), arguments.to_vec());
-        let DraftRunnerKeySource::AnthropicAccount(launcher) = &self.keys else { return direct() };
-        let Some(models) = models.filter(|_| uses_model) else { return direct() };
+        let DraftRunnerKeySource::AnthropicAccount(launcher) = &self.keys else {
+            return direct();
+        };
+        let Some(models) = models.filter(|_| uses_model) else {
+            return direct();
+        };
         let account = self.account.as_deref();
         let account_ok = account.is_none_or(|a| a.is_empty() || is_valid_name(a));
         let through = |launcher: &Path| {
-            DraftRunnerCommand::Run(launcher.to_owned(), exec_arguments(account, &self.vani_binary, arguments))
+            DraftRunnerCommand::Run(
+                launcher.to_owned(),
+                exec_arguments(account, &self.vani_binary, arguments),
+            )
         };
         let installed = launcher.as_deref().filter(|l| is_executable_file(l));
         if models.llm.provider != "anthropic" {
             // Claude on one workflow only still needs its key. Without the launcher that
             // workflow reports it, and the rest of the run goes ahead.
-            let claude = models.workflows.iter().any(|w| w.overridden && w.provider == "anthropic");
+            let claude = models
+                .workflows
+                .iter()
+                .any(|w| w.overridden && w.provider == "anthropic");
             return match installed {
                 Some(launcher) if claude && account_ok => through(launcher),
                 _ => direct(),
@@ -967,20 +1113,32 @@ impl DraftRunner {
     /// job that calls a model, its keys (`add_keys`), or the reply that refuses
     /// it. It may wait on a Keychain prompt, up to `keychain_timeout`, so call it
     /// off the main thread.
-    pub fn prepare(&self, arguments: &[String], with_decision_key: bool, uses_model: bool) -> DraftRunnerPrepared {
+    pub fn prepare(
+        &self,
+        arguments: &[String],
+        with_decision_key: bool,
+        uses_model: bool,
+    ) -> DraftRunnerPrepared {
         if let Some(refusal) = &self.refusal {
             return DraftRunnerPrepared::Refused(refusal.clone());
         }
         // Autofill with external CLI providers (claude-code, antigravity) passes uses_model: false
         // to skip Vani's own API keys, but still sends prompts to an external model and requires
         // Jarvis PII containment.
-        let needs_jarvis_guard =
-            uses_model || arguments.first().is_some_and(|a| a == JobKind::Autofill.raw_value());
+        let needs_jarvis_guard = uses_model
+            || arguments
+                .first()
+                .is_some_and(|a| a == JobKind::Autofill.raw_value());
         if needs_jarvis_guard && let Some(broken) = self.broken_jarvis_refusal() {
             return DraftRunnerPrepared::Refused(broken);
         }
-        let needs_models = uses_model && (self.keys != DraftRunnerKeySource::NoKey || with_decision_key);
-        let models = if needs_models { self.load_models() } else { None };
+        let needs_models =
+            uses_model && (self.keys != DraftRunnerKeySource::NoKey || with_decision_key);
+        let models = if needs_models {
+            self.load_models()
+        } else {
+            None
+        };
         let (program, argv) = match self.command(arguments, uses_model, models.as_ref()) {
             DraftRunnerCommand::Refused(f) => return DraftRunnerPrepared::Refused(f),
             DraftRunnerCommand::Run(program, argv) => (program, argv),
@@ -999,23 +1157,36 @@ impl DraftRunner {
         if uses_model {
             match self.add_keys(&mut environment, with_decision_key, models.as_ref()) {
                 Ok(outcome) => decision_key = outcome,
-                Err(failure) => return DraftRunnerPrepared::Refused(failure),
+                Err(failure) => return DraftRunnerPrepared::Refused(*failure),
             }
         }
         self.add_adzuna_key(&mut environment, arguments);
-        DraftRunnerPrepared::Launch(DraftRunnerLaunch { program, arguments: argv, environment, decision_key })
+        DraftRunnerPrepared::Launch(DraftRunnerLaunch {
+            program,
+            arguments: argv,
+            environment,
+            decision_key,
+        })
     }
 
     /// A Keychain read can block on a macOS "allow access" prompt that nobody
     /// answers; the agent has one job slot, so the wait is capped. A read that
     /// outlives the cap is abandoned (its thread ends when the prompt does).
-    pub(crate) fn bounded(lookup: KeyLookup, seconds: Duration) -> Result<Option<String>, BankError> {
+    pub(crate) fn bounded(
+        lookup: KeyLookup,
+        seconds: Duration,
+    ) -> Result<Option<String>, BankError> {
         let (done, answer) = mpsc::channel();
         std::thread::Builder::new()
             .name("vani-key-read".into())
             // The receiver may be gone: a late answer is dropped with the thread.
             .spawn(move || drop(done.send(lookup())))
-            .map_err(|_| BankError::new(format!("the {KEY_STORE} could not be asked: no thread to spare"), None))?;
+            .map_err(|_| {
+                BankError::new(
+                    format!("the {KEY_STORE} could not be asked: no thread to spare"),
+                    None,
+                )
+            })?;
         match answer.recv_timeout(seconds) {
             Ok(r) => r,
             Err(mpsc::RecvTimeoutError::Timeout) => Err(BankError::new(
@@ -1025,9 +1196,10 @@ impl DraftRunner {
                 ),
                 None,
             )),
-            Err(mpsc::RecvTimeoutError::Disconnected) => {
-                Err(BankError::new(format!("the {KEY_STORE} read ended without an answer"), None))
-            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => Err(BankError::new(
+                format!("the {KEY_STORE} read ended without an answer"),
+                None,
+            )),
         }
     }
 
@@ -1041,13 +1213,22 @@ impl DraftRunner {
     /// stopped reply as a stop. Nothing is read from
     /// the Keychain for a call with `uses_model` false. No key is added here: on the anthropic path
     /// anthropic-account adds it after this environment, in the process it replaces itself with.
-    pub(crate) fn invoke(&self, arguments: &[String], options: DraftRunnerInvokeOptions) -> DraftRunnerInvocation {
-        let mut launch = match self.prepare(arguments, options.with_decision_key, options.uses_model) {
-            DraftRunnerPrepared::Refused(f) => return DraftRunnerInvocation::Failure(f),
-            DraftRunnerPrepared::Launch(l) => l,
-        };
-        let name: Vec<&str> =
-            arguments.iter().map(String::as_str).take_while(|a| !a.starts_with('-')).take(2).collect();
+    pub(crate) fn invoke(
+        &self,
+        arguments: &[String],
+        options: DraftRunnerInvokeOptions,
+    ) -> DraftRunnerInvocation {
+        let mut launch =
+            match self.prepare(arguments, options.with_decision_key, options.uses_model) {
+                DraftRunnerPrepared::Refused(f) => return DraftRunnerInvocation::Failure(f),
+                DraftRunnerPrepared::Launch(l) => l,
+            };
+        let name: Vec<&str> = arguments
+            .iter()
+            .map(String::as_str)
+            .take_while(|a| !a.starts_with('-'))
+            .take(2)
+            .collect();
         let name = name.join(" ");
         let timeout = options.timeout.unwrap_or(self.timeout);
         launch.environment.extend(options.extra_environment);
@@ -1069,7 +1250,10 @@ impl DraftRunner {
         } else if let Some(launch_error) = out.launch_error {
             DraftReply::failure("config", launch_error)
         } else if out.timed_out {
-            DraftReply::failure("timeout", format!("vani {name} did not finish within {} s", timeout.as_secs()))
+            DraftReply::failure(
+                "timeout",
+                format!("vani {name} did not finish within {} s", timeout.as_secs()),
+            )
         } else {
             return DraftRunnerInvocation::Output(out);
         };
@@ -1079,7 +1263,8 @@ impl DraftRunner {
     /// Whether a stopped child's stdout is one complete JSON object that says it was cancelled.
     pub(crate) fn single_cancelled_object(out: &VaniProcessOutcome) -> bool {
         !out.truncated
-            && json_object(&out.stdout).is_some_and(|o| o.get("code").and_then(Value::as_str) == Some("cancelled"))
+            && json_object(&out.stdout)
+                .is_some_and(|o| o.get("code").and_then(Value::as_str) == Some("cancelled"))
     }
 
     /// The model keys a job that spends budget is given, and what became of the decision model's; the reply
@@ -1089,8 +1274,8 @@ impl DraftRunner {
         env: &mut BTreeMap<String, String>,
         with_decision_key: bool,
         models: Option<&ModelChoices>,
-    ) -> Result<DraftRunnerKeyOutcome, DraftReply> {
-        let refused = |e: BankError| DraftReply::failure("keychain", e.to_string());
+    ) -> Result<DraftRunnerKeyOutcome, Box<DraftReply>> {
+        let refused = |e: BankError| Box::new(DraftReply::failure("keychain", e.to_string()));
         let blank = |k: &String| k.trim().is_empty();
         let no_key = self.keys == DraftRunnerKeySource::NoKey;
         if no_key {
@@ -1122,12 +1307,15 @@ impl DraftRunner {
                 None if id.is_empty() => "the configured language model",
                 None => id,
             };
-            let Some(k) = Self::bounded(lookup, self.keychain_timeout).map_err(refused)?.filter(|k| !blank(k)) else {
+            let Some(k) = Self::bounded(lookup, self.keychain_timeout)
+                .map_err(refused)?
+                .filter(|k| !blank(k))
+            else {
                 let why = format!(
                     "Vani's config uses {label} (llm.provider {id}), and there is no API key in the {LOGIN_KEY_STORE} ({}). Paste one in Settings.",
                     route.service
                 );
-                return Err(DraftReply::failure("keychain", why));
+                return Err(Box::new(DraftReply::failure("keychain", why)));
             };
             env.insert(route.env_var, k);
         }
@@ -1140,13 +1328,18 @@ impl DraftRunner {
             // ask the Keychain again behind it (a second prompt, from another binary, after a
             // refusal; cmd/vani/keychain.go honours the variable).
             env.insert("VANI_NO_KEYCHAIN".into(), "1".into());
-            let route =
-                models.map_or_else(ModelSwitchClient::fallback_decision_key_route, ModelChoices::decision_key_route);
+            let route = models.map_or_else(
+                ModelSwitchClient::fallback_decision_key_route,
+                ModelChoices::decision_key_route,
+            );
             outcome = if env.get(&route.env_var).is_some_and(|held| !held.is_empty()) {
                 // A decision provider that shares a key with the llm (e.g. Gemini) reuses it.
                 DraftRunnerKeyOutcome::Present
             } else {
-                let lookup = self.decision_key.clone().unwrap_or_else(|| stored_key(&route.service));
+                let lookup = self
+                    .decision_key
+                    .clone()
+                    .unwrap_or_else(|| stored_key(&route.service));
                 match Self::bounded(lookup, self.keychain_timeout) {
                     Ok(Some(k)) if !blank(&k) => {
                         env.insert(route.env_var, k);
@@ -1165,7 +1358,9 @@ impl DraftRunner {
     /// absent or refused one never refuses the launch: that workflow alone reports it, and every
     /// other runs. The decision model's and the llm's own keys are `add_keys`' to answer for.
     fn add_workflow_keys(&self, env: &mut BTreeMap<String, String>, models: Option<&ModelChoices>) {
-        let Some(models) = models.filter(|_| self.keys != DraftRunnerKeySource::NoKey) else { return };
+        let Some(models) = models.filter(|_| self.keys != DraftRunnerKeySource::NoKey) else {
+            return;
+        };
         let decision = models.decision_key_route().env_var;
         let llm = models.llm_key_route().map(|r| r.env_var);
         for route in &models.key_routes {
@@ -1177,7 +1372,8 @@ impl DraftRunner {
                 continue;
             }
             let (lookup, service) = (self.workflow_key.clone(), route.service.clone());
-            if let Ok(Some(k)) = Self::bounded(Arc::new(move || lookup(&service)), self.keychain_timeout)
+            if let Ok(Some(k)) =
+                Self::bounded(Arc::new(move || lookup(&service)), self.keychain_timeout)
                 && !k.trim().is_empty()
             {
                 env.insert(route.env_var.clone(), k);
@@ -1191,13 +1387,17 @@ impl DraftRunner {
     /// run with its own message, and every other board is read. `NoKey` reads no item.
     fn add_adzuna_key(&self, env: &mut BTreeMap<String, String>, arguments: &[String]) {
         if self.keys == DraftRunnerKeySource::NoKey
-            || !arguments.first().is_some_and(|a| Self::BOARD_READERS.contains(&a.as_str()))
+            || !arguments
+                .first()
+                .is_some_and(|a| Self::BOARD_READERS.contains(&a.as_str()))
             || !has_adzuna_board(self.config_path.as_deref())
         {
             return;
         }
         env.insert("VANI_NO_KEYCHAIN".into(), "1".into());
-        let item = Self::bounded(self.adzuna_key.clone(), self.keychain_timeout).ok().flatten();
+        let item = Self::bounded(self.adzuna_key.clone(), self.keychain_timeout)
+            .ok()
+            .flatten();
         if let Some((id, key)) = Self::adzuna_pair(item.as_deref()) {
             env.insert("VANI_ADZUNA_APP_ID".into(), id);
             env.insert("VANI_ADZUNA_APP_KEY".into(), key);
@@ -1209,7 +1409,8 @@ impl DraftRunner {
     pub(crate) fn adzuna_pair(raw: Option<&str>) -> Option<(String, String)> {
         let (id, key) = raw?.trim().split_once(':')?;
         let (id, key) = (id.trim(), key.trim());
-        let ok = |s: &str| !s.is_empty() && s.len() <= 128 && s.bytes().all(|b| b.is_ascii_graphic());
+        let ok =
+            |s: &str| !s.is_empty() && s.len() <= 128 && s.bytes().all(|b| b.is_ascii_graphic());
         (ok(id) && ok(key)).then(|| (id.to_owned(), key.to_owned()))
     }
 
@@ -1217,9 +1418,15 @@ impl DraftRunner {
     pub fn run_data_command(&self, subargs: &[String], timeout: Duration) -> (bool, String) {
         let mut arguments = vec!["data".to_owned()];
         arguments.extend_from_slice(subargs);
-        let options = DraftRunnerInvokeOptions { timeout: Some(timeout), uses_model: false, ..Default::default() };
+        let options = DraftRunnerInvokeOptions {
+            timeout: Some(timeout),
+            uses_model: false,
+            ..Default::default()
+        };
         let out = match self.invoke(&arguments, options) {
-            DraftRunnerInvocation::Failure(f) => return (false, f.error.unwrap_or_else(|| "vani data failed".into())),
+            DraftRunnerInvocation::Failure(f) => {
+                return (false, f.error.unwrap_or_else(|| "vani data failed".into()));
+            }
             DraftRunnerInvocation::Output(out) => out,
         };
         let error = json_object(&out.stdout)
@@ -1230,7 +1437,9 @@ impl DraftRunner {
         }
         // A non-zero exit is a failure even when stdout carries no error text (a partial wipe or export).
         if out.status != Some(0) {
-            let status = out.status.map_or_else(|| "unknown".to_owned(), |s| s.to_string());
+            let status = out
+                .status
+                .map_or_else(|| "unknown".to_owned(), |s| s.to_string());
             return (false, format!("vani data exited with status {status}"));
         }
         if out.truncated {
@@ -1275,9 +1484,8 @@ impl DraftRunner {
                 }
                 reply
             }
-            DraftRunnerInvocation::Output(out) => {
-                json_object(&out.stdout).unwrap_or_else(|| not_run_reply("unavailable", unanswered.into()))
-            }
+            DraftRunnerInvocation::Output(out) => json_object(&out.stdout)
+                .unwrap_or_else(|| not_run_reply("unavailable", unanswered.into())),
         }
     }
 }

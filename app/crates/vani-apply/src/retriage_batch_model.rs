@@ -6,7 +6,8 @@ use gpui_kit::{App, Context, Entity};
 use vani_kit::jobs::Job;
 use vani_kit::retriage::{self, RetriageFailure, RetriageOutcome, RetriageReading, RetriageSlot};
 use vani_kit::retriage_batch::{
-    self, RetriageBatchClient, RetriageBatchEvent, RetriageBatchPlan, RetriageBatchSummary, RetriageRowState,
+    self, RetriageBatchClient, RetriageBatchEvent, RetriageBatchPlan, RetriageBatchSummary,
+    RetriageRowState,
 };
 use vani_kit::vani_process::CancelFlag;
 
@@ -41,6 +42,7 @@ pub struct RetriageBatchModel {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+#[allow(clippy::large_enum_variant)]
 pub enum RetriageBatchModelPhase {
     Idle,
     /// Asking vani what it would cost (`--dry-run`). Spends nothing.
@@ -151,14 +153,22 @@ impl RetriageBatchModel {
     /// Ask vani what reading `jobs` would cost. Nothing is spent. Untriaged roles are passed too, so
     /// the confirmation can say they were skipped.
     pub fn start(&mut self, jobs: &[Job], cx: &mut Context<Self>) {
-        let Some(client) = self.client.clone() else { return };
+        let Some(client) = self.client.clone() else {
+            return;
+        };
         if self.blocked_reason(jobs, cx).is_some() {
             return;
         }
         let keys: Vec<String> = jobs.iter().map(|j| j.key.clone()).collect();
         let count = keys.len();
         let (flag, generation) = self.begin(RetriageBatchModelPhase::Estimating { count }, cx);
-        self.announce(&format!("Asking Vani what reading {count} {} would cost.", roles(count)), cx);
+        self.announce(
+            &format!(
+                "Asking Vani what reading {count} {} would cost.",
+                roles(count)
+            ),
+            cx,
+        );
         let c = client(cx);
         let work = blocking(cx, move || c.plan(&keys, Some(flag)));
         run(cx, async move |this, cx| {
@@ -168,7 +178,9 @@ impl RetriageBatchModel {
                     return;
                 }
                 match result {
-                    RetriageOutcome::Success(plan) => m.set_phase(RetriageBatchModelPhase::Confirming(plan), cx),
+                    RetriageOutcome::Success(plan) => {
+                        m.set_phase(RetriageBatchModelPhase::Confirming(plan), cx)
+                    }
                     RetriageOutcome::Failure(failure) => m.fail(failure, cx),
                     RetriageOutcome::Cancelled => m.set_phase(RetriageBatchModelPhase::Idle, cx),
                 }
@@ -178,8 +190,12 @@ impl RetriageBatchModel {
 
     /// The owner confirmed: ask Sonnet. This is what spends.
     pub fn confirm(&mut self, cx: &mut Context<Self>) {
-        let Some(client) = self.client.clone() else { return };
-        let Some(plan) = self.confirming() else { return };
+        let Some(client) = self.client.clone() else {
+            return;
+        };
+        let Some(plan) = self.confirming() else {
+            return;
+        };
         let confirmation = retriage_batch::confirmation(plan, self.skip_read);
         if !confirmation.can_confirm {
             return;
@@ -187,19 +203,41 @@ impl RetriageBatchModel {
         let model = retriage::display_model(plan.model.as_deref());
         let (keys, skip) = (confirmation.keys, self.skip_read);
         let total = keys.len();
-        let (flag, generation) = self.begin(RetriageBatchModelPhase::Running { total, cancelling: false }, cx);
-        self.announce(&format!("Asking {model} to re-triage {total} {}.", roles(total)), cx);
-        self.rows = keys.iter().map(|k| (k.clone(), RetriageRowState::Queued)).collect();
+        let (flag, generation) = self.begin(
+            RetriageBatchModelPhase::Running {
+                total,
+                cancelling: false,
+            },
+            cx,
+        );
+        self.announce(
+            &format!("Asking {model} to re-triage {total} {}.", roles(total)),
+            cx,
+        );
+        self.rows = keys
+            .iter()
+            .map(|k| (k.clone(), RetriageRowState::Queued))
+            .collect();
         let c = client(cx);
         let events: Inbox<RetriageBatchEvent> = Inbox::default();
         let into = events.clone();
-        let work = blocking(cx, move || c.run(&keys, skip, Some(flag), Arc::new(move |event| into.put(event))));
+        let work = blocking(cx, move || {
+            c.run(
+                &keys,
+                skip,
+                Some(flag),
+                Arc::new(move |event| into.put(event)),
+            )
+        });
         let landing = events.clone();
         // Rows change as their readings land; this ends with the batch, below.
         let progress = cx.spawn(async move |this, cx| {
             loop {
                 let event = landing.next().await;
-                if this.update(cx, |m, cx| m.apply(event, generation, cx)).is_err() {
+                if this
+                    .update(cx, |m, cx| m.apply(event, generation, cx))
+                    .is_err()
+                {
                     return;
                 }
             }
@@ -241,20 +279,37 @@ impl RetriageBatchModel {
         }
         match event {
             RetriageBatchEvent::Start { .. } | RetriageBatchEvent::Done(_) => return,
-            RetriageBatchEvent::Item { key, outcome: Ok(result) } => {
-                let after = result.after.slots.get(&RetriageSlot::RoleFit).and_then(RetriageReading::usable_value);
-                let before = result.before.as_ref().and_then(|b| b.slots.get(&RetriageSlot::RoleFit));
+            RetriageBatchEvent::Item {
+                key,
+                outcome: Ok(result),
+            } => {
+                let after = result
+                    .after
+                    .slots
+                    .get(&RetriageSlot::RoleFit)
+                    .and_then(RetriageReading::usable_value);
+                let before = result
+                    .before
+                    .as_ref()
+                    .and_then(|b| b.slots.get(&RetriageSlot::RoleFit));
                 let changed = before.and_then(RetriageReading::usable_value) != after;
-                self.rows.insert(key.clone(), RetriageRowState::Done { changed });
+                self.rows
+                    .insert(key.clone(), RetriageRowState::Done { changed });
                 self.kept += 1;
                 self.usd += result.cost.and_then(|c| c.usd).unwrap_or(0.0);
                 if changed {
                     self.changed_keys.push(key);
                 }
             }
-            RetriageBatchEvent::Item { key, outcome: Err(failure) } => {
+            RetriageBatchEvent::Item {
+                key,
+                outcome: Err(failure),
+            } => {
                 let why = retriage::error_text(&failure, None).map(|t| t.message);
-                self.rows.insert(key, RetriageRowState::Failed(why.unwrap_or(failure.message)));
+                self.rows.insert(
+                    key,
+                    RetriageRowState::Failed(why.unwrap_or(failure.message)),
+                );
                 self.failed_count += 1;
                 self.usd += failure.cost.and_then(|c| c.usd).unwrap_or(0.0);
             }
@@ -271,12 +326,18 @@ impl RetriageBatchModel {
 
     fn fail(&mut self, failure: RetriageFailure, cx: &mut Context<Self>) {
         let text = retriage::error_text(&failure, None);
-        let mut message = text.as_ref().map_or_else(|| failure.message.clone(), |t| t.message.clone());
+        let mut message = text
+            .as_ref()
+            .map_or_else(|| failure.message.clone(), |t| t.message.clone());
         if let Some(cost) = text.and_then(|t| t.cost_note) {
             message.push_str(&format!(" {cost}"));
         }
         if self.kept > 0 {
-            let were = if self.kept == 1 { "reading was" } else { "readings were" };
+            let were = if self.kept == 1 {
+                "reading was"
+            } else {
+                "readings were"
+            };
             message.push_str(&format!(" {} {were} kept before it failed.", self.kept));
         }
         self.set_phase(RetriageBatchModelPhase::Failed(failure), cx);
@@ -284,7 +345,11 @@ impl RetriageBatchModel {
     }
 
     fn mark_not_asked(&mut self) {
-        for state in self.rows.values_mut().filter(|s| **s == RetriageRowState::Queued) {
+        for state in self
+            .rows
+            .values_mut()
+            .filter(|s| **s == RetriageRowState::Queued)
+        {
             *state = RetriageRowState::NotAsked;
         }
     }
@@ -292,7 +357,10 @@ impl RetriageBatchModel {
     /// What the app saw, for a batch whose own summary never arrived (the owner stopped it).
     fn local_summary(&self, total: usize, stopped: &str) -> RetriageBatchSummary {
         let count = |n: usize| i64::try_from(n).unwrap_or(i64::MAX);
-        let queued = self.rows.iter().filter(|(_, s)| **s == RetriageRowState::Queued);
+        let queued = self
+            .rows
+            .iter()
+            .filter(|(_, s)| **s == RetriageRowState::Queued);
         RetriageBatchSummary {
             kept: count(self.kept),
             failed: count(self.failed_count),
@@ -315,7 +383,13 @@ impl RetriageBatchModel {
             }
             RetriageBatchModelPhase::Running { total, .. } => {
                 self.stop();
-                self.set_phase(RetriageBatchModelPhase::Running { total, cancelling: true }, cx);
+                self.set_phase(
+                    RetriageBatchModelPhase::Running {
+                        total,
+                        cancelling: true,
+                    },
+                    cx,
+                );
                 self.announce("Stopping batch re-triage.", cx);
             }
             _ => {}
@@ -331,7 +405,10 @@ impl RetriageBatchModel {
 
     /// Close a finished batch or an error, and forget the rows' states.
     pub fn dismiss(&mut self, cx: &mut Context<Self>) {
-        if matches!(self.phase, RetriageBatchModelPhase::Finished(_) | RetriageBatchModelPhase::Failed(_)) {
+        if matches!(
+            self.phase,
+            RetriageBatchModelPhase::Finished(_) | RetriageBatchModelPhase::Failed(_)
+        ) {
             self.rows.clear();
             self.changed_keys.clear();
             self.set_phase(RetriageBatchModelPhase::Idle, cx);
@@ -340,7 +417,10 @@ impl RetriageBatchModel {
 
     /// The roles that failed or were not asked, to try again (through the confirmation).
     pub fn retryable(&self) -> Vec<String> {
-        let open = self.rows.iter().filter(|(_, s)| !matches!(s, RetriageRowState::Done { .. }));
+        let open = self
+            .rows
+            .iter()
+            .filter(|(_, s)| !matches!(s, RetriageRowState::Done { .. }));
         open.map(|(k, _)| k.clone()).collect()
     }
 
@@ -359,7 +439,11 @@ impl RetriageBatchModel {
         }
     }
 
-    fn begin(&mut self, next: RetriageBatchModelPhase, cx: &mut Context<Self>) -> (Arc<CancelFlag>, u64) {
+    fn begin(
+        &mut self,
+        next: RetriageBatchModelPhase,
+        cx: &mut Context<Self>,
+    ) -> (Arc<CancelFlag>, u64) {
         self.generation += 1;
         let flag = Arc::new(CancelFlag::new());
         self.flag = Some(Arc::clone(&flag));

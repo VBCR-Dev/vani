@@ -177,9 +177,8 @@ pub fn validate_json(json: &[u8]) -> Result<BankValidatorResult, BankError> {
             None,
         ));
     }
-    let raw: Value =
-        serde_json::from_slice(without_byte_order_mark(json))
-            .map_err(|_| BankError::new("bank is not valid JSON", None))?;
+    let raw: Value = serde_json::from_slice(without_byte_order_mark(json))
+        .map_err(|_| BankError::new("bank is not valid JSON", None))?;
     validate(&raw)
 }
 

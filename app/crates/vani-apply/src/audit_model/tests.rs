@@ -42,7 +42,13 @@ impl Audit {
         let (vani, defaults) = (f.vani(), settings(f));
         let timeout = std::time::Duration::from_secs(10);
         let client = move |_: &App| {
-            AuditClient::new(JobsClient::new(&vani, JobsClientOptions { timeout, ..Default::default() }))
+            AuditClient::new(JobsClient::new(
+                &vani,
+                JobsClientOptions {
+                    timeout,
+                    ..Default::default()
+                },
+            ))
         };
         Self::new(cx, |_| AuditModel::new(Rc::new(client), defaults))
     }
@@ -94,12 +100,18 @@ impl Audit {
     /// Settings are written off the UI thread.
     async fn kept(&mut self, f: &FakeVani, key: &str, value: Option<i64>) {
         let settings = settings(f);
-        self.eventually("the setting to be written", |_| settings.integer(key) == value).await;
+        self.eventually("the setting to be written", |_| {
+            settings.integer(key) == value
+        })
+        .await;
     }
 }
 
-const VANI_DEFAULTS: [i64; 3] =
-    [AuditClient::DEFAULT_DISAGREE, AuditClient::DEFAULT_NEIGHBOURS, AuditClient::DEFAULT_ENGINEERING];
+const VANI_DEFAULTS: [i64; 3] = [
+    AuditClient::DEFAULT_DISAGREE,
+    AuditClient::DEFAULT_NEIGHBOURS,
+    AuditClient::DEFAULT_ENGINEERING,
+];
 
 // MARK: The overlay quotas
 
@@ -107,10 +119,18 @@ const VANI_DEFAULTS: [i64; 3] =
 async fn the_overlays_are_on_by_default_and_left_to_vani(cx: &mut TestAppContext) {
     let f = fake();
     let mut m = Audit::over(&f, cx);
-    assert_eq!(m.quotas(), VANI_DEFAULTS, "vani's defaults until the owner sets one");
+    assert_eq!(
+        m.quotas(),
+        VANI_DEFAULTS,
+        "vani's defaults until the owner sets one"
+    );
     assert!(m.read(|m| m.chosen().is_empty()));
     m.start().await;
-    assert_eq!(f.calls()[0], DRAW, "an unset stepper sends no flag: vani's own default applies");
+    assert_eq!(
+        f.calls()[0],
+        DRAW,
+        "an unset stepper sends no flag: vani's own default applies"
+    );
 }
 
 #[gpui_kit::test]
@@ -119,22 +139,48 @@ async fn the_overlay_quotas_reach_the_draw_and_are_kept(cx: &mut TestAppContext)
     let mut m = Audit::over(&f, cx);
     m.update(|m, cx| m.set_disagree(10, cx));
     let room = m.read(AuditModel::max_neighbours);
-    assert_eq!(room, AuditClient::MAX_DISAGREE - 10, "the neighbour picks share the disagreement picks' cap");
+    assert_eq!(
+        room,
+        AuditClient::MAX_DISAGREE - 10,
+        "the neighbour picks share the disagreement picks' cap"
+    );
     m.set(10, 5, 20);
-    assert_eq!(m.read(AuditModel::max_disagree), AuditClient::MAX_DISAGREE - 5);
+    assert_eq!(
+        m.read(AuditModel::max_disagree),
+        AuditClient::MAX_DISAGREE - 5
+    );
     m.start().await;
-    assert_eq!(f.calls()[0], format!("{DRAW} --disagree=10 --yes-neighbours=5 --engineering=20"));
+    assert_eq!(
+        f.calls()[0],
+        format!("{DRAW} --disagree=10 --yes-neighbours=5 --engineering=20")
+    );
     m.kept(&f, AuditModel::ENGINEERING_KEY, Some(20)).await;
-    assert_eq!(Audit::over(&f, cx).quotas(), [10, 5, 20], "kept across launches");
+    assert_eq!(
+        Audit::over(&f, cx).quotas(),
+        [10, 5, 20],
+        "kept across launches"
+    );
 
-    for (key, value) in
-        [(AuditModel::DISAGREE_KEY, 25), (AuditModel::NEIGHBOURS_KEY, 25), (AuditModel::ENGINEERING_KEY, 999)]
-    {
+    for (key, value) in [
+        (AuditModel::DISAGREE_KEY, 25),
+        (AuditModel::NEIGHBOURS_KEY, 25),
+        (AuditModel::ENGINEERING_KEY, 999),
+    ] {
         settings(&f).set(key, Some(json!(value))).unwrap();
     }
-    let clamped = [25, AuditClient::MAX_DISAGREE - 25, AuditClient::MAX_ENGINEERING];
-    assert_eq!(Audit::over(&f, cx).quotas(), clamped, "stored values out of range are clamped");
-    settings(&f).set(AuditModel::DISAGREE_KEY, Some(json!(999))).unwrap();
+    let clamped = [
+        25,
+        AuditClient::MAX_DISAGREE - 25,
+        AuditClient::MAX_ENGINEERING,
+    ];
+    assert_eq!(
+        Audit::over(&f, cx).quotas(),
+        clamped,
+        "stored values out of range are clamped"
+    );
+    settings(&f)
+        .set(AuditModel::DISAGREE_KEY, Some(json!(999)))
+        .unwrap();
     assert_eq!(Audit::over(&f, cx).quotas()[0], AuditClient::MAX_DISAGREE);
 }
 
@@ -145,9 +191,16 @@ async fn zero_is_kept_and_sent_not_taken_for_unset(cx: &mut TestAppContext) {
     m.set(0, 0, 0);
     m.kept(&f, AuditModel::ENGINEERING_KEY, Some(0)).await;
     let mut again = Audit::over(&f, cx);
-    assert_eq!(again.quotas(), [0, 0, 0], "a stored 0 is the owner's off, not vani's default");
+    assert_eq!(
+        again.quotas(),
+        [0, 0, 0],
+        "a stored 0 is the owner's off, not vani's default"
+    );
     again.start().await;
-    assert_eq!(f.calls()[0], format!("{DRAW} --disagree=0 --yes-neighbours=0 --engineering=0"));
+    assert_eq!(
+        f.calls()[0],
+        format!("{DRAW} --disagree=0 --yes-neighbours=0 --engineering=0")
+    );
 }
 
 #[gpui_kit::test]
@@ -157,7 +210,10 @@ async fn use_vani_defaults_forgets_the_steppers(cx: &mut TestAppContext) {
     m.update(|m, cx| m.set_disagree(0, cx));
     m.update(|m, cx| m.set_engineering(12, cx));
     let chosen = m.read(|m| m.chosen().clone());
-    assert_eq!(chosen, BTreeSet::from([AuditModel::DISAGREE_KEY, AuditModel::ENGINEERING_KEY]));
+    assert_eq!(
+        chosen,
+        BTreeSet::from([AuditModel::DISAGREE_KEY, AuditModel::ENGINEERING_KEY])
+    );
     m.kept(&f, AuditModel::ENGINEERING_KEY, Some(12)).await;
     m.update(|m, cx| m.use_vani_defaults(cx));
     assert!(m.read(|m| m.chosen().is_empty()));
@@ -166,18 +222,27 @@ async fn use_vani_defaults_forgets_the_steppers(cx: &mut TestAppContext) {
     m.kept(&f, AuditModel::ENGINEERING_KEY, None).await;
     m.start().await;
     assert_eq!(f.calls()[0], DRAW);
-    assert!(Audit::over(&f, cx).read(|m| m.chosen().is_empty()), "the next launch follows vani's defaults too");
+    assert!(
+        Audit::over(&f, cx).read(|m| m.chosen().is_empty()),
+        "the next launch follows vani's defaults too"
+    );
 }
 
 #[gpui_kit::test]
 async fn a_neighbour_default_clamped_by_the_cap_is_sent(cx: &mut TestAppContext) {
     let (f, most) = (fake(), AuditClient::MAX_DISAGREE);
-    settings(&f).set(AuditModel::DISAGREE_KEY, Some(json!(most))).unwrap();
+    settings(&f)
+        .set(AuditModel::DISAGREE_KEY, Some(json!(most)))
+        .unwrap();
     let mut m = Audit::over(&f, cx);
     assert_eq!(m.quotas()[1], 0, "no room left under the shared cap");
     m.start().await;
     let sent = format!("{DRAW} --disagree={most} --yes-neighbours=0");
-    assert_eq!(f.calls()[0], sent, "left unsent, vani's default would put the two over the cap");
+    assert_eq!(
+        f.calls()[0],
+        sent,
+        "left unsent, vani's default would put the two over the cap"
+    );
 }
 
 // MARK: Answers
@@ -189,7 +254,10 @@ async fn a_maybe_waits_for_its_reason_then_writes_it(cx: &mut TestAppContext) {
     m.start().await;
     m.choose(AuditVerdict::Maybe).await;
     assert_eq!(m.pending(), Some(AuditVerdict::Maybe));
-    assert!(f.calls_to("audit answer").is_empty(), "nothing is written until the reason is given");
+    assert!(
+        f.calls_to("audit answer").is_empty(),
+        "nothing is written until the reason is given"
+    );
     assert_eq!(m.answered(), 0);
     m.choose(AuditVerdict::No).await; // a change of mind replaces the pending verdict
     assert_eq!(m.pending(), Some(AuditVerdict::No));
@@ -230,16 +298,29 @@ async fn a_failed_reasoned_write_keeps_the_verdict_pending(cx: &mut TestAppConte
     m.start().await;
     m.choose(AuditVerdict::No).await;
     m.reason(Some(AuditReason::Domain)).await;
-    assert_eq!(m.pending(), Some(AuditVerdict::No), "the owner can try again without re-choosing");
+    assert_eq!(
+        m.pending(),
+        Some(AuditVerdict::No),
+        "the owner can try again without re-choosing"
+    );
     assert_eq!(m.answered(), 0);
     assert!(m.answer_error().is_some());
 
     f.remove("answer.fail");
-    let retry = m.read(AuditModel::answer_retry).expect("it can be tried again");
+    let retry = m
+        .read(AuditModel::answer_retry)
+        .expect("it can be tried again");
     m.cx.update(|cx| retry(cx)).await;
-    assert_eq!((m.pending(), m.answered(), m.answer_error()), (None, 1, None));
+    assert_eq!(
+        (m.pending(), m.answered(), m.answer_error()),
+        (None, 1, None)
+    );
     m.cx.update(|cx| retry(cx)).await;
-    assert_eq!(m.answered(), 1, "an old Retry must not answer the next card");
+    assert_eq!(
+        m.answered(),
+        1,
+        "an old Retry must not answer the next card"
+    );
 }
 
 #[gpui_kit::test]
@@ -257,7 +338,10 @@ async fn start_draws_blind_and_shows_the_first_card(cx: &mut TestAppContext) {
     let shown = "impressions log --json --surface audit --slate 2026-w43 --section decile:1";
     assert_eq!(f.calls(), [DRAW, "jobs show --json gh:a:1", shown]);
     let sent: Value = read_json(&f.path("impressions.in"));
-    assert_eq!(sent["rows"], json!([{"key": FIRST, "position": 1, "source": "decile:1", "p_select": 0.5}]));
+    assert_eq!(
+        sent["rows"],
+        json!([{"key": FIRST, "position": 1, "source": "decile:1", "p_select": 0.5}])
+    );
 }
 
 #[gpui_kit::test]
@@ -272,7 +356,10 @@ async fn an_answer_is_written_then_the_next_card_shows(cx: &mut TestAppContext) 
     assert_eq!(f.calls_to("audit answer"), [sent]);
     m.answer(AuditVerdict::Skip).await;
     assert_eq!(m.title(), None);
-    let done = m.read(|m| m.session().map(|s| (s.is_done(), s.count(AuditVerdict::Skip))));
+    let done = m.read(|m| {
+        m.session()
+            .map(|s| (s.is_done(), s.count(AuditVerdict::Skip)))
+    });
     assert_eq!(done, Some((true, 1)));
 }
 
@@ -308,7 +395,11 @@ async fn a_draw_that_fails_is_shown_as_an_error_not_an_empty_audit(cx: &mut Test
     f.put("draw.fail", "");
     let mut m = Audit::over(&f, cx);
     m.start().await;
-    assert!(m.read(|m| m.load_error().is_some_and(|e| e.contains("labels unreadable")) && m.session().is_none()));
+    assert!(m.read(|m| {
+        m.load_error()
+            .is_some_and(|e| e.contains("labels unreadable"))
+            && m.session().is_none()
+    }));
     m.answer(AuditVerdict::Yes).await; // nothing to answer: ignored
     assert_eq!(m.answer_error(), None);
 }
@@ -329,7 +420,8 @@ async fn a_card_that_lands_after_a_newer_one_is_dropped(cx: &mut TestAppContext)
     let seen = f.calls_to("impressions log").len();
     f.put("show.slow", "");
     let late = m.update(|m, cx| m.load_card(cx));
-    m.eventually("the slow read", |_| !f.exists("show.slow")).await;
+    m.eventually("the slow read", |_| !f.exists("show.slow"))
+        .await;
     m.update(|m, cx| m.load_card(cx)).await;
     late.await;
     assert_eq!(m.title().as_deref(), Some("Title gh:a:1"));
@@ -342,8 +434,16 @@ async fn a_failed_report_of_what_was_shown_can_be_retried(cx: &mut TestAppContex
     f.put("impressions.fail", "");
     let mut m = Audit::over(&f, cx);
     m.start().await;
-    assert_eq!(m.read(|m| m.impressions_error().map(str::to_owned)).as_deref(), Some("disk full"));
-    assert_eq!(m.title().as_deref(), Some("Title gh:a:1"), "it never blocks the card");
+    assert_eq!(
+        m.read(|m| m.impressions_error().map(str::to_owned))
+            .as_deref(),
+        Some("disk full")
+    );
+    assert_eq!(
+        m.title().as_deref(),
+        Some("Title gh:a:1"),
+        "it never blocks the card"
+    );
     f.remove("impressions.fail");
     m.update(|m, cx| m.retry_impressions(cx)).await;
     assert!(m.read(|m| m.impressions_error().is_none() && m.impressions_user_error().is_none()));

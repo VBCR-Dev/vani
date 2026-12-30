@@ -80,7 +80,12 @@ impl ExclusionLists {
     /// added. Returns why the first refused line was refused, or `None`. Vani
     /// checks the whole list again when it saves, so this only spares the
     /// owner a refused save.
-    pub fn add(input: &str, list: &mut Vec<String>, cap: Option<i64>, max_bytes: Option<i64>) -> Option<String> {
+    pub fn add(
+        input: &str,
+        list: &mut Vec<String>,
+        cap: Option<i64>,
+        max_bytes: Option<i64>,
+    ) -> Option<String> {
         let mut problem = None;
         for line in input.split(is_newline) {
             let entry = line.trim();
@@ -107,14 +112,21 @@ impl ExclusionLists {
 
     /// Lowercased, with each run of whitespace one space.
     pub(crate) fn fold(s: &str) -> String {
-        s.to_lowercase().split_whitespace().collect::<Vec<_>>().join(" ")
+        s.to_lowercase()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
     }
 
     /// What the owner changed, `edited` against the `base` they started from,
     /// applied to `current`: entries they removed leave it and entries they
     /// added join it (entries compare as Vani compares them), so what someone
     /// else saved in between stays. The merge of a stale copy, never its replacement.
-    pub fn rebase(edited: &ExclusionLists, base: &ExclusionLists, current: &ExclusionLists) -> ExclusionLists {
+    pub fn rebase(
+        edited: &ExclusionLists,
+        base: &ExclusionLists,
+        current: &ExclusionLists,
+    ) -> ExclusionLists {
         let mut out = current.clone();
         for field in ExclusionListsField::ALL_CASES {
             let folds = |lists: &ExclusionLists| -> HashSet<String> {
@@ -141,7 +153,10 @@ fn is_newline(c: char) -> bool {
 
 /// A control or an invisible format character (Foundation's `controlCharacters`).
 fn is_control(c: char) -> bool {
-    matches!(c.general_category(), GeneralCategory::Control | GeneralCategory::Format)
+    matches!(
+        c.general_category(),
+        GeneralCategory::Control | GeneralCategory::Format
+    )
 }
 
 /// What `vani config exclude` replies: the saved lists and Vani's bounds.
@@ -195,7 +210,12 @@ impl ExclusionsClient {
         state_dir: Option<String>,
         timeout: Duration,
     ) -> Self {
-        Self { vani_binary: vani_binary.into(), config_path, state_dir, timeout }
+        Self {
+            vani_binary: vani_binary.into(),
+            config_path,
+            state_dir,
+            timeout,
+        }
     }
 
     pub fn load(&self) -> anyhow::Result<Exclusions> {
@@ -208,7 +228,11 @@ impl ExclusionsClient {
     /// (the one a read replied with) Vani refuses the save, returning
     /// `ExclusionsStale`, when the lists changed since; without it the save
     /// replaces whatever is there.
-    pub fn save(&self, lists: &ExclusionLists, revision: Option<&str>) -> anyhow::Result<Exclusions> {
+    pub fn save(
+        &self,
+        lists: &ExclusionLists,
+        revision: Option<&str>,
+    ) -> anyhow::Result<Exclusions> {
         let mut args = vec!["config", "exclude", "--set"];
         if let Some(revision) = revision {
             args.extend(["--revision", revision]);
@@ -229,7 +253,9 @@ impl ExclusionsClient {
             None,
         )
         .map_err(|e| match e.downcast_ref::<BankError>() {
-            Some(refusal) if refusal.code.as_deref() == Some(Self::STALE_CODE) => ExclusionsStale.into(),
+            Some(refusal) if refusal.code.as_deref() == Some(Self::STALE_CODE) => {
+                ExclusionsStale.into()
+            }
             _ => e,
         })
     }
@@ -286,7 +312,9 @@ struct ExclusionsEditorState {
 
 impl ExclusionsEditorState {
     fn unsaved(&self) -> bool {
-        self.saved.as_ref().is_some_and(|saved| saved.lists != self.lists)
+        self.saved
+            .as_ref()
+            .is_some_and(|saved| saved.lists != self.lists)
     }
 
     /// Takes the owner's edit; whether a save is to be started for it.
@@ -326,7 +354,10 @@ impl ExclusionsEditor {
         Arc::new(Self {
             client,
             on_saved,
-            state: Mutex::new(ExclusionsEditorState { on_status_announcement, ..Default::default() }),
+            state: Mutex::new(ExclusionsEditorState {
+                on_status_announcement,
+                ..Default::default()
+            }),
             settled: Condvar::new(),
         })
     }
@@ -448,10 +479,18 @@ impl ExclusionsEditor {
             return Some("nothing to exclude: the entry is empty".into());
         }
         self.edit_and_wait(|lists, saved| {
-            let cap =
-                if list == ExclusionListsField::Descriptions { saved.max_descriptions } else { saved.max_entries };
-            ExclusionLists::add(&one, lists.get_mut(list), Some(cap), Some(saved.max_entry_bytes))
-                .map(|why| format!("not excluded: {why}"))
+            let cap = if list == ExclusionListsField::Descriptions {
+                saved.max_descriptions
+            } else {
+                saved.max_entries
+            };
+            ExclusionLists::add(
+                &one,
+                lists.get_mut(list),
+                Some(cap),
+                Some(saved.max_entry_bytes),
+            )
+            .map(|why| format!("not excluded: {why}"))
         })
     }
 
@@ -463,7 +502,9 @@ impl ExclusionsEditor {
             return None;
         }
         self.edit_and_wait(|lists, _| {
-            lists.get_mut(list).retain(|e| ExclusionLists::fold(e) != target);
+            lists
+                .get_mut(list)
+                .retain(|e| ExclusionLists::fold(e) != target);
             None
         })
     }
@@ -486,8 +527,13 @@ impl ExclusionsEditor {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn wait_while(&self, busy: impl Fn(&ExclusionsEditorState) -> bool) -> MutexGuard<'_, ExclusionsEditorState> {
-        self.settled.wait_while(self.state(), |state| busy(state)).unwrap_or_else(PoisonError::into_inner)
+    fn wait_while(
+        &self,
+        busy: impl Fn(&ExclusionsEditorState) -> bool,
+    ) -> MutexGuard<'_, ExclusionsEditorState> {
+        self.settled
+            .wait_while(self.state(), |state| busy(state))
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     fn changed(&self) {
@@ -528,7 +574,9 @@ impl ExclusionsEditor {
         self.run_save(began);
         self.settled();
         let state = self.state();
-        state.unsaved().then(|| state.problem.clone().unwrap_or_else(|| "not saved".into()))
+        state
+            .unsaved()
+            .then(|| state.problem.clone().unwrap_or_else(|| "not saved".into()))
     }
 
     /// Starts the save thread when `began` (`begin_save`) says it is this caller's to start.
@@ -573,7 +621,9 @@ impl ExclusionsEditor {
                 announced = true;
                 self.announce("Saving exclusions…");
             }
-            let Err(message) = self.save_once(&sending, &base, &mut stale) else { continue };
+            let Err(message) = self.save_once(&sending, &base, &mut stale) else {
+                continue;
+            };
             let refused = {
                 let mut state = self.state();
                 state.problem = Some(message.clone());
@@ -597,7 +647,12 @@ impl ExclusionsEditor {
     /// (`ExclusionsStale`) it reads again and applies the owner's changes to what is there now,
     /// for the next save to send, so an exclusion added elsewhere is never replaced by this copy.
     /// The error is what to tell the owner.
-    fn save_once(&self, sending: &ExclusionLists, base: &Exclusions, stale: &mut u32) -> Result<(), String> {
+    fn save_once(
+        &self,
+        sending: &ExclusionLists,
+        base: &Exclusions,
+        stale: &mut u32,
+    ) -> Result<(), String> {
         let client = (self.client)();
         match client.save(sending, base.revision.as_deref()) {
             Ok(saved) => {
@@ -628,7 +683,8 @@ impl ExclusionsEditor {
                     );
                 }
                 let read = client.load().map_err(|e| e.to_string())?;
-                let notice = "The exclusions were changed elsewhere; your edit was merged with them.";
+                let notice =
+                    "The exclusions were changed elsewhere; your edit was merged with them.";
                 {
                     let mut state = self.state();
                     state.lists = ExclusionLists::rebase(&state.lists, &base.lists, &read.lists);

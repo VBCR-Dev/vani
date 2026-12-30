@@ -19,20 +19,22 @@ use gpui_kit::component::popover::Popover;
 use gpui_kit::component::resizable::{h_resizable, resizable_panel};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, ElementExt as _, Icon, Sizable as _, WindowExt as _, h_flex, v_flex,
+    ActiveTheme as _, Disableable as _, ElementExt as _, Icon, Sizable as _, WindowExt as _,
+    h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Anchor, AnyElement, App, AppContext as _, Context, Entity, FontWeight, HighlightStyle, InteractiveElement as _,
-    IntoElement, Keystroke, ParentElement as _, Render, ScrollHandle, SharedString, StatefulInteractiveElement as _,
-    Styled as _, StyledText, Subscription, WeakEntity, Window, div, point, px, relative,
+    Anchor, AnyElement, App, AppContext as _, Context, Entity, FontWeight, HighlightStyle,
+    InteractiveElement as _, IntoElement, Keystroke, ParentElement as _, Render, ScrollHandle,
+    SharedString, StatefulInteractiveElement as _, Styled as _, StyledText, Subscription,
+    WeakEntity, Window, div, point, px, relative,
 };
 use vani_kit::bank_store::atomic_write;
 use vani_kit::resume_card::ResumeUseAction;
 use vani_kit::resume_edit::{
     self, ResumeDraft, ResumeDraftBulletRow, ResumeDraftEntryRow, ResumeDraftIssue,
-    ResumeDraftIssueTarget as IssueTarget, ResumeDraftKind, ResumeDraftPlace as Place, ResumeDraftSection,
-    ResumeOverrideField, ResumePoolBullet,
+    ResumeDraftIssueTarget as IssueTarget, ResumeDraftKind, ResumeDraftPlace as Place,
+    ResumeDraftSection, ResumeOverrideField, ResumePoolBullet,
 };
 use vani_kit::resume_studio::{ResumeFailure, ResumeStudioClientTimeouts, ResumeVersion};
 use vani_kit::resume_studio_words::{self as words, ResumeCheckLevel};
@@ -40,15 +42,15 @@ use vani_kit::resume_versions::ORPHAN_WORDS;
 
 use crate::AppModels;
 use crate::accessibility_controls::{
-    AccessibleIconButton, AccessibleLabeledField, AccessibleSpinner, AccessibleStatusBadge, AccessibleStatusTone,
-    FieldAxis, ReorderControlPair, heading,
+    AccessibleIconButton, AccessibleLabeledField, AccessibleSpinner, AccessibleStatusBadge,
+    AccessibleStatusTone, FieldAxis, ReorderControlPair, heading,
 };
 use crate::external;
 use crate::model_work::{Completion, SavePanel, blocking, run};
 use crate::responsive_layout::{close_sheet, is_sheet_open, open_sheet, wrap_layout};
 use crate::resume_phase_view::{
-    ResumePhaseView, chip, chip_with_help, group, help_tooltip, line, note, plain_button, progress_line, toned_line,
-    toned_note, warning_line,
+    ResumePhaseView, chip, chip_with_help, group, help_tooltip, line, note, plain_button,
+    progress_line, toned_line, toned_note, warning_line,
 };
 use crate::resume_studio_editor::{
     ResumeStudioEditor, ResumeStudioEditorLoading as Loading, ResumeStudioEditorPending as Pending,
@@ -102,16 +104,21 @@ impl ResumeStudioWindow {
         let editor = cx.new(|_| ResumeStudioEditor::new(key.to_string(), resume, None));
         let mut this = Self::over(editor, window, cx);
         // The posting may not be known yet: the Jobs list names it once it has loaded.
-        this._kept.push(cx.observe_in(&jobs, window, |this, _, window, cx| {
-            this.retitle(window, cx);
-            cx.notify();
-        }));
+        this._kept
+            .push(cx.observe_in(&jobs, window, |this, _, window, cx| {
+                this.retitle(window, cx);
+                cx.notify();
+            }));
         drop(this.editor.update(cx, |e, cx| e.open(cx)));
         this
     }
 
     /// The window on an editor that something else opens.
-    pub(crate) fn over(editor: Entity<ResumeStudioEditor>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub(crate) fn over(
+        editor: Entity<ResumeStudioEditor>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let key = SharedString::from(editor.read(cx).key().to_owned());
         let resume = editor.read(cx).resume().clone();
         let unsaved = editor.downgrade();
@@ -119,7 +126,11 @@ impl ResumeStudioWindow {
         StudioWindows::register(&key, is_unsaved, cx);
         let asked = editor.downgrade();
         // An editor that is gone has nothing to lose.
-        let may_close = move |cx: &mut App| asked.update(cx, |e, cx| e.request_close(cx)).unwrap_or(true);
+        let may_close = move |cx: &mut App| {
+            asked
+                .update(cx, |e, cx| e.request_close(cx))
+                .unwrap_or(true)
+        };
         StudioWindows::guard(&key, window, may_close.clone(), cx);
         let keyed = may_close.clone();
         window.on_window_should_close(cx, move |_, cx| may_close(cx));
@@ -140,8 +151,12 @@ impl ResumeStudioWindow {
             )
         });
         let kept = vec![
-            cx.observe_in(&editor, window, |this, _, window, cx| this.follow(window, cx)),
-            cx.observe_in(&resume, window, |this, resume, _, cx| this.follow_step(&resume, cx)),
+            cx.observe_in(&editor, window, |this, _, window, cx| {
+                this.follow(window, cx)
+            }),
+            cx.observe_in(&resume, window, |this, resume, _, cx| {
+                this.follow_step(&resume, cx)
+            }),
             cx.on_release(|this, cx| this.editor.update(cx, ResumeStudioEditor::shutdown)),
         ];
         let outline = cx.new(|cx| ResumeOutline::new(editor.clone(), cx));
@@ -219,7 +234,12 @@ impl ResumeStudioWindow {
 }
 
 /// "Discard edits" or "Keep editing", for what would replace the draft. Escape keeps it.
-fn ask(pending: Pending, editor: &Entity<ResumeStudioEditor>, window: &mut Window, cx: &mut App) -> DialogId {
+fn ask(
+    pending: Pending,
+    editor: &Entity<ResumeStudioEditor>,
+    window: &mut Window,
+    cx: &mut App,
+) -> DialogId {
     let title = match pending {
         Pending::Close => "Close this window and discard your edits?".to_owned(),
         Pending::Reset => "Start over from your base selection and discard your edits?".to_owned(),
@@ -305,7 +325,11 @@ impl Render for ResumeStudioWindow {
 impl ResumeStudioWindow {
     fn top_bar(&self, cx: &App) -> impl IntoElement + use<> {
         let e = self.editor.read(cx);
-        let command = |id: &'static str, icon: IconName, label: &'static str, blocked: Option<String>, help: &str| {
+        let command = |id: &'static str,
+                       icon: IconName,
+                       label: &'static str,
+                       blocked: Option<String>,
+                       help: &str| {
             Button::new(id)
                 .outline()
                 .small()
@@ -315,8 +339,11 @@ impl ResumeStudioWindow {
                 .tooltip(blocked.unwrap_or_else(|| help.to_owned()))
         };
         let is_stoppable = matches!(e.step(), Some(Step::Previewing | Step::Fitting { .. }));
-        let use_label =
-            if matches!(e.use_action(), ResumeUseAction::InUse { .. }) { "In use" } else { "Use for this job" };
+        let use_label = if matches!(e.use_action(), ResumeUseAction::InUse { .. }) {
+            "In use"
+        } else {
+            "Use for this job"
+        };
         let redraft_help = format!(
             "Ask {} to pick again from this version: the whole page or one part of it, with sections kept and a one-line \
              instruction. The cost is shown first; nothing is spent until you confirm.",
@@ -420,9 +447,17 @@ impl ResumeStudioWindow {
 
     fn version_picker(&self, cx: &App) -> AnyElement {
         let e = self.editor.read(cx);
-        let versions: Vec<(i64, String)> = e.versions().iter().map(|v| (v.version, version_label(v))).collect();
+        let versions: Vec<(i64, String)> = e
+            .versions()
+            .iter()
+            .map(|v| (v.version, version_label(v)))
+            .collect();
         if versions.is_empty() {
-            let said = if *e.loading() == Loading::Loading { "Loading…" } else { "No version yet" };
+            let said = if *e.loading() == Loading::Loading {
+                "Loading…"
+            } else {
+                "No version yet"
+            };
             return Label::new(said)
                 .id("studio.versions.none.title")
                 .flex_shrink_0()
@@ -431,7 +466,10 @@ impl ResumeStudioWindow {
                 .into_any_element();
         }
         let shown = e.shown_version();
-        let current = versions.iter().find(|(v, _)| Some(*v) == shown).map_or_else(String::new, |(_, l)| l.clone());
+        let current = versions
+            .iter()
+            .find(|(v, _)| Some(*v) == shown)
+            .map_or_else(String::new, |(_, l)| l.clone());
         let editor = self.editor.clone();
         div()
             .max_w(px(360.))
@@ -446,13 +484,17 @@ impl ResumeStudioWindow {
                     .disabled(e.step().is_some())
                     .tooltip("Switch to another saved version. Unsaved edits ask first.")
                     .dropdown_menu(move |menu, _, _| {
-                        versions.iter().fold(menu.scrollable(true).max_h(px(420.)), |menu, (version, label)| {
-                            let (editor, version) = (editor.clone(), *version);
-                            let item = PopupMenuItem::new(label.clone()).checked(Some(version) == shown);
-                            menu.item(item.on_click(move |_, _, cx| {
-                                drop(editor.update(cx, |e, cx| e.request_switch(version, cx)));
-                            }))
-                        })
+                        versions.iter().fold(
+                            menu.scrollable(true).max_h(px(420.)),
+                            |menu, (version, label)| {
+                                let (editor, version) = (editor.clone(), *version);
+                                let item = PopupMenuItem::new(label.clone())
+                                    .checked(Some(version) == shown);
+                                menu.item(item.on_click(move |_, _, cx| {
+                                    drop(editor.update(cx, |e, cx| e.request_switch(version, cx)));
+                                }))
+                            },
+                        )
                     }),
             )
             .into_any_element()
@@ -461,8 +503,18 @@ impl ResumeStudioWindow {
     fn chips(&self, cx: &App) -> impl IntoElement + use<> {
         let e = self.editor.read(cx);
         let eligibility = e.eligibility_word().map(|word| {
-            let help = [Some(word.long), e.eligibility_detail()].into_iter().flatten().collect::<Vec<_>>().join(" ");
-            chip_with_help("studio.chip.eligibility", word.short, level_tone(word.level), help, cx)
+            let help = [Some(word.long), e.eligibility_detail()]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(" ");
+            chip_with_help(
+                "studio.chip.eligibility",
+                word.short,
+                level_tone(word.level),
+                help,
+                cx,
+            )
         });
         let notes = e.version().map_or_else(String::new, |v| v.notes.join("\n"));
         wrap_layout(6.)
@@ -491,7 +543,11 @@ impl ResumeStudioWindow {
 }
 
 fn version_label(v: &ResumeVersion) -> String {
-    let mut parts = vec![format!("v{}", v.version), words::source(Some(&v.source)), words::pages_phrase(v.pages)];
+    let mut parts = vec![
+        format!("v{}", v.version),
+        words::source(Some(&v.source)),
+        words::pages_phrase(v.pages),
+    ];
     if v.current {
         parts.push("current".into());
     }
@@ -525,14 +581,27 @@ impl ResumeStudioWindow {
             said.extend(self.failure(failure, false, cx));
         }
         if let Some(notice) = e.notice() {
-            let line = line(IconName::FileCheck, SemanticTone::Healthy, notice.to_owned(), cx);
-            said.push(group("studio.notice").font_callout().child(line).into_any_element());
+            let line = line(
+                IconName::FileCheck,
+                SemanticTone::Healthy,
+                notice.to_owned(),
+                cx,
+            );
+            said.push(
+                group("studio.notice")
+                    .font_callout()
+                    .child(line)
+                    .into_any_element(),
+            );
         }
         said.extend(e.warnings().into_iter().map(|w| {
-            toned_line(IconName::TriangleAlert, SemanticTone::Warning, w, cx).font_callout().into_any_element()
+            toned_line(IconName::TriangleAlert, SemanticTone::Warning, w, cx)
+                .font_callout()
+                .into_any_element()
         }));
         if let Some(edit_note) = e.edit_note() {
-            let line = toned_note(edit_note.to_owned(), SemanticTone::Warning, cx).id("studio.editNote");
+            let line =
+                toned_note(edit_note.to_owned(), SemanticTone::Warning, cx).id("studio.editNote");
             said.push(line.into_any_element());
         }
         (!said.is_empty()).then(|| {
@@ -544,7 +613,14 @@ impl ResumeStudioWindow {
                 .flex_shrink_0()
                 .max_h(relative(0.32))
                 .overflow_y_scroll()
-                .child(v_flex().w_full().gap(px(6.)).px(px(14.)).py_2().children(said))
+                .child(
+                    v_flex()
+                        .w_full()
+                        .gap(px(6.))
+                        .px(px(14.))
+                        .py_2()
+                        .children(said),
+                )
                 .into_any_element()
         })
     }
@@ -562,7 +638,10 @@ impl ResumeStudioWindow {
             group("studio.error")
                 .gap_1()
                 .child(warning_line(text.message, cx))
-                .children(text.cost_note.map(|cost| Label::new(cost).min_w_0().font_caption()))
+                .children(
+                    text.cost_note
+                        .map(|cost| Label::new(cost).min_w_0().font_caption()),
+                )
                 .child(h_flex().child(button))
                 .into_any_element(),
         )
@@ -571,13 +650,17 @@ impl ResumeStudioWindow {
 
 fn step_line(step: Step, cx: &App) -> impl IntoElement + use<> {
     let minutes = ResumeStudioClientTimeouts::STANDARD.render_fit.as_secs() / 60;
-    let fit_detail = format!("This can take up to {minutes} minutes. Your draft is kept if you stop.");
+    let fit_detail =
+        format!("This can take up to {minutes} minutes. Your draft is kept if you stop.");
     let (title, detail) = match step {
         Step::Loading => (
             "Asking Vani about this job's resumes…",
             "This checks every version against your knowledge base and can take up to a minute.",
         ),
-        Step::Previewing => ("Drawing your draft…", "Nothing is saved and nothing is spent."),
+        Step::Previewing => (
+            "Drawing your draft…",
+            "Nothing is saved and nothing is spent.",
+        ),
         Step::Fitting { cancelling: true } => ("Stopping…", &*fit_detail),
         Step::Fitting { cancelling: false } => ("Fitting the page in Chrome…", &*fit_detail),
     };
@@ -609,7 +692,12 @@ impl Render for DragPreview {
             .border_color(cx.theme().drag_border)
             .shadow_md()
             .font_callout()
-            .child(Label::new(self.0.clone()).whitespace_nowrap().overflow_hidden().text_ellipsis())
+            .child(
+                Label::new(self.0.clone())
+                    .whitespace_nowrap()
+                    .overflow_hidden()
+                    .text_ellipsis(),
+            )
     }
 }
 
@@ -665,7 +753,12 @@ impl ResumeOutline {
         issue_lines(&self.editor.read(cx).issues_for(target), cx)
     }
 
-    fn section(&mut self, section: &ResumeDraftSection, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn section(
+        &mut self,
+        section: &ResumeDraftSection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let e = self.editor.read(cx);
         let title = &section.title;
         let id = |what: &str| SharedString::from(format!("studio.section.{what}.{title}"));
@@ -696,14 +789,20 @@ impl ResumeOutline {
         });
         let add = match section.kind {
             ResumeDraftKind::Entries => self.add_entry_menu(title, cx).into_any_element(),
-            ResumeDraftKind::Bullets => self.swap_button(&place, "Add bullet", cx).into_any_element(),
+            ResumeDraftKind::Bullets => self
+                .swap_button(&place, "Add bullet", cx)
+                .into_any_element(),
         };
         let issues = self.issues(&IssueTarget::Section(title.clone()), cx);
         let content: Vec<AnyElement> = match section.kind {
-            ResumeDraftKind::Bullets => vec![self.groups(&place, &section.bullets, cx).into_any_element()],
-            ResumeDraftKind::Entries => {
-                section.entries.iter().map(|entry| self.entry(entry, window, cx).into_any_element()).collect()
+            ResumeDraftKind::Bullets => {
+                vec![self.groups(&place, &section.bullets, cx).into_any_element()]
             }
+            ResumeDraftKind::Entries => section
+                .entries
+                .iter()
+                .map(|entry| self.entry(entry, window, cx).into_any_element())
+                .collect(),
         };
         v_flex()
             .w_full()
@@ -726,7 +825,11 @@ impl ResumeOutline {
                                     .text_ellipsis(),
                             )
                             .when(section.is_empty(), |this| {
-                                this.child(note("not on the page", cx).flex_shrink_0().whitespace_nowrap())
+                                this.child(
+                                    note("not on the page", cx)
+                                        .flex_shrink_0()
+                                        .whitespace_nowrap(),
+                                )
                             }),
                     )
                     .children(reorder)
@@ -743,7 +846,10 @@ impl ResumeOutline {
             .addable_entries(section)
             .into_iter()
             .map(|entry| {
-                let parts: Vec<&str> = [&*entry.title, &*entry.org].into_iter().filter(|s| !s.is_empty()).collect();
+                let parts: Vec<&str> = [&*entry.title, &*entry.org]
+                    .into_iter()
+                    .filter(|s| !s.is_empty())
+                    .collect();
                 (parts.join(" · "), entry.id.clone())
             })
             .collect();
@@ -761,12 +867,15 @@ impl ResumeOutline {
             .disabled(addable.is_empty() || !e.can_edit())
             .tooltip(help)
             .dropdown_menu(move |menu, _, _| {
-                addable.iter().fold(menu.scrollable(true).max_h(px(320.)), |menu, (label, id)| {
-                    let (editor, id, section) = (editor.clone(), id.clone(), section.clone());
-                    menu.item(PopupMenuItem::new(label.clone()).on_click(move |_, _, cx| {
-                        editor.update(cx, |e, cx| e.add_entry(&id, &section, cx));
-                    }))
-                })
+                addable.iter().fold(
+                    menu.scrollable(true).max_h(px(320.)),
+                    |menu, (label, id)| {
+                        let (editor, id, section) = (editor.clone(), id.clone(), section.clone());
+                        menu.item(PopupMenuItem::new(label.clone()).on_click(move |_, _, cx| {
+                            editor.update(cx, |e, cx| e.add_entry(&id, &section, cx));
+                        }))
+                    },
+                )
             })
     }
 
@@ -781,14 +890,20 @@ impl ResumeOutline {
         let named = |what: &str| SharedString::from(format!("studio.{what}.{id}"));
         let pool = e.pool().and_then(|p| p.entry(id));
         let said = |own: &str, known: Option<&str>| {
-            if own.is_empty() { known.unwrap_or_default().to_owned() } else { own.to_owned() }
+            if own.is_empty() {
+                known.unwrap_or_default().to_owned()
+            } else {
+                own.to_owned()
+            }
         };
         let title = said(&entry.overrides.title, Some(pool.map_or(id, |p| &p.title)));
-        let sub: Vec<String> =
-            [said(&entry.overrides.org, pool.map(|p| &*p.org)), said(&entry.overrides.dates, pool.map(|p| &*p.dates))]
-                .into_iter()
-                .filter(|s| !s.is_empty())
-                .collect();
+        let sub: Vec<String> = [
+            said(&entry.overrides.org, pool.map(|p| &*p.org)),
+            said(&entry.overrides.dates, pool.map(|p| &*p.dates)),
+        ]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect();
         let issues = e.issues_for(&IssueTarget::Entry(id.clone()));
         let is_blocked = issues.iter().any(|i| i.blocking);
         let shows_overrides = self.overrides_open.contains(id) || !entry.overrides.is_empty();
@@ -846,22 +961,37 @@ impl ResumeOutline {
                             .text_ellipsis(),
                     )
                     .when(!sub.is_empty(), |this| {
-                        this.child(note(sub.join(" · "), cx).whitespace_nowrap().overflow_hidden().text_ellipsis())
+                        this.child(
+                            note(sub.join(" · "), cx)
+                                .whitespace_nowrap()
+                                .overflow_hidden()
+                                .text_ellipsis(),
+                        )
                     }),
             )
             .when(is_blocked, |this| {
                 this.child(
-                    AccessibleStatusBadge::new(named("entry.blocking"), "Blocking", AccessibleStatusTone::Error)
-                        .icon(IconName::CircleAlert),
+                    AccessibleStatusBadge::new(
+                        named("entry.blocking"),
+                        "Blocking",
+                        AccessibleStatusTone::Error,
+                    )
+                    .icon(IconName::CircleAlert),
                 )
             })
             .child(controls);
-        let overrides = shows_overrides.then(|| self.overrides(entry, can_edit, window, cx).into_any_element());
+        let overrides = shows_overrides.then(|| {
+            self.overrides(entry, can_edit, window, cx)
+                .into_any_element()
+        });
         let groups = self.groups(&place, &entry.bullets, cx);
         group(named("entry"))
             .gap(px(6.))
             .card_style_with(10., 8., cx)
-            .when(is_blocked, |this| this.border_2().border_color(AccessibleStatusTone::Error.border_color(cx)))
+            .when(is_blocked, |this| {
+                this.border_2()
+                    .border_color(AccessibleStatusTone::Error.border_color(cx))
+            })
             .child(header)
             .children(issue_lines(&issues, cx))
             .children(overrides)
@@ -881,8 +1011,15 @@ impl ResumeOutline {
             .into_iter()
             .map(|field| {
                 let input = self.input(entry, field, window, cx);
-                let target = IssueTarget::Override { entry: entry.id.clone(), field };
-                let id = SharedString::from(format!("studio.override.{}.{}", entry.id, field.raw_value()));
+                let target = IssueTarget::Override {
+                    entry: entry.id.clone(),
+                    field,
+                };
+                let id = SharedString::from(format!(
+                    "studio.override.{}.{}",
+                    entry.id,
+                    field.raw_value()
+                ));
                 v_flex()
                     .w_full()
                     .gap(px(1.))
@@ -920,7 +1057,9 @@ impl ResumeOutline {
             if kept.known != value {
                 kept.known = value.to_owned();
                 if input.read(cx).value() != value {
-                    input.update(cx, |input, cx| input.set_value(value.to_owned(), window, cx));
+                    input.update(cx, |input, cx| {
+                        input.set_value(value.to_owned(), window, cx)
+                    });
                 }
             }
             return input;
@@ -933,7 +1072,9 @@ impl ResumeOutline {
             ResumeOverrideField::Stack | ResumeOverrideField::Lead => None,
         };
         let input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(prompt.unwrap_or_default()).default_value(value.to_owned())
+            InputState::new(window, cx)
+                .placeholder(prompt.unwrap_or_default())
+                .default_value(value.to_owned())
         });
         let typed = cx.subscribe(&input, {
             let id = entry.id.clone();
@@ -942,7 +1083,10 @@ impl ResumeOutline {
                     let text = input.read(cx).value().to_string();
                     this.editor.update(cx, |e, cx| {
                         // The draft's own text put in the field is no edit of the owner's.
-                        let known = e.draft().and_then(|d| d.entry(&id)).map(|row| row.overrides.get(field));
+                        let known = e
+                            .draft()
+                            .and_then(|d| d.entry(&id))
+                            .map(|row| row.overrides.get(field));
                         if known.is_some_and(|known| known != text) {
                             e.set_override(field, &text, &id, cx);
                         }
@@ -951,7 +1095,14 @@ impl ResumeOutline {
             }
         });
         let known = value.to_owned();
-        self.inputs.insert(key, OverrideInput { input: input.clone(), known, _typed: typed });
+        self.inputs.insert(
+            key,
+            OverrideInput {
+                input: input.clone(),
+                known,
+                _typed: typed,
+            },
+        );
         input
     }
 
@@ -964,10 +1115,16 @@ impl ResumeOutline {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let none = HashMap::new();
-        let groups = ResumeDraft::groups(rows, self.editor.read(cx).pool().map_or(&none, |p| &p.follows));
+        let groups = ResumeDraft::groups(
+            rows,
+            self.editor.read(cx).pool().map_or(&none, |p| &p.follows),
+        );
         let count = groups.len();
         v_flex().w_full().gap_1().children(
-            groups.into_iter().enumerate().map(|(index, range)| self.group(place, rows, index, count, range, cx)),
+            groups
+                .into_iter()
+                .enumerate()
+                .map(|(index, range)| self.group(place, rows, index, count, range, cx)),
         )
     }
 
@@ -992,11 +1149,23 @@ impl ResumeOutline {
         };
         let moves = |to: usize| {
             let place = place.clone();
-            on_editor(&self.editor, move |e, cx| e.move_group(&place, index, to, cx))
+            on_editor(&self.editor, move |e, cx| {
+                e.move_group(&place, index, to, cx)
+            })
         };
-        let first = rows.get(range.start).map(|row| row.id.as_str()).unwrap_or_default();
-        let text = e.pool().and_then(|p| p.bullet(first, place)).map_or(first, |b| &b.text);
-        let dragged = DraggedGroup { place: place.clone(), index, text: text.to_owned().into() };
+        let first = rows
+            .get(range.start)
+            .map(|row| row.id.as_str())
+            .unwrap_or_default();
+        let text = e
+            .pool()
+            .and_then(|p| p.bullet(first, place))
+            .map_or(first, |b| &b.text);
+        let dragged = DraggedGroup {
+            place: place.clone(),
+            index,
+            text: text.to_owned().into(),
+        };
         let (can_place, dropped_place) = (place.clone(), place.clone());
         let dropped = self.editor.clone();
         let hover = SemanticTone::Accent.surface_fill(cx);
@@ -1018,16 +1187,27 @@ impl ResumeOutline {
                 })
             })
             .can_drop(move |value, _, _| {
-                value.downcast_ref::<DraggedGroup>().is_some_and(|d| d.place == can_place && d.index != index)
+                value
+                    .downcast_ref::<DraggedGroup>()
+                    .is_some_and(|d| d.place == can_place && d.index != index)
             })
             .drag_over::<DraggedGroup>(move |style, _, _, _| style.bg(hover))
             .on_drop(move |dragged: &DraggedGroup, _, cx| {
-                let to = if dragged.index < index { index + 1 } else { index };
-                dropped.update(cx, |e, cx| e.move_group(&dropped_place, dragged.index, to, cx));
+                let to = if dragged.index < index {
+                    index + 1
+                } else {
+                    index
+                };
+                dropped.update(cx, |e, cx| {
+                    e.move_group(&dropped_place, dragged.index, to, cx)
+                });
             })
             .child(
                 v_flex().flex_1().min_w_0().gap(px(2.)).children(
-                    rows[range].iter().enumerate().map(|(offset, row)| self.bullet(place, row, offset > 0, cx)),
+                    rows[range]
+                        .iter()
+                        .enumerate()
+                        .map(|(offset, row)| self.bullet(place, row, offset > 0, cx)),
                 ),
             )
             .child(reorder_pair(
@@ -1036,8 +1216,16 @@ impl ResumeOutline {
                 (up, down),
                 can_edit,
                 (
-                    if up { "Move this bullet group up." } else { "This bullet group is already first." },
-                    if down { "Move this bullet group down." } else { "This bullet group is already last." },
+                    if up {
+                        "Move this bullet group up."
+                    } else {
+                        "This bullet group is already first."
+                    },
+                    if down {
+                        "Move this bullet group down."
+                    } else {
+                        "This bullet group is already last."
+                    },
                 ),
                 moves(index.saturating_sub(1)),
                 moves(index + 2),
@@ -1045,22 +1233,31 @@ impl ResumeOutline {
             .context_menu(move |menu, _, _| {
                 let item = |label: &'static str, to: usize, enabled: bool| {
                     let (editor, place) = (menu_editor.clone(), menu_place.clone());
-                    PopupMenuItem::new(label).disabled(!enabled).on_click(move |_, _, cx| {
-                        editor.update(cx, |e, cx| e.move_group(&place, index, to, cx));
-                    })
+                    PopupMenuItem::new(label)
+                        .disabled(!enabled)
+                        .on_click(move |_, _, cx| {
+                            editor.update(cx, |e, cx| e.move_group(&place, index, to, cx));
+                        })
                 };
-                menu.item(item("Move up", index.saturating_sub(1), can_edit && up)).item(item(
-                    "Move down",
-                    index + 2,
-                    can_edit && down,
-                ))
+                menu.item(item("Move up", index.saturating_sub(1), can_edit && up))
+                    .item(item("Move down", index + 2, can_edit && down))
             })
             .into_any_element()
     }
 
-    fn bullet(&self, place: &Place, row: &ResumeDraftBulletRow, attached: bool, cx: &App) -> impl IntoElement + use<> {
+    fn bullet(
+        &self,
+        place: &Place,
+        row: &ResumeDraftBulletRow,
+        attached: bool,
+        cx: &App,
+    ) -> impl IntoElement + use<> {
         let e = self.editor.read(cx);
-        let text = e.pool().and_then(|p| p.bullet(&row.id, place)).map_or(&*row.id, |b| &b.text).to_owned();
+        let text = e
+            .pool()
+            .and_then(|p| p.bullet(&row.id, place))
+            .map_or(&*row.id, |b| &b.text)
+            .to_owned();
         let is_selected = e.selected_bullet() == Some(&*row.id);
         let named = |what: &str| SharedString::from(format!("studio.{what}.{}", row.id));
         let include = {
@@ -1086,7 +1283,12 @@ impl ResumeOutline {
                 .id(named("bullet.lines"))
                 .flex_shrink_0()
                 .tooltip(move |window, cx| help_tooltip(help, window, cx))
-                .child(Label::new(said).whitespace_nowrap().font_caption2().text_secondary(cx))
+                .child(
+                    Label::new(said)
+                        .whitespace_nowrap()
+                        .font_caption2()
+                        .text_secondary(cx),
+                )
         });
         let orphan = (row.included && e.orphan_bullets().contains(&row.id)).then(|| {
             let help = "rkb's fit report names this bullet: its last line is a single word. The wording is reviewed \
@@ -1103,7 +1305,9 @@ impl ResumeOutline {
             .w_full()
             .gap(px(2.))
             .rounded(px(5.))
-            .when(is_selected, |this| this.px_1().bg(SemanticTone::Accent.surface_fill(cx)))
+            .when(is_selected, |this| {
+                this.px_1().bg(SemanticTone::Accent.surface_fill(cx))
+            })
             .child(
                 h_flex()
                     .w_full()
@@ -1157,7 +1361,12 @@ impl ResumeOutline {
 
     /// "Swap" on an entry (or "Add bullet" on the summary): the pool's bullets that are not on the page for this place,
     /// each with the posting's keywords it holds, and a way to put it on the page or in another's place.
-    fn swap_button(&self, place: &Place, title: &'static str, cx: &App) -> impl IntoElement + use<> {
+    fn swap_button(
+        &self,
+        place: &Place,
+        title: &'static str,
+        cx: &App,
+    ) -> impl IntoElement + use<> {
         let id = SharedString::from(format!("studio.swap.{}", place_name(place)));
         let can_edit = self.editor.read(cx).can_edit();
         let button = Button::new(id.clone()).ghost().small().label(title).disabled(!can_edit).tooltip(
@@ -1174,7 +1383,9 @@ impl ResumeOutline {
                 let _ = toggled.update(cx, |this, cx| this.open_swap(place, cx));
             })
             .content(move |_, _, cx| {
-                let choices = shown.upgrade().map(|this| this.read(cx).swap_choices(&place, cx));
+                let choices = shown
+                    .upgrade()
+                    .map(|this| this.read(cx).swap_choices(&place, cx));
                 div().w(px(440.)).max_w_full().children(choices)
             })
     }
@@ -1197,7 +1408,9 @@ impl ResumeOutline {
             .iter()
             .filter(|row| row.included && pool.is_some_and(|p| !p.follows.contains_key(&row.id)))
             .map(|row| {
-                let text = pool.and_then(|p| p.bullet(&row.id, place)).map_or(&*row.id, |b| &b.text);
+                let text = pool
+                    .and_then(|p| p.bullet(&row.id, place))
+                    .map_or(&*row.id, |b| &b.text);
                 (row.id.clone(), text.chars().take(60).collect())
             })
             .collect();
@@ -1212,7 +1425,10 @@ impl ResumeOutline {
         } else {
             let rows: Vec<AnyElement> = candidates
                 .iter()
-                .map(|(bullet, hits)| self.candidate(place, bullet, hits, &terms, &current, cx).into_any_element())
+                .map(|(bullet, hits)| {
+                    self.candidate(place, bullet, hits, &terms, &current, cx)
+                        .into_any_element()
+                })
                 .collect();
             div()
                 .id("studio.swap.scroll")
@@ -1254,28 +1470,37 @@ impl ResumeOutline {
         let replace = can_replace.then(|| {
             let (me, id) = (self.me.clone(), id.clone());
             // The choices open under the row: a menu over this popover would count as a click outside it.
-            plain_button(named("replace"), "Replace…", "Put it in the place of a bullet that is on the page.").on_click(
-                move |_, _, cx| {
-                    let id = id.clone();
-                    let _ = me.update(cx, |this, cx| {
-                        this.replacing = (this.replacing.as_deref() != Some(&id)).then_some(id);
-                        cx.notify();
-                    });
-                },
+            plain_button(
+                named("replace"),
+                "Replace…",
+                "Put it in the place of a bullet that is on the page.",
             )
+            .on_click(move |_, _, cx| {
+                let id = id.clone();
+                let _ = me.update(cx, |this, cx| {
+                    this.replacing = (this.replacing.as_deref() != Some(&id)).then_some(id);
+                    cx.notify();
+                });
+            })
         });
         let choices = (can_replace && is_replacing).then(|| {
-            v_flex().w_full().gap_1().child(note("In the place of:", cx)).children(current.iter().map(|(old, text)| {
-                let (from, to, place) = (old.clone(), id.clone(), place.clone());
-                let swap = act(Rc::new(move |e, cx| e.swap_bullet(&from, &to, &place, cx)));
-                Button::new(SharedString::from(format!("studio.swap.replace.{id}.{old}")))
+            v_flex()
+                .w_full()
+                .gap_1()
+                .child(note("In the place of:", cx))
+                .children(current.iter().map(|(old, text)| {
+                    let (from, to, place) = (old.clone(), id.clone(), place.clone());
+                    let swap = act(Rc::new(move |e, cx| e.swap_bullet(&from, &to, &place, cx)));
+                    Button::new(SharedString::from(format!(
+                        "studio.swap.replace.{id}.{old}"
+                    )))
                     .ghost()
                     .small()
                     .w_full()
                     .justify_start()
                     .label(text.clone())
                     .on_click(swap)
-            }))
+                }))
         });
         v_flex()
             .w_full()
@@ -1289,7 +1514,11 @@ impl ResumeOutline {
                         this.child(toned_note(hits.join(", "), SemanticTone::Warning, cx))
                     }))
                     .when(bullet.follows.is_some(), |this| {
-                        this.child(Label::new("continues another bullet").font_caption2().text_secondary(cx))
+                        this.child(
+                            Label::new("continues another bullet")
+                                .font_caption2()
+                                .text_secondary(cx),
+                        )
                     })
                     .child(plain_button(named("add"), "Add", "").on_click(add))
                     .children(replace),
@@ -1304,14 +1533,24 @@ impl Render for ResumeOutline {
         let e = self.editor.read(cx);
         let content: Vec<AnyElement> = if let Some(draft) = e.draft() {
             let sections = draft.sections.clone();
-            self.inputs.retain(|(entry, _), _| draft.entry(entry).is_some());
+            self.inputs
+                .retain(|(entry, _), _| draft.entry(entry).is_some());
             let mut content = issue_lines(&e.issues_for(&IssueTarget::Page), cx);
-            content.extend(sections.iter().map(|section| self.section(section, window, cx)));
+            content.extend(
+                sections
+                    .iter()
+                    .map(|section| self.section(section, window, cx)),
+            );
             content
         } else if *e.loading() == Loading::Loading {
-            vec![AccessibleSpinner::new("studio.outline.loading", "Loading resume outline").into_any_element()]
+            vec![
+                AccessibleSpinner::new("studio.outline.loading", "Loading resume outline")
+                    .into_any_element(),
+            ]
         } else {
-            let said = e.edit_blocked_reason().unwrap_or_else(|| "There is nothing to edit yet.".into());
+            let said = e
+                .edit_blocked_reason()
+                .unwrap_or_else(|| "There is nothing to edit yet.".into());
             vec![
                 Label::new(said)
                     .id("studio.outline.none")
@@ -1328,7 +1567,12 @@ impl Render for ResumeOutline {
             .overflow_y_scroll()
             .vertical_scrollbar(&self.scroll)
             .bg(cx.theme().background)
-            .child(group("studio.outline").gap(px(14.)).p(px(14.)).children(content))
+            .child(
+                group("studio.outline")
+                    .gap(px(14.))
+                    .p(px(14.))
+                    .children(content),
+            )
     }
 }
 
@@ -1348,7 +1592,12 @@ fn issue_lines(issues: &[ResumeDraftIssue], cx: &App) -> Vec<AnyElement> {
 }
 
 /// A bullet's text with the posting's keywords it contains set apart.
-fn highlighted_text(id: SharedString, text: &str, terms: &[String], cx: &App) -> impl IntoElement + use<> {
+fn highlighted_text(
+    id: SharedString,
+    text: &str,
+    terms: &[String],
+    cx: &App,
+) -> impl IntoElement + use<> {
     let style = HighlightStyle {
         color: Some(SemanticTone::Warning.foreground(cx)),
         font_weight: Some(FontWeight::BOLD),
@@ -1383,7 +1632,9 @@ fn reorder_pair(
     on_up: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static,
     on_down: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static,
 ) -> ReorderControlPair {
-    ReorderControlPair::new(id, item.to_owned(), up, down, on_up, on_down).enabled(can_edit).helps(up_help, down_help)
+    ReorderControlPair::new(id, item.to_owned(), up, down, on_up, on_down)
+        .enabled(can_edit)
+        .helps(up_help, down_help)
 }
 
 /// A name for a place in element ids.
@@ -1400,10 +1651,14 @@ fn place_name(place: &Place) -> String {
 pub(crate) fn preview_banner(editor: &Entity<ResumeStudioEditor>, cx: &App) -> Option<AnyElement> {
     let e = editor.read(cx);
     if let Some(html) = e.html() {
-        let (lint, figures) = (words::lint(Some(&html.checks.lint)), words::figures(Some(&html.checks.figures)));
+        let (lint, figures) = (
+            words::lint(Some(&html.checks.lint)),
+            words::figures(Some(&html.checks.figures)),
+        );
         let saved = e.pdf().map(|_| {
             let label = format!("Show v{} as saved", e.shown_version().unwrap_or(0));
-            plain_button("studio.showSaved", label, "").on_click(on_editor(editor, |e, cx| e.show_saved(cx)))
+            plain_button("studio.showSaved", label, "")
+                .on_click(on_editor(editor, |e, cx| e.show_saved(cx)))
         });
         return Some(
             group("studio.unfitted")
@@ -1471,7 +1726,13 @@ pub struct ResumeStudioFileBar {
 impl ResumeStudioFileBar {
     pub fn new(editor: Entity<ResumeStudioEditor>, cx: &mut Context<Self>) -> Self {
         let observed = cx.observe(&editor, |_, _, cx| cx.notify());
-        Self { editor, message: None, working: false, save_panel: external::save_panel(), _editor: observed }
+        Self {
+            editor,
+            message: None,
+            working: false,
+            save_panel: external::save_panel(),
+            _editor: observed,
+        }
     }
 
     fn finish(&mut self, message: Option<String>, cx: &mut Context<Self>) {
@@ -1500,8 +1761,13 @@ impl ResumeStudioFileBar {
                 Ok(data) => match cx.update(|cx| panel(&name, cx)).await {
                     None => None,
                     Some(path) => {
-                        let written = cx.update(|cx| blocking(cx, move || atomic_write(&data, &path, "the PDF")));
-                        written.await.err().map(|e| format!("The PDF could not be saved: {e}"))
+                        let written = cx.update(|cx| {
+                            blocking(cx, move || atomic_write(&data, &path, "the PDF"))
+                        });
+                        written
+                            .await
+                            .err()
+                            .map(|e| format!("The PDF could not be saved: {e}"))
                     }
                 },
             };
@@ -1512,7 +1778,9 @@ impl ResumeStudioFileBar {
     fn reveal(&mut self, cx: &mut Context<Self>) {
         self.message = None;
         cx.notify();
-        let Some(path) = self.editor.read(cx).pdf_path() else { return };
+        let Some(path) = self.editor.read(cx).pdf_path() else {
+            return;
+        };
         external::reveal(&[path], cx);
     }
 
@@ -1564,7 +1832,11 @@ impl Render for ResumeStudioFileBar {
                 plain_button(
                     "studio.saveAs",
                     "Save PDF As…",
-                    if has_pdf { "Save a copy of this version's PDF where you choose." } else { none },
+                    if has_pdf {
+                        "Save a copy of this version's PDF where you choose."
+                    } else {
+                        none
+                    },
                 )
                 .icon(IconName::Download)
                 .disabled(!has_pdf || self.working)
@@ -1574,23 +1846,31 @@ impl Render for ResumeStudioFileBar {
                 plain_button(
                     "studio.reveal",
                     reveal,
-                    if has_path { reveal_help } else { "This version has no PDF on disk." },
+                    if has_path {
+                        reveal_help
+                    } else {
+                        "This version has no PDF on disk."
+                    },
                 )
                 .icon(IconName::Folder)
                 .disabled(!has_path)
                 .on_click(cx.listener(|this, _, _, cx| this.reveal(cx))),
             )
             .child(
-                plain_button("studio.openPreview", open, if has_pdf { open_help } else { none })
-                    .icon(IconName::FileText)
-                    .disabled(!has_pdf || self.working)
-                    .on_click(cx.listener(|this, _, _, cx| drop(this.open_outside(cx)))),
+                plain_button(
+                    "studio.openPreview",
+                    open,
+                    if has_pdf { open_help } else { none },
+                )
+                .icon(IconName::FileText)
+                .disabled(!has_pdf || self.working)
+                .on_click(cx.listener(|this, _, _, cx| drop(this.open_outside(cx)))),
             )
-            .children(
-                self.message
-                    .clone()
-                    .map(|m| toned_note(m, SemanticTone::Warning, cx).id("studio.files.message").line_clamp(2)),
-            )
+            .children(self.message.clone().map(|m| {
+                toned_note(m, SemanticTone::Warning, cx)
+                    .id("studio.files.message")
+                    .line_clamp(2)
+            }))
     }
 }
 

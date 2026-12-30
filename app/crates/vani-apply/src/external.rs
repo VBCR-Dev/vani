@@ -16,7 +16,9 @@ use crate::model_work::{Completion, SavePanel, run_app};
 
 /// Opens a web page in the browser. A link that is not http or https opens nothing: false.
 pub fn open(url: &str, cx: &mut App) -> bool {
-    let Some(url) = Job::http_url(Some(url)) else { return false };
+    let Some(url) = Job::http_url(Some(url)) else {
+        return false;
+    };
     if demo_mode::root().is_some() {
         DemoEvents::note("open", &url, cx);
     } else {
@@ -88,7 +90,11 @@ pub fn save_path_in(folder: &Path, name: &str, cx: &mut App) -> Completion<Optio
 }
 
 /// Asks for files or folders to read. Nothing when the owner cancelled, or when `may_present(what)` refuses.
-pub fn open_paths(what: &str, options: PathPromptOptions, cx: &mut App) -> Completion<Option<Vec<PathBuf>>> {
+pub fn open_paths(
+    what: &str,
+    options: PathPromptOptions,
+    cx: &mut App,
+) -> Completion<Option<Vec<PathBuf>>> {
     if !may_present(what, cx) {
         return Completion::ready(None);
     }
@@ -101,9 +107,16 @@ pub fn open_paths(what: &str, options: PathPromptOptions, cx: &mut App) -> Compl
 
 /// One file to read.
 pub fn open_one_file(what: &str, cx: &mut App) -> Completion<Option<PathBuf>> {
-    let options = PathPromptOptions { files: true, directories: false, multiple: false, prompt: None };
+    let options = PathPromptOptions {
+        files: true,
+        directories: false,
+        multiple: false,
+        prompt: None,
+    };
     let paths = open_paths(what, options, cx);
-    run_app(cx, async move |_| paths.await.and_then(|p| p.into_iter().next()))
+    run_app(cx, async move |_| {
+        paths.await.and_then(|p| p.into_iter().next())
+    })
 }
 
 /// Whether `what` may ask for a file or open a page of the system. Never in a demo, which notes it.
@@ -126,17 +139,22 @@ fn panel_answer<T>(answer: anyhow::Result<Option<T>>, cx: &mut App) -> Option<T>
             "The file panel could not be opened.",
             Some(&format!("{e:#}")),
             false,
-            cfg!(target_os = "linux").then_some("Install a desktop portal (xdg-desktop-portal) to choose files."),
+            cfg!(target_os = "linux")
+                .then_some("Install a desktop portal (xdg-desktop-portal) to choose files."),
         );
         if let Some(feedback) = feedback_coordinator::shared(cx) {
-            feedback.update(cx, |f, cx| f.present_error(error, APP_TITLE, None, None, cx));
+            feedback.update(cx, |f, cx| {
+                f.present_error(error, APP_TITLE, None, None, cx)
+            });
         }
         None
     })
 }
 
 fn file_name(path: &Path) -> String {
-    path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+    path.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
 }
 
 #[cfg(test)]

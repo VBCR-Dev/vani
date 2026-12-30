@@ -29,7 +29,8 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     let argv0 = std::env::args().next().unwrap_or_default();
-    let vani = vani_process::helpers_directory(&argv0, std::env::current_exe().ok().as_deref()).join("vani");
+    let vani = vani_process::helpers_directory(&argv0, std::env::current_exe().ok().as_deref())
+        .join("vani");
     let log = schedule_agent::log_url(&vani_process::default_state_dir());
     let Ok(store) = app_group::store_directory() else {
         // stderr is discarded (the plist sets no StandardErrorPath). The fixed line goes to the default state log, then
@@ -47,11 +48,19 @@ fn main() -> ExitCode {
     let (attempt_store, attempt_vani) = (store.clone(), vani.clone());
     let attempt = move || {
         let keys = DraftRunnerKeySource::AnthropicAccount(locate(&candidates()));
-        schedule_agent::attempt(&attempt_store, &attempt_vani, keys, schedule_agent::KEYCHAIN_TIMEOUT, None)
+        schedule_agent::attempt(
+            &attempt_store,
+            &attempt_vani,
+            keys,
+            schedule_agent::KEYCHAIN_TIMEOUT,
+            None,
+        )
     };
     let (print_store, print_vani) = (store.clone(), vani.clone());
     let options = ScheduleSupervisorOptions {
-        current_fingerprint: Arc::new(move || schedule_agent::current_fingerprint(&print_store, Some(&print_vani))),
+        current_fingerprint: Arc::new(move || {
+            schedule_agent::current_fingerprint(&print_store, Some(&print_vani))
+        }),
         key_metadata: Some(Arc::new(move || {
             item_metadata(&schedule_agent::decision_key_service(&store, Some(&vani)))
         })),
@@ -67,7 +76,9 @@ fn main() -> ExitCode {
             return;
         }
         stopping.stop();
-        if finished.recv_timeout(schedule_agent::STOP_GRACE + Duration::from_secs(10)) == Err(mpsc::RecvTimeoutError::Timeout) {
+        if finished.recv_timeout(schedule_agent::STOP_GRACE + Duration::from_secs(10))
+            == Err(mpsc::RecvTimeoutError::Timeout)
+        {
             // The watch loop did not reach its end. SIGKILL the child, then give it a moment to be reaped.
             stopping.force_stop_child();
             let _ = finished.recv_timeout(Duration::from_secs(2));

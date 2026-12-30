@@ -7,15 +7,17 @@ use std::sync::Arc;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::Button;
-use gpui_kit::component::input::{Input, InputEvent, InputState, NumberInput, Textarea, TextareaState};
+use gpui_kit::component::input::{
+    Input, InputEvent, InputState, NumberInput, Textarea, TextareaState,
+};
 use gpui_kit::component::label::Label;
 use gpui_kit::component::link::Link;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, PathPromptOptions, Render, SharedString,
-    Styled as _, Window, div, px,
+    App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, PathPromptOptions,
+    Render, SharedString, Styled as _, Window, div, px,
 };
 use vani_kit::app_group::home_directory;
 use vani_kit::bank_store;
@@ -47,8 +49,8 @@ use crate::vani_chrome::{PaneScroll, SemanticTone, TextStyles as _, pane_column_
 pub(crate) mod fixture;
 pub(crate) mod form;
 use form::{
-    FormSection, Picker, THIS_COMPUTER, caption, counted, icon_line, labeled_row, set_text, text_area, text_input,
-    value_row,
+    FormSection, Picker, THIS_COMPUTER, caption, counted, icon_line, labeled_row, set_text,
+    text_area, text_input, value_row,
 };
 
 /// The policy generated from docs/privacy-data-flows.json. A test keeps both of these in step with it.
@@ -65,8 +67,11 @@ const FILE_MANAGER: &str = if cfg!(target_os = "macos") {
 };
 
 /// Where the bank and the logs are kept.
-const STORE_FOLDER: &str =
-    if cfg!(target_os = "macos") { "Vani Apply's App Group folder" } else { "Vani Apply's own folder" };
+const STORE_FOLDER: &str = if cfg!(target_os = "macos") {
+    "Vani Apply's App Group folder"
+} else {
+    "Vani Apply's own folder"
+};
 
 /// A path that can be typed or chosen, and the right to open a chosen one again.
 struct PathSetting {
@@ -112,8 +117,14 @@ impl SettingsView {
         Self::with_keys(Arc::new(KeychainModelKeyStore::new()), window, cx)
     }
 
-    pub(crate) fn with_keys(keys: Arc<dyn ModelKeyStore>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let AppModels { app, exclusions, .. } = cx.global::<AppModels>().clone();
+    pub(crate) fn with_keys(
+        keys: Arc<dyn ModelKeyStore>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let AppModels {
+            app, exclusions, ..
+        } = cx.global::<AppModels>().clone();
         let settings = app.update(cx, |app, cx| {
             app.refresh_draft_settings(cx);
             if let Some(problem) = app.draft_settings_problem().map(str::to_owned) {
@@ -124,20 +135,29 @@ impl SettingsView {
         cx.observe(&app, |_, _, cx| cx.notify()).detach();
         cx.observe(&exclusions, |_, _, cx| cx.notify()).detach();
 
-        let host = text_input("", "jobs.example.com", window, cx, |_: &mut Self, _, cx| cx.notify());
+        let host = text_input("", "jobs.example.com", window, cx, |_: &mut Self, _, cx| {
+            cx.notify()
+        });
         cx.subscribe_in(&host, window, |this, _, event: &InputEvent, window, cx| {
             if matches!(event, InputEvent::PressEnter { .. }) {
                 this.add_host(window, cx);
             }
         })
         .detach();
-        let config =
-            Self::path_setting(&settings.vani_config, settings.vani_config_bookmark.clone(), window, cx, |v| {
-                &mut v.config
-            });
+        let config = Self::path_setting(
+            &settings.vani_config,
+            settings.vani_config_bookmark.clone(),
+            window,
+            cx,
+            |v| &mut v.config,
+        );
         let state = settings.vani_state_dir_bookmark.clone();
-        let state_dir = Self::path_setting(&settings.vani_state_dir, state, window, cx, |v| &mut v.state_dir);
-        let half_life = settings.jobs_half_life_days.unwrap_or(JobsClient::DEFAULT_HALF_LIFE_DAYS);
+        let state_dir = Self::path_setting(&settings.vani_state_dir, state, window, cx, |v| {
+            &mut v.state_dir
+        });
+        let half_life = settings
+            .jobs_half_life_days
+            .unwrap_or(JobsClient::DEFAULT_HALF_LIFE_DAYS);
         let half_life_field = Self::half_life_field(half_life, window, cx);
         let notes_field = text_area("", 5, window, cx, |this: &mut Self, text, cx| {
             this.notes = text;
@@ -201,20 +221,34 @@ impl SettingsView {
         of: fn(&mut Self) -> &mut PathSetting,
     ) -> PathSetting {
         // Only an edit is written back, never the shortened form of what is there.
-        let field = text_input(&shown(path), "default", window, cx, move |this: &mut Self, text, cx| {
-            let setting = of(this);
-            if text != shown(&setting.path) {
-                setting.path = text;
-                if setting.path.is_empty() {
-                    setting.bookmark = None;
+        let field = text_input(
+            &shown(path),
+            "default",
+            window,
+            cx,
+            move |this: &mut Self, text, cx| {
+                let setting = of(this);
+                if text != shown(&setting.path) {
+                    setting.path = text;
+                    if setting.path.is_empty() {
+                        setting.bookmark = None;
+                    }
+                    cx.notify();
                 }
-                cx.notify();
-            }
-        });
-        PathSetting { path: path.to_owned(), bookmark, field }
+            },
+        );
+        PathSetting {
+            path: path.to_owned(),
+            bookmark,
+            field,
+        }
     }
 
-    fn half_life_field(days: f64, window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
+    fn half_life_field(
+        days: f64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<InputState> {
         let field = cx.new(|cx| {
             InputState::new(window, cx)
                 .default_value(days.to_string())
@@ -222,21 +256,25 @@ impl SettingsView {
                 .max(JobsClient::MAX_HALF_LIFE_DAYS)
                 .step(1.)
         });
-        cx.subscribe_in(&field, window, |this: &mut Self, field, event: &InputEvent, window, cx| match event {
-            InputEvent::Change => {
-                if let Ok(days) = field.read(cx).value().trim().parse::<f64>()
-                    && days.is_finite()
-                {
-                    this.half_life = days;
-                    cx.notify();
+        cx.subscribe_in(
+            &field,
+            window,
+            |this: &mut Self, field, event: &InputEvent, window, cx| match event {
+                InputEvent::Change => {
+                    if let Ok(days) = field.read(cx).value().trim().parse::<f64>()
+                        && days.is_finite()
+                    {
+                        this.half_life = days;
+                        cx.notify();
+                    }
                 }
-            }
-            // What is not a number goes back to the last one.
-            InputEvent::Blur | InputEvent::PressEnter { .. } => {
-                set_text(field, &this.half_life.to_string(), window, cx);
-            }
-            InputEvent::Focus => {}
-        })
+                // What is not a number goes back to the last one.
+                InputEvent::Blur | InputEvent::PressEnter { .. } => {
+                    set_text(field, &this.half_life.to_string(), window, cx);
+                }
+                InputEvent::Focus => {}
+            },
+        )
         .detach();
         field
     }
@@ -247,15 +285,25 @@ impl SettingsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<InputState> {
-        let field = text_input("", words(list).prompt, window, cx, move |this: &mut Self, _, cx| {
-            this.exclusion_fields[ix].refused = None;
-            cx.notify();
-        });
-        cx.subscribe_in(&field, window, move |this, _, event: &InputEvent, window, cx| {
-            if matches!(event, InputEvent::PressEnter { .. }) {
-                this.add_exclusion(ix, window, cx);
-            }
-        })
+        let field = text_input(
+            "",
+            words(list).prompt,
+            window,
+            cx,
+            move |this: &mut Self, _, cx| {
+                this.exclusion_fields[ix].refused = None;
+                cx.notify();
+            },
+        );
+        cx.subscribe_in(
+            &field,
+            window,
+            move |this, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    this.add_exclusion(ix, window, cx);
+                }
+            },
+        )
         .detach();
         field
     }
@@ -279,7 +327,11 @@ impl SettingsView {
 
     fn remove_host(&mut self, host: &str, cx: &mut Context<Self>) {
         let removing = self.app.update(cx, |app, cx| app.enable(host, cx));
-        let (app, feedback, host) = (self.app.clone(), cx.global::<AppModels>().feedback.clone(), host.to_owned());
+        let (app, feedback, host) = (
+            self.app.clone(),
+            cx.global::<AppModels>().feedback.clone(),
+            host.to_owned(),
+        );
         drop(run_app(cx, async move |cx| {
             if !removing.await {
                 return;
@@ -302,11 +354,22 @@ impl SettingsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let what = if is_folder { "choose folder" } else { "choose file" };
-        let options = PathPromptOptions { files: !is_folder, directories: is_folder, multiple: false, prompt: None };
+        let what = if is_folder {
+            "choose folder"
+        } else {
+            "choose file"
+        };
+        let options = PathPromptOptions {
+            files: !is_folder,
+            directories: is_folder,
+            multiple: false,
+            prompt: None,
+        };
         let choosing = external::open_paths(what, options, cx);
         cx.spawn_in(window, async move |this, cx| {
-            let Some(path) = choosing.await.and_then(|paths| paths.into_iter().next()) else { return };
+            let Some(path) = choosing.await.and_then(|paths| paths.into_iter().next()) else {
+                return;
+            };
             // The pane may be gone.
             let _ = this.update_in(cx, |this, window, cx| {
                 let setting = of(this);
@@ -321,12 +384,19 @@ impl SettingsView {
     }
 
     fn edited_settings(&self) -> DraftSettings {
-        let bookmark = |s: &PathSetting| if s.path.is_empty() { None } else { s.bookmark.clone() };
+        let bookmark = |s: &PathSetting| {
+            if s.path.is_empty() {
+                None
+            } else {
+                s.bookmark.clone()
+            }
+        };
         DraftSettings {
             vani_config: self.config.path.clone(),
             vani_state_dir: self.state_dir.path.clone(),
             anthropic_account: self.account.clone(),
-            jobs_half_life_days: (self.half_life != JobsClient::DEFAULT_HALF_LIFE_DAYS).then_some(self.half_life),
+            jobs_half_life_days: (self.half_life != JobsClient::DEFAULT_HALF_LIFE_DAYS)
+                .then_some(self.half_life),
             vani_config_bookmark: bookmark(&self.config),
             vani_state_dir_bookmark: bookmark(&self.state_dir),
         }
@@ -334,8 +404,12 @@ impl SettingsView {
 
     fn save_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let edited = self.edited_settings();
-        self.app.update(cx, |app, cx| app.save_draft_settings(edited, cx));
-        cx.global::<AppModels>().jobs.clone().update(cx, |jobs, cx| jobs.reload(cx));
+        self.app
+            .update(cx, |app, cx| app.save_draft_settings(edited, cx));
+        cx.global::<AppModels>()
+            .jobs
+            .clone()
+            .update(cx, |jobs, cx| jobs.reload(cx));
         self.load_notes(window, cx);
         self.load_exclusions(cx);
     }
@@ -353,7 +427,9 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) {
         let app = self.app.read(cx);
-        let client = app.draft_settings().motivation_notes_client(app.vani_binary());
+        let client = app
+            .draft_settings()
+            .motivation_notes_client(app.vani_binary());
         self.is_notes_busy = true;
         self.notes_generation += 1;
         let generation = self.notes_generation;
@@ -417,10 +493,16 @@ impl SettingsView {
     fn add_exclusions(&mut self, ix: usize, text: &str, cx: &mut Context<Self>) -> bool {
         let list = self.exclusion_fields[ix].list;
         let model = self.exclusions.read(cx);
-        let Some(saved) = model.saved() else { return false };
+        let Some(saved) = model.saved() else {
+            return false;
+        };
         let mut lists = model.lists();
-        let refused =
-            ExclusionLists::add(text, lists.get_mut(list), Some(cap(list, &saved)), Some(saved.max_entry_bytes));
+        let refused = ExclusionLists::add(
+            text,
+            lists.get_mut(list),
+            Some(cap(list, &saved)),
+            Some(saved.max_entry_bytes),
+        );
         // The lines that were fine are kept, whatever was refused.
         if lists != model.lists() {
             self.exclusions.update(cx, |e, cx| e.set_lists(lists, cx));
@@ -434,17 +516,26 @@ impl SettingsView {
     fn remove_exclusion(&mut self, list: ExclusionListsField, entry: &str, cx: &mut Context<Self>) {
         let mut lists = self.exclusions.read(cx).lists();
         let entries = lists.get_mut(list);
-        let at = entries.iter().position(|e| e == entry).unwrap_or(entries.len());
+        let at = entries
+            .iter()
+            .position(|e| e == entry)
+            .unwrap_or(entries.len());
         entries.retain(|e| e != entry);
         self.exclusions.update(cx, |e, cx| e.set_lists(lists, cx));
-        let message = format!("Removed \u{201C}{entry}\u{201D} from {}.", words(list).label);
+        let message = format!(
+            "Removed \u{201C}{entry}\u{201D} from {}.",
+            words(list).label
+        );
         let (exclusions, entry) = (self.exclusions.clone(), entry.to_owned());
         let undo: Action = Rc::new(move |cx| {
             exclusions.update(cx, |e, cx| {
                 let mut lists = e.lists();
                 let entries = lists.get_mut(list);
                 // Added again by hand meanwhile: once is enough.
-                if !entries.iter().any(|e| collapsed(&e.to_lowercase()) == collapsed(&entry.to_lowercase())) {
+                if !entries
+                    .iter()
+                    .any(|e| collapsed(&e.to_lowercase()) == collapsed(&entry.to_lowercase()))
+                {
                     entries.insert(at.min(entries.len()), entry.clone());
                     e.set_lists(lists, cx);
                 }
@@ -459,14 +550,30 @@ impl SettingsView {
         let app = self.app.clone();
         let reading = app.update(cx, |app, cx| app.export_data(self.includes_contacts, cx));
         drop(run_app(cx, async move |cx| {
-            let Some((data, warning)) = reading.await else { return };
-            let Some(path) = cx.update(|cx| external::save_path("vani-answers.json", cx)).await else { return };
-            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let Some((data, warning)) = reading.await else {
+                return;
+            };
+            let Some(path) = cx
+                .update(|cx| external::save_path("vani-answers.json", cx))
+                .await
+            else {
+                return;
+            };
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
             let written = cx
-                .update(|cx| blocking(cx, move || bank_store::atomic_write(&data, &path, "the exported answers")))
+                .update(|cx| {
+                    blocking(cx, move || {
+                        bank_store::atomic_write(&data, &path, "the exported answers")
+                    })
+                })
                 .await;
             app.update(cx, |app, cx| match (written, warning) {
-                (Ok(()), Some(warning)) => app.set_notice(format!("Exported {name}. {warning}"), cx),
+                (Ok(()), Some(warning)) => {
+                    app.set_notice(format!("Exported {name}. {warning}"), cx)
+                }
                 (Ok(()), None) => app.set_notice(format!("Exported {name}."), cx),
                 (Err(e), _) => app.set_action_error(format!("Export failed: {e}"), cx),
             });
@@ -478,7 +585,8 @@ impl SettingsView {
         let choosing = external::save_path("vani-backup.tar.gz", cx);
         drop(run_app(cx, async move |cx| {
             if let Some(path) = choosing.await {
-                app.update(cx, |app, cx| app.export_all_data(path, cx)).await;
+                app.update(cx, |app, cx| app.export_all_data(path, cx))
+                    .await;
             }
         }));
     }
@@ -488,20 +596,27 @@ impl SettingsView {
         let choosing = external::open_one_file("import bank", cx);
         drop(run_app(cx, async move |cx| {
             let Some(path) = choosing.await else { return };
-            let Some(pending) = app.update(cx, |app, cx| app.prepare_import(path, cx)).await else { return };
+            let Some(pending) = app.update(cx, |app, cx| app.prepare_import(path, cx)).await else {
+                return;
+            };
             cx.update(|cx| confirm_import(app, pending, cx));
         }));
     }
 
     fn confirm_clear(&mut self, cx: &mut Context<Self>) {
         let app = self.app.clone();
-        let title = format!("Clear all {}?", counted(app.read(cx).answers().count(), "saved answer"));
+        let title = format!(
+            "Clear all {}?",
+            counted(app.read(cx).answers().count(), "saved answer")
+        );
         let message = format!(
             "This deletes every saved answer from bank.json and bank.sqlite in {STORE_FOLDER}. Settings are kept."
         );
         let action: Action = Rc::new(move |cx| app.update(cx, |app, cx| app.clear_bank(cx)));
         let feedback = cx.global::<AppModels>().feedback.clone();
-        feedback.update(cx, |f, cx| f.confirm(title, message, "Clear Bank", action, cx));
+        feedback.update(cx, |f, cx| {
+            f.confirm(title, message, "Clear Bank", action, cx)
+        });
     }
 
     fn save_bundle(&mut self, cx: &mut Context<Self>) {
@@ -569,31 +684,36 @@ impl SettingsView {
                             .outline()
                             .label("Remove")
                             .accessibility_label(format!("Remove {host}"))
-                            .on_click(cx.listener(move |this, _, _, cx| this.remove_host(&removed, cx))),
+                            .on_click(
+                                cx.listener(move |this, _, _, cx| this.remove_host(&removed, cx)),
+                            ),
                     )
             })
             .collect();
-        FormSection::new("settings.sites", "Sites where Vani Apply stays off").children(rows).child(labeled_row(
-            "Hostname",
-            h_flex()
-                .flex_1()
-                .min_w_0()
-                .gap_2()
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(Input::new(&self.host).id("settings.sites.host").aria_label("Hostname")),
-                )
-                .child(
-                    Button::new("settings.sites.add")
-                        .outline()
-                        .label("Add")
-                        .accessibility_label("Add site")
-                        .disabled(is_blocked)
-                        .on_click(cx.listener(|this, _, window, cx| this.add_host(window, cx))),
-                ),
-        ))
+        FormSection::new("settings.sites", "Sites where Vani Apply stays off")
+            .children(rows)
+            .child(labeled_row(
+                "Hostname",
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_2()
+                    .child(
+                        div().flex_1().min_w_0().child(
+                            Input::new(&self.host)
+                                .id("settings.sites.host")
+                                .aria_label("Hostname"),
+                        ),
+                    )
+                    .child(
+                        Button::new("settings.sites.add")
+                            .outline()
+                            .label("Add")
+                            .accessibility_label("Add site")
+                            .disabled(is_blocked)
+                            .on_click(cx.listener(|this, _, window, cx| this.add_host(window, cx))),
+                    ),
+            ))
     }
 
     fn path_row(
@@ -611,23 +731,39 @@ impl SettingsView {
                 .flex_1()
                 .min_w_0()
                 .gap_2()
-                .child(div().flex_1().min_w_0().monospaced(cx).child(Input::new(field).id(id).aria_label(label)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .monospaced(cx)
+                        .child(Input::new(field).id(id).aria_label(label)),
+                )
                 .child(
                     Button::new(SharedString::from(format!("{id}.choose")))
                         .outline()
                         .label("Choose…")
                         .accessibility_label(format!("Choose {label}"))
-                        .on_click(cx.listener(move |this, _, window, cx| this.choose_path(is_folder, of, window, cx))),
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.choose_path(is_folder, of, window, cx)
+                        })),
                 ),
         )
     }
 
     fn vani_section(&self, cx: &mut Context<Self>) -> FormSection {
-        let default = self.accounts.first().map_or_else(|| "Default".to_owned(), |name| format!("Default ({name})"));
+        let default = self
+            .accounts
+            .first()
+            .map_or_else(|| "Default".to_owned(), |name| format!("Default ({name})"));
         // A saved account the registry no longer lists is offered too, so the picker always shows what is saved.
         let unlisted = Some(&self.account).filter(|a| !a.is_empty() && !self.accounts.contains(a));
         let accounts = std::iter::once(("".into(), default.into()))
-            .chain(self.accounts.iter().chain(unlisted).map(|a| (a.clone().into(), a.clone().into())))
+            .chain(
+                self.accounts
+                    .iter()
+                    .chain(unlisted)
+                    .map(|a| (a.clone().into(), a.clone().into())),
+            )
             .collect();
         let view = cx.entity().downgrade();
         let account = Picker::new(
@@ -643,7 +779,10 @@ impl SettingsView {
                 });
             },
         );
-        let (max, usual) = (JobsClient::MAX_HALF_LIFE_DAYS, JobsClient::DEFAULT_HALF_LIFE_DAYS);
+        let (max, usual) = (
+            JobsClient::MAX_HALF_LIFE_DAYS,
+            JobsClient::DEFAULT_HALF_LIFE_DAYS,
+        );
         let is_unchanged = self.edited_settings() == *self.app.read(cx).draft_settings();
         FormSection::new("settings.vani", "Vani (Jobs and drafting)")
             .footer(format!(
@@ -726,13 +865,29 @@ impl SettingsView {
         let over = max.map(|max| bytes - max).filter(|over| *over > 0);
         let status = max.map(|max| match over {
             Some(over) => {
-                let text = format!("{bytes} of {max} bytes — over limit by {over} bytes. Shorten to save.");
-                icon_line("settings.motivation.bytes", IconName::TriangleAlert, text, Some(SemanticTone::Problem), cx)
-                    .into_any_element()
+                let text = format!(
+                    "{bytes} of {max} bytes — over limit by {over} bytes. Shorten to save."
+                );
+                icon_line(
+                    "settings.motivation.bytes",
+                    IconName::TriangleAlert,
+                    text,
+                    Some(SemanticTone::Problem),
+                    cx,
+                )
+                .into_any_element()
             }
-            None => caption("settings.motivation.bytes", format!("{bytes} of {max} bytes"), cx).into_any_element(),
+            None => caption(
+                "settings.motivation.bytes",
+                format!("{bytes} of {max} bytes"),
+                cx,
+            )
+            .into_any_element(),
         });
-        let is_unchanged = self.saved_notes.as_ref().is_none_or(|saved| self.notes.trim() == saved.text);
+        let is_unchanged = self
+            .saved_notes
+            .as_ref()
+            .is_none_or(|saved| self.notes.trim() == saved.text);
         let problem = self.notes_problem.clone().map(|problem| {
             let can_retry = problem.can_retry;
             InlineErrorBanner::new("settings.motivation.problem", problem)
@@ -785,30 +940,54 @@ impl SettingsView {
         let model = self.exclusions.read(cx);
         let (saved, lists) = (model.saved(), model.lists());
         let (is_busy, is_unsaved, problem) = (model.busy(), model.unsaved(), model.problem());
-        let rows: Vec<_> =
-            (0..self.exclusion_fields.len()).map(|ix| self.exclusion_row(ix, &lists, saved.as_ref(), cx)).collect();
+        let rows: Vec<_> = (0..self.exclusion_fields.len())
+            .map(|ix| self.exclusion_row(ix, &lists, saved.as_ref(), cx))
+            .collect();
         let status = if is_busy {
             Some(InlineLoadingStatus::new("settings.exclusions.busy", "Saving…").into_any_element())
         } else if is_unsaved {
             let tone = Some(SemanticTone::Problem);
             Some(
-                icon_line("settings.exclusions.unsaved", IconName::TriangleAlert, "Not saved", tone, cx)
-                    .into_any_element(),
+                icon_line(
+                    "settings.exclusions.unsaved",
+                    IconName::TriangleAlert,
+                    "Not saved",
+                    tone,
+                    cx,
+                )
+                .into_any_element(),
             )
         } else if saved.is_some() {
-            Some(icon_line("settings.exclusions.saved", IconName::CircleCheck, "Saved", None, cx).into_any_element())
+            Some(
+                icon_line(
+                    "settings.exclusions.saved",
+                    IconName::CircleCheck,
+                    "Saved",
+                    None,
+                    cx,
+                )
+                .into_any_element(),
+            )
         } else {
             None
         };
         let reload = |id: &'static str, label: &'static str, cx: &mut Context<Self>| {
-            Button::new(id).outline().label(label).on_click(cx.listener(|this, _, _, cx| this.load_exclusions(cx)))
+            Button::new(id)
+                .outline()
+                .label(label)
+                .on_click(cx.listener(|this, _, _, cx| this.load_exclusions(cx)))
         };
         let actions = if is_unsaved && !is_busy {
             let retry = Button::new("settings.exclusions.retry")
                 .outline()
                 .label("Retry Save")
-                .on_click(cx.listener(|this, _, _, cx| this.exclusions.update(cx, |e, cx| e.retry(cx))));
-            vec![reload("settings.exclusions.undo", "Undo Changes", cx), retry]
+                .on_click(
+                    cx.listener(|this, _, _, cx| this.exclusions.update(cx, |e, cx| e.retry(cx))),
+                );
+            vec![
+                reload("settings.exclusions.undo", "Undo Changes", cx),
+                retry,
+            ]
         } else if saved.is_none() && !is_busy {
             vec![reload("settings.exclusions.again", "Try Again", cx)]
         } else {
@@ -837,45 +1016,72 @@ impl SettingsView {
         saved: Option<&Exclusions>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let ExclusionField { list, field, refused } = &self.exclusion_fields[ix];
+        let ExclusionField {
+            list,
+            field,
+            refused,
+        } = &self.exclusion_fields[ix];
         let (list, words, entries) = (*list, words(*list), lists.get(*list));
-        let part = |name: &str| SharedString::from(format!("settings.exclusions.{}.{name}", words.id));
+        let part =
+            |name: &str| SharedString::from(format!("settings.exclusions.{}.{name}", words.id));
         let is_off = saved.is_none();
-        let chips = entries.iter().enumerate().map(|(at, entry)| {
-            let removed = entry.clone();
-            h_flex()
-                .max_w_full()
-                .min_w_0()
-                .pl_2()
-                .pr_0p5()
-                .rounded_full()
-                .bg(cx.theme().secondary)
-                .text_color(cx.theme().secondary_foreground)
-                .child(Label::new(entry.clone()).id(part(&format!("entry.{at}"))).min_w_0().truncate().font_callout())
-                .child(
-                    AccessibleIconButton::new(part(&format!("remove.{at}")), format!("Remove {entry}"), IconName::X)
+        let chips =
+            entries.iter().enumerate().map(|(at, entry)| {
+                let removed = entry.clone();
+                h_flex()
+                    .max_w_full()
+                    .min_w_0()
+                    .pl_2()
+                    .pr_0p5()
+                    .rounded_full()
+                    .bg(cx.theme().secondary)
+                    .text_color(cx.theme().secondary_foreground)
+                    .child(
+                        Label::new(entry.clone())
+                            .id(part(&format!("entry.{at}")))
+                            .min_w_0()
+                            .truncate()
+                            .font_callout(),
+                    )
+                    .child(
+                        AccessibleIconButton::new(
+                            part(&format!("remove.{at}")),
+                            format!("Remove {entry}"),
+                            IconName::X,
+                        )
                         .help(format!("Remove \u{201C}{entry}\u{201D}"))
                         .hit_target(24.)
                         .disabled(is_off)
-                        .on_click(cx.listener(move |this, _, _, cx| this.remove_exclusion(list, &removed, cx))),
-                )
-        });
-        let chips = (!entries.is_empty()).then(|| wrap_layout(6.).children(chips.collect::<Vec<_>>()));
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.remove_exclusion(list, &removed, cx)
+                        })),
+                    )
+            });
+        let chips =
+            (!entries.is_empty()).then(|| wrap_layout(6.).children(chips.collect::<Vec<_>>()));
         let count = saved.map(|saved| {
             let (count, cap) = (entries.len() as i64, cap(list, saved));
             if count > cap {
                 let text = format!("{count} of {cap} — over limit by {}", count - cap);
-                icon_line(part("count"), IconName::TriangleAlert, text, Some(SemanticTone::Problem), cx)
-                    .into_any_element()
+                icon_line(
+                    part("count"),
+                    IconName::TriangleAlert,
+                    text,
+                    Some(SemanticTone::Problem),
+                    cx,
+                )
+                .into_any_element()
             } else {
                 caption(part("count"), format!("{count} of {cap}"), cx).into_any_element()
             }
         });
         let refused = refused.clone().map(|why| {
-            InlineErrorBanner::message(part("refused"), why).on_dismiss(cx.listener(move |this, _, _, cx| {
-                this.exclusion_fields[ix].refused = None;
-                cx.notify();
-            }))
+            InlineErrorBanner::message(part("refused"), why).on_dismiss(cx.listener(
+                move |this, _, _, cx| {
+                    this.exclusion_fields[ix].refused = None;
+                    cx.notify();
+                },
+            ))
         });
         let is_empty = field.read(cx).value().trim().is_empty();
         let this = cx.weak_entity();
@@ -898,9 +1104,13 @@ impl SettingsView {
                                     .aria_label(format!("Add to {}", words.label))
                                     .disabled(is_off)
                                     .on_paste(move |clipboard, _, cx| {
-                                        let Some(text) = clipboard.text() else { return false };
-                                        this.update(cx, |this, cx| this.paste_exclusions(ix, &text, cx))
-                                            .unwrap_or(false)
+                                        let Some(text) = clipboard.text() else {
+                                            return false;
+                                        };
+                                        this.update(cx, |this, cx| {
+                                            this.paste_exclusions(ix, &text, cx)
+                                        })
+                                        .unwrap_or(false)
                                     }),
                             ),
                         )
@@ -910,7 +1120,9 @@ impl SettingsView {
                                 .label("Add")
                                 .accessibility_label(format!("Add to {}", words.label))
                                 .disabled(is_off || is_empty)
-                                .on_click(cx.listener(move |this, _, window, cx| this.add_exclusion(ix, window, cx))),
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.add_exclusion(ix, window, cx)
+                                })),
                         )
                         .children(count),
                 )
@@ -920,7 +1132,11 @@ impl SettingsView {
     }
 
     fn agent_section(&self, cx: &mut Context<Self>) -> FormSection {
-        let safari = if cfg!(target_os = "macos") { " Safari can only reach Vani through this agent." } else { "" };
+        let safari = if cfg!(target_os = "macos") {
+            " Safari can only reach Vani through this agent."
+        } else {
+            ""
+        };
         FormSection::new("settings.agent", "Browser suggestions (Vani Apply agent)")
             .footer(format!(
                 "Suggest in the browser panel sends the page's new free-text questions (labels only) to the decision \
@@ -980,7 +1196,9 @@ impl SettingsView {
                         Button::new("settings.bank.show")
                             .outline()
                             .label(format!("Show Store in {FILE_MANAGER}"))
-                            .on_click(move |_, _, cx| external::reveal(std::slice::from_ref(&folder), cx))
+                            .on_click(move |_, _, cx| {
+                                external::reveal(std::slice::from_ref(&folder), cx)
+                            })
                     })),
             )
             .child(
@@ -1011,7 +1229,11 @@ impl SettingsView {
                                 .disabled(is_blocked)
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     // Dropped: the app says what came of it.
-                                    drop(this.app.update(cx, |app, cx| app.restore_pre_import_backup(cx)));
+                                    drop(
+                                        this.app.update(cx, |app, cx| {
+                                            app.restore_pre_import_backup(cx)
+                                        }),
+                                    );
                                 })),
                         ),
                 )
@@ -1020,9 +1242,12 @@ impl SettingsView {
 
     fn support_section(&self, cx: &mut Context<Self>) -> FormSection {
         let page = |id: &'static str, label: &'static str, url: &'static str| {
-            Button::new(id).outline().label(label).on_click(move |_, _, cx| {
-                external::open(url, cx);
-            })
+            Button::new(id)
+                .outline()
+                .label(label)
+                .on_click(move |_, _, cx| {
+                    external::open(url, cx);
+                })
         };
         FormSection::new("settings.support", "Support & Diagnostics")
             .footer(
@@ -1106,7 +1331,9 @@ fn confirm_import(app: Entity<AppModel>, pending: PendingImport, cx: &mut App) {
         })
     });
     let feedback = cx.global::<AppModels>().feedback.clone();
-    feedback.update(cx, |f, cx| f.confirm(title, message, "Replace Bank", action, cx));
+    feedback.update(cx, |f, cx| {
+        f.confirm(title, message, "Replace Bank", action, cx)
+    });
 }
 
 fn import_message(pending: &PendingImport) -> String {
@@ -1122,7 +1349,9 @@ fn import_message(pending: &PendingImport) -> String {
         1 => message.push_str(" 1 secret-looking entry will be dropped."),
         n => message.push_str(&format!(" {n} secret-looking entries will be dropped.")),
     }
-    message.push_str(" A backup of your current bank will be saved automatically so you can restore it.");
+    message.push_str(
+        " A backup of your current bank will be saved automatically so you can restore it.",
+    );
     message
 }
 
@@ -1147,7 +1376,11 @@ fn collapsed(s: &str) -> String {
 }
 
 fn cap(list: ExclusionListsField, saved: &Exclusions) -> i64 {
-    if list == ExclusionListsField::Descriptions { saved.max_descriptions } else { saved.max_entries }
+    if list == ExclusionListsField::Descriptions {
+        saved.max_descriptions
+    } else {
+        saved.max_entries
+    }
 }
 
 /// How one exclusion list is spoken of.
@@ -1199,7 +1432,12 @@ fn words(list: ExclusionListsField) -> ExclusionWords {
             "Drops a role whose description contains one. The ledger records only that a phrase matched, never which.",
         ),
     };
-    ExclusionWords { id, label, prompt, help }
+    ExclusionWords {
+        id,
+        label,
+        prompt,
+        help,
+    }
 }
 
 #[cfg(test)]

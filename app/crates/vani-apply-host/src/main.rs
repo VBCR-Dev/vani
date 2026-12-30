@@ -24,8 +24,10 @@ use vani_kit::contacts;
 use vani_kit::credential_store::KeychainCredentialStore;
 use vani_kit::diagnostic_bundle::DiagnosticBundleClient;
 use vani_kit::draft_settings::DraftSettings;
-use vani_kit::drafting::{candidates, locate, DraftRunnerKeySource};
-use vani_kit::native_messaging::{encode_reply, read_message, reply_frame, NativeMessagingReadError};
+use vani_kit::drafting::{DraftRunnerKeySource, candidates, locate};
+use vani_kit::native_messaging::{
+    NativeMessagingReadError, encode_reply, read_message, reply_frame,
+};
 use vani_kit::native_protocol::{self, NativeProtocolOptions, OpenResume};
 use vani_kit::vani_process::{helpers_directory, process_environment};
 
@@ -59,7 +61,9 @@ fn locked(activity: &Mutex<Activity>) -> MutexGuard<'_, Activity> {
 }
 
 fn main() {
-    let args: Vec<String> = std::env::args_os().map(|a| a.to_string_lossy().into_owned()).collect();
+    let args: Vec<String> = std::env::args_os()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
     if args.get(1).is_some_and(|a| a == "--version") {
         println!("vani-apply-host protocol {}", native_protocol::VERSION);
         return;
@@ -72,15 +76,24 @@ fn main() {
     // protection (a same-user process can pass any id), and the id the user
     // chose lives in the app's defaults, which this host cannot read. A 2026-10
     // audit's exact-id check was declined on that ground (Fable D18).
-    if !args.get(1).is_some_and(|a| a.starts_with("chrome-extension://")) {
-        fail("started without a chrome-extension:// origin; this binary is run by Chrome, not by hand");
+    if !args
+        .get(1)
+        .is_some_and(|a| a.starts_with("chrome-extension://"))
+    {
+        fail(
+            "started without a chrome-extension:// origin; this binary is run by Chrome, not by hand",
+        );
     }
 
     // `--store-dir <absolute path>` (after the origin) points the host at another
     // store; the process tests use it so they never touch the real App Group
     // container. Chrome never passes it.
     let store = match path_after(&args, "--store-dir") {
-        Some(dir) => BankStore::new(dir, BankStore::DEFAULT_MAX_ACTIVITY_BYTES, BankStore::DEFAULT_LOCK_WAIT),
+        Some(dir) => BankStore::new(
+            dir,
+            BankStore::DEFAULT_MAX_ACTIVITY_BYTES,
+            BankStore::DEFAULT_LOCK_WAIT,
+        ),
         None => BankStore::shared().unwrap_or_else(|e| fail(e)),
     };
 
@@ -105,7 +118,10 @@ fn main() {
         Ok(pipes) => pipes,
         Err(e) => fail(e),
     };
-    let activity = Arc::new(Mutex::new(Activity { last_request: Instant::now(), busy: false }));
+    let activity = Arc::new(Mutex::new(Activity {
+        last_request: Instant::now(),
+        busy: false,
+    }));
     exit_when_idle(Arc::clone(&activity));
 
     let host = Host {
@@ -124,9 +140,15 @@ fn main() {
         let reply = match read_message(&mut input) {
             Ok(None) => return,
             Ok(Some(request)) => {
-                *locked(&activity) = Activity { last_request: Instant::now(), busy: true };
+                *locked(&activity) = Activity {
+                    last_request: Instant::now(),
+                    busy: true,
+                };
                 let reply = reply_frame(&request, |obj| host.answer(obj));
-                *locked(&activity) = Activity { last_request: Instant::now(), busy: false };
+                *locked(&activity) = Activity {
+                    last_request: Instant::now(),
+                    busy: false,
+                };
                 reply
             }
             Err(e) => match e.downcast_ref() {
@@ -146,16 +168,18 @@ fn main() {
 /// Exit after 60 s with no request, but never while one is being answered: a
 /// draft can take up to `DraftRunner::TIMEOUT`.
 fn exit_when_idle(activity: Arc<Mutex<Activity>>) {
-    thread::spawn(move || loop {
-        thread::sleep(IDLE_CHECK);
-        let idle = {
-            let now = locked(&activity);
-            !now.busy && now.last_request.elapsed() > IDLE
-        };
-        // A persistent port (Chrome's connectNative) can send a request at the moment the idle
-        // time runs out: a frame already waiting on stdin is not idle, so it is answered first.
-        if idle && !system::input_pending() {
-            exit(0);
+    thread::spawn(move || {
+        loop {
+            thread::sleep(IDLE_CHECK);
+            let idle = {
+                let now = locked(&activity);
+                !now.busy && now.last_request.elapsed() > IDLE
+            };
+            // A persistent port (Chrome's connectNative) can send a request at the moment the idle
+            // time runs out: a frame already waiting on stdin is not idle, so it is answered first.
+            if idle && !system::input_pending() {
+                exit(0);
+            }
         }
     });
 }
@@ -178,7 +202,13 @@ impl Host {
         let drafter = DraftSettings::runner_loading_from(dir, &self.vani, self.keys.clone());
         let options = NativeProtocolOptions {
             agent: Some(Arc::clone(&self.agent) as Arc<dyn AgentClient>),
-            jobs: Some(DraftSettings::jobs_backend(dir, &self.vani, JOBS_TIMEOUT, false, false)),
+            jobs: Some(DraftSettings::jobs_backend(
+                dir,
+                &self.vani,
+                JOBS_TIMEOUT,
+                false,
+                false,
+            )),
             similar: Some(DraftSettings::similar(dir, &self.vani, false, None)),
             contacts: contacts::client(dir, drafter.clone(), &process_environment()),
             credentials: Some(Arc::new(KeychainCredentialStore::new(
@@ -188,6 +218,12 @@ impl Host {
             diagnostic_bundle: Some(Arc::clone(&self.diagnostic_bundle)),
             drafter: Some(drafter),
         };
-        native_protocol::handle(request, &self.store, Source::Chrome, &options, Some(&self.open))
+        native_protocol::handle(
+            request,
+            &self.store,
+            Source::Chrome,
+            &options,
+            Some(&self.open),
+        )
     }
 }

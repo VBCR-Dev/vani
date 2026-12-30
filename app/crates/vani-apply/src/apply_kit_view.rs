@@ -9,13 +9,18 @@ use gpui_kit::assets::IconName;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::label::Label;
-use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme, Disableable, Icon, Sizable, StyledExt as _, h_flex, v_flex,
+};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, ElementId, Entity, InteractiveElement, IntoElement, ParentElement,
-    Render, Role, SharedString, StatefulInteractiveElement, Styled, Subscription, Window, div, px,
+    AnyElement, App, AppContext as _, Context, ElementId, Entity, InteractiveElement, IntoElement,
+    ParentElement, Render, Role, SharedString, StatefulInteractiveElement, Styled, Subscription,
+    Window, div, px,
 };
-use vani_kit::apply_kit::{self, ApplyKitAnswerCounts, ApplyKitResumePresence, ApplyKitStep, ApplyKitStepState};
+use vani_kit::apply_kit::{
+    self, ApplyKitAnswerCounts, ApplyKitResumePresence, ApplyKitStep, ApplyKitStepState,
+};
 use vani_kit::bank_store::{BankStore, Source};
 use vani_kit::demo_mode;
 use vani_kit::home_overview::Reading;
@@ -72,13 +77,24 @@ pub struct ApplyKitView {
     _activation: Subscription,
 }
 
-const OPEN_HELP: &str =
-    if cfg!(target_os = "macos") { "Open this job's resume in Preview" } else { "Open this job's resume" };
-const OPEN_LEGACY_HELP: &str =
-    if cfg!(target_os = "macos") { "Open this legacy resume in Preview" } else { "Open this legacy resume" };
+const OPEN_HELP: &str = if cfg!(target_os = "macos") {
+    "Open this job's resume in Preview"
+} else {
+    "Open this job's resume"
+};
+const OPEN_LEGACY_HELP: &str = if cfg!(target_os = "macos") {
+    "Open this legacy resume in Preview"
+} else {
+    "Open this legacy resume"
+};
 
 impl ApplyKitView {
-    pub fn new(job: Rc<Job>, description: Option<SharedString>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        job: Rc<Job>,
+        description: Option<SharedString>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let models = cx.global::<AppModels>();
         let (app, jobs) = (models.app.clone(), models.jobs.clone());
         cx.observe(&app, |_, _, cx| cx.notify()).detach();
@@ -112,12 +128,17 @@ impl ApplyKitView {
         let said = bound.clone();
         let center = ResumeBoundCenter::default_center();
         let token = center.add_observer(Arc::new(move |keys: &[String]| said.put(keys.to_vec())));
-        cx.on_release(move |_, _| center.remove_observer(token)).detach();
+        cx.on_release(move |_, _| center.remove_observer(token))
+            .detach();
         cx.spawn(async move |this, cx| {
             loop {
                 let keys = bound.next().await;
                 let told = this.update(cx, |this, cx| {
-                    let mine = resume_binding::targets(this.job.url.as_deref(), this.job.apply_url.as_deref()).keys;
+                    let mine = resume_binding::targets(
+                        this.job.url.as_deref(),
+                        this.job.apply_url.as_deref(),
+                    )
+                    .keys;
                     if !this.opening && keys.iter().any(|key| mine.contains(key)) {
                         this.reload(cx);
                     }
@@ -130,8 +151,14 @@ impl ApplyKitView {
         .detach();
     }
 
-    pub fn set_job(&mut self, job: Rc<Job>, description: Option<SharedString>, cx: &mut Context<Self>) {
-        let moved = (&job.key, &job.url, &job.apply_url) != (&self.job.key, &self.job.url, &self.job.apply_url);
+    pub fn set_job(
+        &mut self,
+        job: Rc<Job>,
+        description: Option<SharedString>,
+        cx: &mut Context<Self>,
+    ) {
+        let moved = (&job.key, &job.url, &job.apply_url)
+            != (&self.job.key, &self.job.url, &self.job.apply_url);
         self.job = job;
         self.description = description;
         if moved {
@@ -145,8 +172,9 @@ impl ApplyKitView {
         if let Some(why) = app.store_error() {
             return Reading::Failed(why.to_owned());
         }
-        let (total, review) =
-            app.answers().fold((0, 0), |(total, review), a| (total + 1, review + i64::from(a.review)));
+        let (total, review) = app.answers().fold((0, 0), |(total, review), a| {
+            (total + 1, review + i64::from(a.review))
+        });
         Reading::Ready(ApplyKitAnswerCounts::new(total, review))
     }
 
@@ -165,8 +193,15 @@ impl ApplyKitView {
 
     /// This job's tailored resume: the full summary once shown, the list's copy until then.
     fn tailored(&self, cx: &App) -> Option<ResumeSummary> {
-        let detail = cx.global::<AppModels>().jobs.read(cx).detail().filter(|d| d.key == self.job.key);
-        ResumeKnowledge::of(detail, &self.job, false).summary().cloned()
+        let detail = cx
+            .global::<AppModels>()
+            .jobs
+            .read(cx)
+            .detail()
+            .filter(|d| d.key == self.job.key);
+        ResumeKnowledge::of(detail, &self.job, false)
+            .summary()
+            .cloned()
     }
 
     fn store(cx: &App) -> Result<Arc<BankStore>, String> {
@@ -174,7 +209,9 @@ impl ApplyKitView {
         if let Some(why) = app.store_error() {
             return Err(why.to_owned());
         }
-        app.store().cloned().ok_or_else(|| "the answer bank is not open in this window".to_owned())
+        app.store()
+            .cloned()
+            .ok_or_else(|| "the answer bank is not open in this window".to_owned())
     }
 
     fn reload(&mut self, cx: &mut Context<Self>) {
@@ -184,19 +221,42 @@ impl ApplyKitView {
         let store = match Self::store(cx) {
             Ok(store) => store,
             Err(why) => {
-                let error = UserFacingError::new(&format!("Saved resumes could not be read: {why}"), None, true, None);
-                self.resumes = Resumes { loaded: true, error: Some(error), why, ..Resumes::default() };
+                let error = UserFacingError::new(
+                    &format!("Saved resumes could not be read: {why}"),
+                    None,
+                    true,
+                    None,
+                );
+                self.resumes = Resumes {
+                    loaded: true,
+                    error: Some(error),
+                    why,
+                    ..Resumes::default()
+                };
                 return;
             }
         };
         let generation = self.generation;
-        let urls: Vec<String> = [&self.job.url, &self.job.apply_url].into_iter().flatten().cloned().collect();
+        let urls: Vec<String> = [&self.job.url, &self.job.apply_url]
+            .into_iter()
+            .flatten()
+            .cloned()
+            .collect();
         let read = blocking(cx, move || {
             let all = resume_store(&store).catalog()?;
             let matched = ResumeStore::match_urls(&urls, &all);
-            let legacy =
-                if matched.is_none() { ResumeStore::ambiguous_legacy_matches(&urls, &all) } else { Vec::new() };
-            anyhow::Ok(Resumes { listed: all, matched, legacy, loaded: true, ..Resumes::default() })
+            let legacy = if matched.is_none() {
+                ResumeStore::ambiguous_legacy_matches(&urls, &all)
+            } else {
+                Vec::new()
+            };
+            anyhow::Ok(Resumes {
+                listed: all,
+                matched,
+                legacy,
+                loaded: true,
+                ..Resumes::default()
+            })
         });
         drop(run(cx, async move |this, cx| {
             let read = read.await;
@@ -212,7 +272,12 @@ impl ApplyKitView {
                         mapped.can_retry,
                         mapped.recovery_hint.as_deref(),
                     );
-                    Resumes { loaded: true, error: Some(error), why: mapped.message, ..Resumes::default() }
+                    Resumes {
+                        loaded: true,
+                        error: Some(error),
+                        why: mapped.message,
+                        ..Resumes::default()
+                    }
                 });
                 cx.notify();
             });
@@ -225,7 +290,8 @@ impl ApplyKitView {
         }
         let Ok(store) = Self::store(cx) else { return };
         cx.notify();
-        let targets = resume_binding::targets(self.job.url.as_deref(), self.job.apply_url.as_deref());
+        let targets =
+            resume_binding::targets(self.job.url.as_deref(), self.job.apply_url.as_deref());
         if targets.keys.is_empty() {
             let why = targets.skipped.first().map(String::as_str);
             let why = why.unwrap_or("this job has no address a browser resume can be saved under");
@@ -239,7 +305,15 @@ impl ApplyKitView {
             let resumes = resume_store(&store);
             let (entry, data) = resumes.get(&key)?.ok_or_else(no_longer_saved)?;
             let center = ResumeBoundCenter::default_center();
-            resume_binding::bind(&data, &entry.name, &targets.keys, &resumes, Some(&store), Source::App, center)?;
+            resume_binding::bind(
+                &data,
+                &entry.name,
+                &targets.keys,
+                &resumes,
+                Some(&store),
+                Source::App,
+                center,
+            )?;
             anyhow::Ok(())
         });
         drop(run(cx, async move |this, cx| {
@@ -248,7 +322,10 @@ impl ApplyKitView {
                 this.reusing_legacy = false;
                 match bound {
                     Ok(()) => this.reload(cx),
-                    Err(e) => this.open_error = Some(UserFacingError::new(&e.to_string(), None, false, None)),
+                    Err(e) => {
+                        this.open_error =
+                            Some(UserFacingError::new(&e.to_string(), None, false, None))
+                    }
                 }
                 cx.notify();
             });
@@ -266,9 +343,16 @@ impl ApplyKitView {
         let key = item.key.clone();
         self.last_opened = Some(item);
         let copied = blocking(cx, move || -> anyhow::Result<PathBuf> {
-            let (entry, data) = resume_store(&store).get(&key)?.ok_or_else(no_longer_saved)?;
+            let (entry, data) = resume_store(&store)
+                .get(&key)?
+                .ok_or_else(no_longer_saved)?;
             // The name just read with the bytes, not the one the list was showing.
-            Ok(ResumeStore::preview_copy(&entry.name, &data, None, demo_mode::root())?)
+            Ok(ResumeStore::preview_copy(
+                &entry.name,
+                &data,
+                None,
+                demo_mode::root(),
+            )?)
         });
         drop(run(cx, async move |this, cx| {
             let copied = copied.await;
@@ -290,7 +374,9 @@ impl ApplyKitView {
         self.marking = true;
         cx.notify();
         let jobs = cx.global::<AppModels>().jobs.clone();
-        let marked = jobs.update(cx, |m, cx| m.set_mark(&self.job.key, Some(JobMark::Applied), cx));
+        let marked = jobs.update(cx, |m, cx| {
+            m.set_mark(&self.job.key, Some(JobMark::Applied), cx)
+        });
         drop(run(cx, async move |this, cx| {
             marked.await;
             _ = this.update(cx, |this, cx| {
@@ -328,7 +414,12 @@ impl ApplyKitView {
                     .min_w_0()
                     .items_start()
                     .gap_1()
-                    .child(Label::new(step.title.clone()).id("title").font_subheadline().font_medium())
+                    .child(
+                        Label::new(step.title.clone())
+                            .id("title")
+                            .font_subheadline()
+                            .font_medium(),
+                    )
                     .children(details),
             )
             .into_any_element()
@@ -337,10 +428,15 @@ impl ApplyKitView {
     fn answers_step(&self, step: &ApplyKitStep, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let line = match (&step.state, self.answers(cx)) {
             (ApplyKitStepState::Unavailable(why), _) => Some(
-                caption("applykit.answers", format!("The saved answers could not be read: {why}"))
-                    .semantic_foreground(SemanticTone::Warning, cx),
+                caption(
+                    "applykit.answers",
+                    format!("The saved answers could not be read: {why}"),
+                )
+                .semantic_foreground(SemanticTone::Warning, cx),
             ),
-            (_, Reading::Ready(counts)) => Some(caption("applykit.answers", counts.line()).text_secondary(cx)),
+            (_, Reading::Ready(counts)) => {
+                Some(caption("applykit.answers", counts.line()).text_secondary(cx))
+            }
             _ => None,
         };
         let is_closed = Self::store(cx).is_err();
@@ -348,13 +444,19 @@ impl ApplyKitView {
             .tooltip("Draft a long free-text answer from this posting, then save it as a review-flagged answer")
             .disabled(is_closed)
             .on_click(cx.listener(|this, _, window, cx| this.draft(window, cx)));
-        line.map(IntoElement::into_any_element).into_iter().chain([button.into_any_element()]).collect()
+        line.map(IntoElement::into_any_element)
+            .into_iter()
+            .chain([button.into_any_element()])
+            .collect()
     }
 
     fn resume_step(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let resumes = &self.resumes;
-        let mut out =
-            vec![caption("applykit.resumeNote", apply_kit::RESUME_NOTE).text_secondary(cx).into_any_element()];
+        let mut out = vec![
+            caption("applykit.resumeNote", apply_kit::RESUME_NOTE)
+                .text_secondary(cx)
+                .into_any_element(),
+        ];
         if let Some(error) = &resumes.error {
             out.push(
                 InlineErrorBanner::new("applykit.resumeError", error.clone())
@@ -366,15 +468,25 @@ impl ApplyKitView {
                     .into_any_element(),
             );
         } else if !resumes.loaded {
-            out.push(caption("applykit.resume", "Checking saved resumes…").text_secondary(cx).into_any_element());
+            out.push(
+                caption("applykit.resume", "Checking saved resumes…")
+                    .text_secondary(cx)
+                    .into_any_element(),
+            );
         } else if let Some(matched) = resumes.matched.clone() {
             out.push(caption("applykit.resume", detail_of(&matched)).into_any_element());
-            let label = if self.opening { "Opening…" } else { "View resume" };
+            let label = if self.opening {
+                "Opening…"
+            } else {
+                "View resume"
+            };
             out.push(
                 small_button("applykit.view", label)
                     .tooltip(OPEN_HELP)
                     .disabled(self.opening)
-                    .on_click(cx.listener(move |this, _, _, cx| this.open_listed(matched.clone(), cx)))
+                    .on_click(
+                        cx.listener(move |this, _, _, cx| this.open_listed(matched.clone(), cx)),
+                    )
                     .into_any_element(),
             );
         } else {
@@ -383,7 +495,11 @@ impl ApplyKitView {
             } else {
                 "No resume is saved for this posting."
             };
-            out.push(caption("applykit.resume", none).text_secondary(cx).into_any_element());
+            out.push(
+                caption("applykit.resume", none)
+                    .text_secondary(cx)
+                    .into_any_element(),
+            );
             if !resumes.legacy.is_empty() {
                 out.push(self.legacy(cx));
             }
@@ -396,12 +512,18 @@ impl ApplyKitView {
             let is_lost = !has_copy && tailored.as_ref().is_some_and(|s| s.used > 0);
             let line = caption("applykit.tailored", line);
             out.push(
-                if is_lost { line.semantic_foreground(SemanticTone::Warning, cx) } else { line }.into_any_element(),
+                if is_lost {
+                    line.semantic_foreground(SemanticTone::Warning, cx)
+                } else {
+                    line
+                }
+                .into_any_element(),
             );
         }
         let resume = cx.global::<AppModels>().jobs.read(cx).resume.clone();
         if resume.read(cx).is_available()
-            && let ResumeUseAction::Available { version } = resume_card::card(tailored.as_ref()).r#use
+            && let ResumeUseAction::Available { version } =
+                resume_card::card(tailored.as_ref()).r#use
         {
             let is_blocked = resume.read(cx).blocked_reason(&self.job).is_some();
             let job = Rc::clone(&self.job);
@@ -419,7 +541,9 @@ impl ApplyKitView {
             let count = resumes.listed.len();
             out.push(
                 small_button("applykit.saved", format!("Saved resumes ({count})"))
-                    .tooltip("Every resume saved for a job, including ones this posting did not match")
+                    .tooltip(
+                        "Every resume saved for a job, including ones this posting did not match",
+                    )
                     .on_click(cx.listener(|_, _, window, cx| {
                         let kit = cx.entity();
                         let sheet = cx.new(|cx| SavedResumesSheet::new(kit, cx));
@@ -516,19 +640,31 @@ impl ApplyKitView {
 
     fn applied_step(&self, step: &ApplyKitStep, cx: &mut Context<Self>) -> Vec<AnyElement> {
         vec![if step.state == ApplyKitStepState::Done {
-            caption("applykit.applied", "Marked applied").text_secondary(cx).into_any_element()
-        } else {
-            small_button("applykit.mark", if self.marking { "Marking…" } else { "Mark applied" })
-                .tooltip("Record that you applied to this job")
-                .disabled(self.marking)
-                .on_click(cx.listener(|this, _, _, cx| this.mark(cx)))
+            caption("applykit.applied", "Marked applied")
+                .text_secondary(cx)
                 .into_any_element()
+        } else {
+            small_button(
+                "applykit.mark",
+                if self.marking {
+                    "Marking…"
+                } else {
+                    "Mark applied"
+                },
+            )
+            .tooltip("Record that you applied to this job")
+            .disabled(self.marking)
+            .on_click(cx.listener(|this, _, _, cx| this.mark(cx)))
+            .into_any_element()
         }]
     }
 }
 
 fn resume_store(store: &BankStore) -> ResumeStore {
-    ResumeStore::new(store.directory.join("resumes"), ResumeStore::DEFAULT_LOCK_WAIT)
+    ResumeStore::new(
+        store.directory.join("resumes"),
+        ResumeStore::DEFAULT_LOCK_WAIT,
+    )
 }
 
 /// A resume the list still names, whose file the store no longer has.
@@ -552,10 +688,16 @@ fn small_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> But
 fn marker(step: &ApplyKitStep, cx: &App) -> AnyElement {
     let n = step.number;
     let (icon, tone, said) = match step.state {
-        ApplyKitStepState::Done => (IconName::CircleCheck, SemanticTone::Healthy, format!("Step {n}, done")),
-        ApplyKitStepState::Unavailable(_) => {
-            (IconName::TriangleAlert, SemanticTone::Warning, format!("Step {n}, could not be checked"))
-        }
+        ApplyKitStepState::Done => (
+            IconName::CircleCheck,
+            SemanticTone::Healthy,
+            format!("Step {n}, done"),
+        ),
+        ApplyKitStepState::Unavailable(_) => (
+            IconName::TriangleAlert,
+            SemanticTone::Warning,
+            format!("Step {n}, could not be checked"),
+        ),
         ApplyKitStepState::Todo | ApplyKitStepState::Manual => {
             return div()
                 .id("marker")
@@ -583,7 +725,11 @@ fn marker(step: &ApplyKitStep, cx: &App) -> AnyElement {
         .aria_label(said)
         .flex_shrink_0()
         .size(px(18.))
-        .child(Icon::new(icon).with_size(px(18.)).text_color(tone.foreground(cx)))
+        .child(
+            Icon::new(icon)
+                .with_size(px(18.))
+                .text_color(tone.foreground(cx)),
+        )
         .into_any_element()
 }
 
@@ -627,7 +773,11 @@ impl Render for SavedResumesSheet {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (items, opening, error) = {
             let kit = self.kit.read(cx);
-            (kit.resumes.listed.clone(), kit.opening, kit.open_error.clone())
+            (
+                kit.resumes.listed.clone(),
+                kit.opening,
+                kit.open_error.clone(),
+            )
         };
         let subtitle = if cfg!(target_os = "macos") {
             "Each file is the resume chosen for one job. Open it in Preview and check it before you submit."
@@ -638,14 +788,21 @@ impl Render for SavedResumesSheet {
         AdaptiveModalSheet::new("jobs.resumes", "Saved resumes", self, cx)
             .subtitle(subtitle)
             .dismiss_label("Done")
-            .footer_leading(Label::new("Esc to close").id("jobs.resumes.esc").font_caption().text_secondary(cx))
+            .footer_leading(
+                Label::new("Esc to close")
+                    .id("jobs.resumes.esc")
+                    .font_caption()
+                    .text_secondary(cx),
+            )
             .children(error.map(|error| {
-                InlineErrorBanner::message("jobs.resumes.openError", error.message).on_dismiss(move |_, _, cx| {
-                    dismissed.update(cx, |kit, cx| {
-                        kit.open_error = None;
-                        cx.notify();
-                    })
-                })
+                InlineErrorBanner::message("jobs.resumes.openError", error.message).on_dismiss(
+                    move |_, _, cx| {
+                        dismissed.update(cx, |kit, cx| {
+                            kit.open_error = None;
+                            cx.notify();
+                        })
+                    },
+                )
             }))
             .children(items.into_iter().enumerate().map(|(i, item)| {
                 let kit = self.kit.clone();
@@ -654,15 +811,19 @@ impl Render for SavedResumesSheet {
                     .w_full()
                     .gap_2()
                     .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(Label::new(detail_of(&item)).id("name").font_callout().line_clamp(2)),
+                        div().flex_1().min_w_0().child(
+                            Label::new(detail_of(&item))
+                                .id("name")
+                                .font_callout()
+                                .line_clamp(2),
+                        ),
                     )
                     .child(
                         small_button(("jobs.resumes.view", i), "View")
                             .disabled(opening)
-                            .on_click(move |_, _, cx| kit.update(cx, |kit, cx| kit.open_listed(item.clone(), cx))),
+                            .on_click(move |_, _, cx| {
+                                kit.update(cx, |kit, cx| kit.open_listed(item.clone(), cx))
+                            }),
                     )
             }))
     }

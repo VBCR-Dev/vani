@@ -78,22 +78,35 @@ impl ScheduleToggle {
                 "This copy was launched with {} YES, so it never registers the schedule agent. Relaunch it without that argument.",
                 AgentLaunch::ARGUMENT
             );
-            return ScheduleToggle { is_enabled: false, ..plain(is_on, "Left alone on purpose", Some(detail)) };
+            return ScheduleToggle {
+                is_enabled: false,
+                ..plain(is_on, "Left alone on purpose", Some(detail))
+            };
         }
         if let Some(error) = error.filter(|e| !e.is_empty()) {
             return ScheduleToggle {
                 tone: ScheduleToggleTone::Problem,
                 offers_login_items: true,
-                ..plain(is_on, "Could not change the schedule agent", Some(sentence(error)))
+                ..plain(
+                    is_on,
+                    "Could not change the schedule agent",
+                    Some(sentence(error)),
+                )
             };
         }
         // A file that must not be registered disables the switch only while the agent is off.
         // An agent that is already on can still be turned off.
-        if let (ScheduleAgentBundleCopy::Unusable(why), NotFound | NotRegistered) = (copy, registration) {
+        if let (ScheduleAgentBundleCopy::Unusable(why), NotFound | NotRegistered) =
+            (copy, registration)
+        {
             return ScheduleToggle {
                 is_enabled: false,
                 tone: ScheduleToggleTone::Problem,
-                ..plain(false, "This copy of the app cannot register the schedule agent", Some(why.clone()))
+                ..plain(
+                    false,
+                    "This copy of the app cannot register the schedule agent",
+                    Some(why.clone()),
+                )
             };
         }
         // A never-registered agent and a bundle with no plist both come back `NotFound`.
@@ -168,7 +181,11 @@ impl ScheduleToggle {
         }
     }
 
-    pub fn order(on: bool, repair: bool, status: ScheduleToggleRegistration) -> ScheduleToggleOrder {
+    pub fn order(
+        on: bool,
+        repair: bool,
+        status: ScheduleToggleRegistration,
+    ) -> ScheduleToggleOrder {
         use ScheduleToggleRegistration::*;
         if !on {
             return match status {

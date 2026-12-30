@@ -12,7 +12,8 @@ use time::OffsetDateTime;
 use unicode_segmentation::UnicodeSegmentation as _;
 
 use crate::bank::{
-    Answer, Bank, FieldKind, MAX_ANSWERS, MAX_OPTIONS, MAX_VALUE_CHARS, REVIEW_CHARS, Sensitivity, iso_now,
+    Answer, Bank, FieldKind, MAX_ANSWERS, MAX_OPTIONS, MAX_VALUE_CHARS, REVIEW_CHARS, Sensitivity,
+    iso_now,
 };
 use crate::classifier;
 
@@ -71,10 +72,19 @@ pub(crate) fn trim_spaces(s: &str) -> &str {
 /// Choice answers are one option per line; text answers are the whole text.
 pub fn values(text: &str, kind: FieldKind) -> Vec<String> {
     if kind.is_choice() {
-        return text.split(is_newline).map(trim_spaces).filter(|l| !l.is_empty()).map(str::to_owned).collect();
+        return text
+            .split(is_newline)
+            .map(trim_spaces)
+            .filter(|l| !l.is_empty())
+            .map(str::to_owned)
+            .collect();
     }
     let t = text.trim();
-    if t.is_empty() { Vec::new() } else { vec![t.to_owned()] }
+    if t.is_empty() {
+        Vec::new()
+    } else {
+        vec![t.to_owned()]
+    }
 }
 
 pub fn text(answer: &Answer) -> String {
@@ -85,7 +95,11 @@ pub(crate) fn checked(value: Vec<String>) -> Result<Vec<String>, EditError> {
     if value.is_empty() {
         return Err(EditError::EmptyAnswer);
     }
-    if value.len() > MAX_OPTIONS || value.iter().any(|v| v.encode_utf16().count() > MAX_VALUE_CHARS) {
+    if value.len() > MAX_OPTIONS
+        || value
+            .iter()
+            .any(|v| v.encode_utf16().count() > MAX_VALUE_CHARS)
+    {
         return Err(EditError::TooLong);
     }
     Ok(value)
@@ -102,7 +116,11 @@ pub(crate) fn wordings(a: &Answer) -> impl Iterator<Item = &str> {
 
 /// The most used, then the newest, then the smaller key.
 fn preferred<'a>(best: &'a Answer, a: &'a Answer) -> &'a Answer {
-    if (a.uses, &a.updated_at, &best.key) <= (best.uses, &best.updated_at, &a.key) { best } else { a }
+    if (a.uses, &a.updated_at, &best.key) <= (best.uses, &best.updated_at, &a.key) {
+        best
+    } else {
+        a
+    }
 }
 
 /// The answer that already holds this question, under its own key or a sibling
@@ -119,14 +137,18 @@ pub fn owner<'a>(question: &str, kind: FieldKind, bank: &'a Bank) -> Option<&'a 
         return Some(direct);
     }
     let sensitivity = classifier::classify(kind, question, "", "");
-    let comparable = |a: &Answer| a.sensitivity == sensitivity && a.kind.is_choice() == kind.is_choice();
+    let comparable =
+        |a: &Answer| a.sensitivity == sensitivity && a.kind.is_choice() == kind.is_choice();
     if let Some((base, n)) = entry_mark(&key)
         && n >= 2
         && let Some(first) = owner(&base, kind, bank)
     {
         let at = wordings(first)
             .filter(|w| entry_mark(&classifier::normalize_label(w)).is_none())
-            .filter_map(|w| bank.answers.get(&classifier::normalize_label(&section_label(w, n))))
+            .filter_map(|w| {
+                bank.answers
+                    .get(&classifier::normalize_label(&section_label(w, n)))
+            })
             .filter(|a| a.key != first.key && comparable(a))
             .reduce(preferred);
         if at.is_some() {
@@ -145,8 +167,9 @@ pub fn owner<'a>(question: &str, kind: FieldKind, bank: &'a Bank) -> Option<&'a 
 
 /// The question and the entry number a normalized label ends in ("degree vani section 2"), or None: extension/src/sections.ts MARK.
 pub(crate) fn entry_mark(normalized: &str) -> Option<(String, i64)> {
-    static MARK: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new("(?:^| )vani section ([0-9]{1,2})$").expect("the pattern is fixed"));
+    static MARK: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new("(?:^| )vani section ([0-9]{1,2})$").expect("the pattern is fixed")
+    });
     let found = MARK.captures(normalized)?;
     let n = found[1].parse().ok()?;
     Some((normalized[..found.get(0)?.start()].to_owned(), n))
@@ -164,7 +187,11 @@ pub(crate) fn section_label(label: &str, n: i64) -> String {
         if base.is_empty() || entry_mark(&classifier::normalize_label(&out)).is_some() {
             return out;
         }
-        let cut = base.grapheme_indices(true).rev().nth(19).map_or(0, |(i, _)| i);
+        let cut = base
+            .grapheme_indices(true)
+            .rev()
+            .nth(19)
+            .map_or(0, |(i, _)| i);
         base = base[..cut].trim_end();
     }
 }
@@ -210,7 +237,12 @@ pub fn new_answer(
 /// An existing answer with a new value. The draft flag follows the length, as on capture.
 pub fn edited(answer: &Answer, text: &str, now: OffsetDateTime) -> Result<Answer, EditError> {
     let value = checked(values(text, answer.kind))?;
-    Ok(Answer { review: review(answer.kind, &value), value, updated_at: iso_now(now), ..answer.clone() })
+    Ok(Answer {
+        review: review(answer.kind, &value),
+        value,
+        updated_at: iso_now(now),
+        ..answer.clone()
+    })
 }
 
 /// A hostname typed into the disabled-sites list, or None when it is not one.
@@ -218,7 +250,9 @@ pub fn hostname(input: &str) -> Option<String> {
     let mut s = input.trim().to_lowercase();
     // Only an address written with "//" has a host; the parser would also find one in "https:x.com".
     if s.contains("://")
-        && let Some(host) = url::Url::parse(&s).ok().and_then(|u| u.host_str().map(str::to_owned))
+        && let Some(host) = url::Url::parse(&s)
+            .ok()
+            .and_then(|u| u.host_str().map(str::to_owned))
     {
         s = host;
     }
@@ -234,7 +268,12 @@ pub fn hostname(input: &str) -> Option<String> {
 /// Save a model draft as the answer to `question`: a new answer, or the
 /// existing one's value replaced. Always marked for review, so the extension
 /// fills it yellow and never as a confident answer.
-pub fn saving_draft(question: &str, text: &str, bank: &Bank, now: OffsetDateTime) -> Result<Answer, EditError> {
+pub fn saving_draft(
+    question: &str,
+    text: &str,
+    bank: &Bank,
+    now: OffsetDateTime,
+) -> Result<Answer, EditError> {
     let mut a = match owner(question, FieldKind::Textarea, bank) {
         Some(existing) => edited(existing, text, now)?,
         None => new_answer(question, FieldKind::Textarea, text, bank, now)?,

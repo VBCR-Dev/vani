@@ -4,7 +4,7 @@ use std::collections::{HashMap, VecDeque};
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::{mpsc, Arc, Condvar, Mutex, MutexGuard, PoisonError, TryLockError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, TryLockError, mpsc};
 use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value};
@@ -100,7 +100,11 @@ impl SimilarResident {
         Self::with_environment(binary, environment.into_iter().collect(), grace)
     }
 
-    fn with_environment(binary: PathBuf, environment: HashMap<String, String>, grace: Duration) -> Self {
+    fn with_environment(
+        binary: PathBuf,
+        environment: HashMap<String, String>,
+        grace: Duration,
+    ) -> Self {
         Self {
             binary,
             environment,
@@ -123,7 +127,10 @@ impl SimilarResident {
     #[cfg(test)]
     /// The running process's pid, for tests.
     pub(crate) fn pid(&self) -> Option<u32> {
-        self.state().running.as_ref().map(|r| locked(&r.process).id())
+        self.state()
+            .running
+            .as_ref()
+            .map(|r| locked(&r.process).id())
     }
 
     /// Asks the process one request, starting it if none is running (or the one running is from a replaced binary),
@@ -192,11 +199,15 @@ impl SimilarResident {
         }
         let (why, close_first) = match r.lines.next(hard_limit, &id) {
             SimilarResidentLinesNext::Line(line) => return self.answer(&line, &id, &r),
-            SimilarResidentLinesNext::Eof => {
-                ("the resident process ended before it answered".to_owned(), true)
-            }
+            SimilarResidentLinesNext::Eof => (
+                "the resident process ended before it answered".to_owned(),
+                true,
+            ),
             SimilarResidentLinesNext::TooLong => (
-                format!("the resident process sent a line longer than {} bytes", Self::MAX_LINE_BYTES),
+                format!(
+                    "the resident process sent a line longer than {} bytes",
+                    Self::MAX_LINE_BYTES
+                ),
                 true,
             ),
             SimilarResidentLinesNext::TimedOut => (
@@ -281,7 +292,12 @@ impl SimilarResident {
             old.retire();
             std::thread::spawn(move || old.stop());
         }
-        let r = Arc::new(make(key.binary.clone(), config_path, state_dir, vani_process::TERMINATION_GRACE));
+        let r = Arc::new(make(
+            key.binary.clone(),
+            config_path,
+            state_dir,
+            vani_process::TERMINATION_GRACE,
+        ));
         shared.current = Some((key, Arc::clone(&r)));
         Some(r)
     }
@@ -371,7 +387,11 @@ impl SimilarResident {
             self.detach_and_end(&r, false);
             Err(why.to_owned())
         };
-        if !Self::write(b"{\"id\":\"hello\",\"op\":\"hello\"}\n".to_vec(), &r, hard_limit) {
+        if !Self::write(
+            b"{\"id\":\"hello\",\"op\":\"hello\"}\n".to_vec(),
+            &r,
+            hard_limit,
+        ) {
             return fail("the resident process did not take its hello");
         }
         match r.lines.next(hard_limit, "hello") {
@@ -405,7 +425,10 @@ impl SimilarResident {
     /// Why a hello line is not one this client speaks with, or `None`.
     pub(crate) fn hello_problem(line: &[u8]) -> Option<String> {
         let hello: Value = serde_json::from_slice(line).unwrap_or_default();
-        let Some(result) = hello.get("result").filter(|r| r.is_object() && hello["ok"] == true) else {
+        let Some(result) = hello
+            .get("result")
+            .filter(|r| r.is_object() && hello["ok"] == true)
+        else {
             return Some("the resident process's hello was not understood".to_owned());
         };
         let protocol = &result["protocol"];
@@ -598,7 +621,7 @@ impl SimilarResidentBinaryIdentity {
     pub(crate) fn new(path: &Path) -> Option<Self> {
         use std::os::windows::io::AsRawHandle;
         use windows_sys::Win32::Storage::FileSystem::{
-            GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+            BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
         };
         let file = std::fs::File::open(path).ok()?;
         let mut info = BY_HANDLE_FILE_INFORMATION::default();
@@ -608,7 +631,10 @@ impl SimilarResidentBinaryIdentity {
         }
         let wide = |high: u32, low: u32| u64::from(high) << 32 | u64::from(low);
         // 100 ns ticks since 1601: only compared, so they are kept as they are.
-        let written = wide(info.ftLastWriteTime.dwHighDateTime, info.ftLastWriteTime.dwLowDateTime);
+        let written = wide(
+            info.ftLastWriteTime.dwHighDateTime,
+            info.ftLastWriteTime.dwLowDateTime,
+        );
         Some(Self {
             device: info.dwVolumeSerialNumber.into(),
             inode: wide(info.nFileIndexHigh, info.nFileIndexLow),
@@ -660,7 +686,9 @@ impl SimilarResidentRunning {
 
     /// Writes all of `data` unless stdin was closed; false on a failed write (the process is gone).
     pub(crate) fn write(&self, data: &[u8]) -> bool {
-        locked(&self.stdin).as_mut().is_some_and(|stdin| stdin.write_all(data).is_ok())
+        locked(&self.stdin)
+            .as_mut()
+            .is_some_and(|stdin| stdin.write_all(data).is_ok())
     }
 
     /// Closes stdin once no write is under way within `wait`; false when one held it that long.

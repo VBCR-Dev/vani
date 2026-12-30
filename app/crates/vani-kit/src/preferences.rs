@@ -38,11 +38,17 @@ impl Preferences {
         .then_some(swift_default as fn(&str) -> Option<Value>);
         #[cfg(not(target_os = "macos"))]
         let earlier = None;
-        Self { earlier, ..Self::new(store.join(Self::FILE_NAME)) }
+        Self {
+            earlier,
+            ..Self::new(store.join(Self::FILE_NAME))
+        }
     }
 
     pub fn new(file: PathBuf) -> Self {
-        Self { file, earlier: None }
+        Self {
+            file,
+            earlier: None,
+        }
     }
 
     pub fn file(&self) -> &Path {
@@ -154,7 +160,9 @@ fn swift_default(key: &str) -> Option<Value> {
     let key = CFString::new(key);
     let domain = CFString::new(crate::similar_resident::SimilarResident::DEFAULTS_DOMAIN);
     // SAFETY: both strings live through the call.
-    let value = unsafe { CFPreferencesCopyAppValue(key.as_concrete_TypeRef(), domain.as_concrete_TypeRef()) };
+    let value = unsafe {
+        CFPreferencesCopyAppValue(key.as_concrete_TypeRef(), domain.as_concrete_TypeRef())
+    };
     if value.is_null() {
         return None;
     }
@@ -163,7 +171,9 @@ fn swift_default(key: &str) -> Option<Value> {
     if let Some(b) = value.downcast::<CFBoolean>() {
         Some(bool::from(b).into())
     } else if let Some(n) = value.downcast::<CFNumber>() {
-        n.to_i64().map(Value::from).or_else(|| n.to_f64().map(Value::from))
+        n.to_i64()
+            .map(Value::from)
+            .or_else(|| n.to_f64().map(Value::from))
     } else if let Some(s) = value.downcast::<CFString>() {
         Some(s.to_string().into())
     } else {

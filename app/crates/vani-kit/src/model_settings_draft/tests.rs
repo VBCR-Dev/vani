@@ -4,8 +4,8 @@
 use serde_json::Value;
 
 use super::*;
-use crate::drafting::tests::{real_vani, temp_dir};
 use crate::drafting::ModelKeyRoute;
+use crate::drafting::tests::{real_vani, temp_dir};
 use crate::model_switch::{ModelChoicesLLMModel, ModelSwitchClient};
 use crate::provider_draft::ProviderDraft;
 use crate::vani_process;
@@ -48,9 +48,26 @@ fn an_untouched_draft_saves_nothing() {
     assert_eq!(d.selection(), None);
     assert_eq!(d.problem(), None);
     let items = choices(&reply()).key_items();
-    assert_eq!(items.iter().find(|i| i.service == "my-gw-api-key").unwrap().title(), "My GW API key");
-    assert_eq!(d.workflow("resume"), ModelSettingsDraftWorkflow { provider: "my-gw".into(), model: "m-new".into() });
-    assert_eq!(d.workflow("cover").provider, "", "a workflow on the default route shows Default");
+    assert_eq!(
+        items
+            .iter()
+            .find(|i| i.service == "my-gw-api-key")
+            .unwrap()
+            .title(),
+        "My GW API key"
+    );
+    assert_eq!(
+        d.workflow("resume"),
+        ModelSettingsDraftWorkflow {
+            provider: "my-gw".into(),
+            model: "m-new".into()
+        }
+    );
+    assert_eq!(
+        d.workflow("cover").provider,
+        "",
+        "a workflow on the default route shows Default"
+    );
 }
 
 #[test]
@@ -58,16 +75,30 @@ fn a_model_the_app_has_never_seen_is_saved() {
     let mut d = draft();
     d.draft_model = "  claude-opus-99-1 ".into();
     d.set_decision_model("google/gemini-decision-9");
-    assert!(d.price_notice().is_some(), "an unknown price is said, not hidden");
+    assert!(
+        d.price_notice().is_some(),
+        "an unknown price is said, not hidden"
+    );
     let want = [
-        "config", "models", "--set", "--decision-model", "google/gemini-decision-9", "--llm", "anthropic", "--model",
-        "claude-opus-99-1", "--triage-model", "claude-sonnet-5-5",
+        "config",
+        "models",
+        "--set",
+        "--decision-model",
+        "google/gemini-decision-9",
+        "--llm",
+        "anthropic",
+        "--model",
+        "claude-opus-99-1",
+        "--triage-model",
+        "claude-sonnet-5-5",
     ];
     assert_eq!(args(&d), want);
     d.input_price = "$5".into();
     d.output_price = "0.25".into();
     assert_eq!(d.price_notice(), None);
-    assert!(args(&d).ends_with(&["--input-price", "5000", "--output-price", "250"].map(String::from)));
+    assert!(
+        args(&d).ends_with(&["--input-price", "5000", "--output-price", "250"].map(String::from))
+    );
 }
 
 #[test]
@@ -77,7 +108,10 @@ fn a_picked_model_is_saved_with_its_price_only_when_used() {
     assert_eq!(d.selection(), None, "looking at a model changes nothing");
     d.draft_model = "picked".into();
     assert_eq!(d.price_notice(), None);
-    assert_eq!(d.selection().unwrap().save_models, [SavedModel::new("anthropic", priced("picked", 10, 20, 1000))]);
+    assert_eq!(
+        d.selection().unwrap().save_models,
+        [SavedModel::new("anthropic", priced("picked", 10, 20, 1000))]
+    );
     let args = args(&d);
     let json = &args[args.iter().position(|a| a == "--save-model").unwrap() + 1];
     let entry: Value = serde_json::from_str(json).unwrap();
@@ -111,7 +145,11 @@ fn an_unpriced_custom_model_asks_for_a_price() {
         r#""input_nano_usd_per_token":1000,"output_nano_usd_per_token":1000"#,
         r#""input_nano_usd_per_token":0,"output_nano_usd_per_token":0"#,
     ));
-    assert_eq!(ModelSettingsDraft::new(&unpriced).problem(), None, "what is saved is never a problem");
+    assert_eq!(
+        ModelSettingsDraft::new(&unpriced).problem(),
+        None,
+        "what is saved is never a problem"
+    );
     let mut d = ModelSettingsDraft::new(&unpriced);
     d.choose_llm_provider("my-gw");
     assert!(d.problem().unwrap().contains("price"));
@@ -136,7 +174,15 @@ fn switching_provider_brings_its_models_and_back() {
     assert_eq!(d.selection(), None);
     d.set_decision_model("edited");
     d.choose_decision_provider("subq");
-    let want = ["config", "models", "--set", "--decision", "subq", "--decision-model", "subq-snap-1.2"];
+    let want = [
+        "config",
+        "models",
+        "--set",
+        "--decision",
+        "subq",
+        "--decision-model",
+        "subq-snap-1.2",
+    ];
     assert_eq!(args(&d), want);
     d.choose_decision_provider("openrouter");
     assert_eq!(d.decision_model(), "edited");
@@ -148,7 +194,15 @@ fn workflow_edits() {
     d.choose_workflow_provider("", "resume");
     d.choose_workflow_provider("my-gw", "cover");
     d.set_workflow_model("brand-new", "cover");
-    let want = ["config", "models", "--set", "--workflow", "resume=default", "--workflow", "cover=my-gw:brand-new"];
+    let want = [
+        "config",
+        "models",
+        "--set",
+        "--workflow",
+        "resume=default",
+        "--workflow",
+        "cover=my-gw:brand-new",
+    ];
     assert_eq!(args(&d), want);
 }
 
@@ -157,12 +211,18 @@ fn adding_a_provider_keeps_unsaved_edits() {
     let mut d = draft();
     d.draft_model = "typed".into();
     d.set_workflow_model("other", "resume");
-    let renamed = reply_with(r#""id":"my-gw","label":"My GW""#, r#""id":"my-gw","label":"Renamed""#);
+    let renamed = reply_with(
+        r#""id":"my-gw","label":"My GW""#,
+        r#""id":"my-gw","label":"Renamed""#,
+    );
     let now = d.rebased(&choices(&renamed));
     assert_eq!(now.draft_model, "typed");
     assert_eq!(now.workflow("resume").model, "other");
     // What was not edited follows the new config.
-    let model = reply_with(r#""provider":"anthropic","model":"claude-opus-5-5","triage"#, r#""provider":"anthropic","model":"claude-sonnet-5-5","triage"#);
+    let model = reply_with(
+        r#""provider":"anthropic","model":"claude-opus-5-5","triage"#,
+        r#""provider":"anthropic","model":"claude-sonnet-5-5","triage"#,
+    );
     let moved = draft().rebased(&choices(&model));
     assert_eq!(moved.draft_model, "claude-sonnet-5-5");
     assert_eq!(moved.selection(), None);
@@ -179,7 +239,16 @@ fn the_real_vani_takes_new_models_and_providers() {
     let mut environment = vani_process::environment(Some(&config), Some(&state), None, None);
     environment.insert("VANI_NO_KEYCHAIN".into(), "1".into());
     let timeout = std::time::Duration::from_secs(60);
-    let made = vani_process::run(&vani, &["init"], &environment, None, timeout, 1 << 16, None, None);
+    let made = vani_process::run(
+        &vani,
+        &["init"],
+        &environment,
+        None,
+        timeout,
+        1 << 16,
+        None,
+        None,
+    );
     assert_eq!(made.status, Some(0));
     let client = ModelSwitchClient::new(&vani, Some(config), Some(state), timeout);
 
@@ -194,17 +263,45 @@ fn the_real_vani_takes_new_models_and_providers() {
     edits.remember(priced("m-new", 1000, 2000, 128_000), "my-gateway");
     edits.set_workflow_model("m-new", "resume");
 
-    let now = client.save(&edits.selection().unwrap_or_else(|| panic!("{:?}", edits.problem()))).unwrap();
+    let now = client
+        .save(
+            &edits
+                .selection()
+                .unwrap_or_else(|| panic!("{:?}", edits.problem())),
+        )
+        .unwrap();
     assert_eq!(now.llm.model, "claude-opus-99-1");
     assert_eq!(now.decision.model, "google/gemini-decision-9");
-    assert_eq!(now.workflows.iter().find(|w| w.workflow == "resume").unwrap().model, "m-new");
-    let route = ModelKeyRoute { service: "my-gateway-api-key".into(), env_var: "MY_GATEWAY_API_KEY".into() };
+    assert_eq!(
+        now.workflows
+            .iter()
+            .find(|w| w.workflow == "resume")
+            .unwrap()
+            .model,
+        "m-new"
+    );
+    let route = ModelKeyRoute {
+        service: "my-gateway-api-key".into(),
+        env_var: "MY_GATEWAY_API_KEY".into(),
+    };
     assert!(now.key_routes.contains(&route));
-    let gateway = now.llm.choices.iter().find(|p| p.id == "my-gateway").unwrap();
+    let gateway = now
+        .llm
+        .choices
+        .iter()
+        .find(|p| p.id == "my-gateway")
+        .unwrap();
     assert_eq!(gateway.models[0].context_window, 128_000);
-    assert_eq!(ModelSettingsDraft::new(&now).selection(), None, "what was saved shows as saved");
+    assert_eq!(
+        ModelSettingsDraft::new(&now).selection(),
+        None,
+        "what was saved shows as saved"
+    );
 
-    assert!(client.remove_provider("my-gateway").is_err(), "a provider in use is kept");
+    assert!(
+        client.remove_provider("my-gateway").is_err(),
+        "a provider in use is kept"
+    );
     let mut back = ModelSettingsDraft::new(&now);
     back.choose_workflow_provider("", "resume");
     client.save(&back.selection().unwrap()).unwrap();

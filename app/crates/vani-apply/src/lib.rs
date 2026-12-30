@@ -110,7 +110,10 @@ pub fn run() -> i32 {
     }
     // GPUI would go on without a display, as a process with no window and no end.
     #[cfg(target_os = "linux")]
-    if ["WAYLAND_DISPLAY", "DISPLAY"].iter().all(|v| std::env::var_os(v).is_none_or(|v| v.is_empty())) {
+    if ["WAYLAND_DISPLAY", "DISPLAY"]
+        .iter()
+        .all(|v| std::env::var_os(v).is_none_or(|v| v.is_empty()))
+    {
         eprintln!("vani: app: no display: neither WAYLAND_DISPLAY nor DISPLAY is set");
         return 1;
     }

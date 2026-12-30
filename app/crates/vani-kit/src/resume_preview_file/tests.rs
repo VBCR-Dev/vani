@@ -21,7 +21,10 @@ fn take_at(path: &std::path::Path) -> Result<String, ResumePreviewFileFailure> {
 #[cfg(unix)]
 #[test]
 fn only_a_page_of_vanis_own_name_and_folder_is_a_preview_path() {
-    for good in ["/s/resumes/.tmp/preview-1.html", "/a b/resumes/.tmp/preview-424242.html"] {
+    for good in [
+        "/s/resumes/.tmp/preview-1.html",
+        "/a b/resumes/.tmp/preview-424242.html",
+    ] {
         assert!(is_preview_path(good), "{good}");
     }
     for bad in [
@@ -49,7 +52,10 @@ fn the_text_is_read_and_the_file_is_gone() {
     let (_root, dir) = folder();
     let file = dir.join("preview-9.html");
     fs::write(&file, "<html>made-up header and bullets</html>").unwrap();
-    assert_eq!(take_at(&file).unwrap(), "<html>made-up header and bullets</html>");
+    assert_eq!(
+        take_at(&file).unwrap(),
+        "<html>made-up header and bullets</html>"
+    );
     assert!(!file.exists());
     assert!(take_at(&file).is_err(), "gone is gone");
 }
@@ -57,16 +63,27 @@ fn the_text_is_read_and_the_file_is_gone() {
 #[test]
 fn an_oversized_empty_or_non_text_page_is_refused_and_still_removed() {
     let (_root, dir) = folder();
-    let pages = [vec![b'a'; MAX_BYTES + 1], Vec::new(), vec![0xFF, 0xFE, 0x00, 0xC3, 0x28]];
+    let pages = [
+        vec![b'a'; MAX_BYTES + 1],
+        Vec::new(),
+        vec![0xFF, 0xFE, 0x00, 0xC3, 0x28],
+    ];
     for (i, data) in pages.into_iter().enumerate() {
         let file = dir.join(format!("preview-{i}.html"));
         fs::write(&file, data).unwrap();
         assert!(take_at(&file).is_err(), "{i}");
-        assert!(!file.exists(), "{i} held the header: removed even though it was refused");
+        assert!(
+            !file.exists(),
+            "{i} held the header: removed even though it was refused"
+        );
     }
     let exact = dir.join("preview-4.html");
     fs::write(&exact, vec![b'a'; MAX_BYTES]).unwrap();
-    assert_eq!(take_at(&exact).unwrap().len(), MAX_BYTES, "the bound itself is allowed");
+    assert_eq!(
+        take_at(&exact).unwrap().len(),
+        MAX_BYTES,
+        "the bound itself is allowed"
+    );
 }
 
 #[test]
@@ -81,7 +98,10 @@ fn a_folder_a_missing_file_or_another_place_is_refused_and_left_alone() {
 
     let elsewhere = dir.parent().unwrap().join("preview-8.html");
     fs::write(&elsewhere, "<html>x</html>").unwrap();
-    assert!(take_at(&elsewhere).is_err(), "a path of another shape is not touched");
+    assert!(
+        take_at(&elsewhere).is_err(),
+        "a path of another shape is not touched"
+    );
     assert!(elsewhere.exists());
 }
 
@@ -94,6 +114,13 @@ fn a_link_is_refused_and_left_alone() {
     let link = dir.join("preview-5.html");
     std::os::unix::fs::symlink(&target, &link).unwrap();
     assert!(take_at(&link).is_err());
-    assert!(target.exists(), "the link's target is never read or removed");
-    assert_eq!(fs::read_link(&link).unwrap(), target, "the link itself is left too");
+    assert!(
+        target.exists(),
+        "the link's target is never read or removed"
+    );
+    assert_eq!(
+        fs::read_link(&link).unwrap(),
+        target,
+        "the link itself is left too"
+    );
 }

@@ -30,7 +30,10 @@ struct Host {
 
 impl Render for Host {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        v_flex().size_full().child(self.banner.clone()).child(div().flex_1().min_h_0().child(self.pane.clone()))
+        v_flex()
+            .size_full()
+            .child(self.banner.clone())
+            .child(div().flex_1().min_h_0().child(self.pane.clone()))
     }
 }
 
@@ -80,19 +83,30 @@ exit 0
                 })
             })
             .await;
-        let open = Self { app, batch, _list: list, window };
+        let open = Self {
+            app,
+            batch,
+            _list: list,
+            window,
+        };
         open.select(&[A, C], cx);
         open
     }
 
     fn select(&self, keys: &[&str], cx: &mut TestAppContext) {
         let keys = keys.iter().map(|k| (*k).to_owned()).collect();
-        self.app.models.jobs.update(cx, |jobs, cx| jobs.set_selected_keys(keys, cx));
+        self.app
+            .models
+            .jobs
+            .update(cx, |jobs, cx| jobs.set_selected_keys(keys, cx));
         act(self.window, cx, |_, _| ());
     }
 
     fn selected(&self, cx: &TestAppContext) -> Vec<String> {
-        self.app.models.jobs.read_with(cx, |jobs, _| jobs.selected_keys().iter().cloned().collect())
+        self.app
+            .models
+            .jobs
+            .read_with(cx, |jobs, _| jobs.selected_keys().iter().cloned().collect())
     }
 
     fn click(&self, id: &'static str, cx: &mut TestAppContext) {
@@ -100,32 +114,53 @@ exit 0
     }
 
     fn phase(&self, cx: &TestAppContext) -> RetriageBatchModelPhase {
-        self.app.models.jobs.read_with(cx, |jobs, cx| jobs.batch.read(cx).phase().clone())
+        self.app
+            .models
+            .jobs
+            .read_with(cx, |jobs, cx| jobs.batch.read(cx).phase().clone())
     }
 
-    async fn until(&self, what: &str, done: fn(&RetriageBatchModelPhase) -> bool, cx: &mut TestAppContext) {
+    async fn until(
+        &self,
+        what: &str,
+        done: fn(&RetriageBatchModelPhase) -> bool,
+        cx: &mut TestAppContext,
+    ) {
         let jobs = self.app.models.jobs.clone();
         eventually(cx, what, |cx| done(jobs.read(cx).batch.read(cx).phase())).await;
         act(self.window, cx, |_, _| ());
     }
 
     fn paid_calls(&self) -> Vec<String> {
-        self.batch.calls().into_iter().filter(|c| !c.contains("--dry-run")).collect()
+        self.batch
+            .calls()
+            .into_iter()
+            .filter(|c| !c.contains("--dry-run"))
+            .collect()
     }
 }
 
 fn said(window: AnyWindowHandle, cx: &mut TestAppContext) -> String {
     act(window, cx, |window, _| {
         // Buttons and headings are read by their name, other text as it is drawn.
-        let named = snapshots(window).into_iter().filter(|e| e.visible()).filter_map(|e| e.label().map(str::to_owned));
-        let drawn = texts(window).into_iter().filter(|t| t.visible()).map(|t| t.text().to_owned());
+        let named = snapshots(window)
+            .into_iter()
+            .filter(|e| e.visible())
+            .filter_map(|e| e.label().map(str::to_owned));
+        let drawn = texts(window)
+            .into_iter()
+            .filter(|t| t.visible())
+            .map(|t| t.text().to_owned());
         named.chain(drawn).collect::<Vec<_>>().join("\n")
     })
 }
 
 fn has(said: &str, words: &[&str]) {
     for words in words {
-        assert!(said.contains(words), "{words:?} is not on the screen:\n{said}");
+        assert!(
+            said.contains(words),
+            "{words:?} is not on the screen:\n{said}"
+        );
     }
 }
 
@@ -155,7 +190,9 @@ async fn the_pane_says_what_is_selected_and_opens_one_role_or_none(cx: &mut Test
     assert!(open.selected(cx).is_empty());
     // Nothing selected is no error, and nothing to press.
     has(&said(open.window, cx), &["Selected roles"]);
-    act(open.window, cx, |window, _| assert_eq!(window.find("batch.start").disabled(), Some(true)));
+    act(open.window, cx, |window, _| {
+        assert_eq!(window.find("batch.start").disabled(), Some(true))
+    });
 }
 
 #[gpui_kit::test]
@@ -166,19 +203,61 @@ async fn the_cost_is_confirmed_before_anything_is_asked(cx: &mut TestAppContext)
     until_shown(open.window, "batch.confirm", cx).await;
     assert!(open.paid_calls().is_empty());
     let sheet = said(open.window, cx);
-    has(&sheet, &["Ask claude-sonnet-5-5", "Read them again", "This spends from the same daily cap as drafts"]);
+    has(
+        &sheet,
+        &[
+            "Ask claude-sonnet-5-5",
+            "Read them again",
+            "This spends from the same daily cap as drafts",
+        ],
+    );
     has(&sheet, &["about 1 role", "They are left out."]);
     open.click("batch.readAgain", cx);
-    has(&said(open.window, cx), &["about 2 roles", "Asking again replaces their readings."]);
+    has(
+        &said(open.window, cx),
+        &["about 2 roles", "Asking again replaces their readings."],
+    );
     open.click("batch.confirm", cx);
-    open.until("the run", |p| matches!(p, RetriageBatchModelPhase::Running { .. }), cx).await;
-    eventually(cx, "the first reading", |cx| cx.global::<AppModels>().jobs.read(cx).batch.read(cx).kept() == 1).await;
-    has(&said(open.window, cx), &["The list re-sorts when the batch ends", "1 of ", "Fit changed", "Stop"]);
+    open.until(
+        "the run",
+        |p| matches!(p, RetriageBatchModelPhase::Running { .. }),
+        cx,
+    )
+    .await;
+    eventually(cx, "the first reading", |cx| {
+        cx.global::<AppModels>().jobs.read(cx).batch.read(cx).kept() == 1
+    })
+    .await;
+    has(
+        &said(open.window, cx),
+        &[
+            "The list re-sorts when the batch ends",
+            "1 of ",
+            "Fit changed",
+            "Stop",
+        ],
+    );
 
     open.batch.put("go", "");
-    open.until("the end", |p| matches!(p, RetriageBatchModelPhase::Finished(_)), cx).await;
-    eventually(cx, "the sheet to close", |cx| !cx.global::<AppModels>().jobs.read(cx).batch.read(cx).is_busy()).await;
-    has(&said(open.window, cx), &["Select 1 Changed", "Retry 1…", "Done"]);
+    open.until(
+        "the end",
+        |p| matches!(p, RetriageBatchModelPhase::Finished(_)),
+        cx,
+    )
+    .await;
+    eventually(cx, "the sheet to close", |cx| {
+        !cx.global::<AppModels>()
+            .jobs
+            .read(cx)
+            .batch
+            .read(cx)
+            .is_busy()
+    })
+    .await;
+    has(
+        &said(open.window, cx),
+        &["Select 1 Changed", "Retry 1…", "Done"],
+    );
     open.click("batch.selectChanged", cx);
     assert_eq!(open.selected(cx), [A]);
     open.click("batch.done", cx);
@@ -190,23 +269,48 @@ async fn the_cost_is_confirmed_before_anything_is_asked(cx: &mut TestAppContext)
 async fn enter_asks_and_cancel_and_escape_ask_nothing(cx: &mut TestAppContext) {
     let open = Open::new(PLAN, cx).await;
     let start = |cx: &mut TestAppContext| {
-        act(open.window, cx, |window, cx| window.press(&RETRIAGE_KEYS.replace("secondary", SECONDARY), cx));
+        act(open.window, cx, |window, cx| {
+            window.press(&RETRIAGE_KEYS.replace("secondary", SECONDARY), cx)
+        });
     };
     start(cx);
     until_shown(open.window, "batch.confirm", cx).await;
     open.click("batch.sheetCancel", cx);
     assert_eq!(open.phase(cx), RetriageBatchModelPhase::Idle);
-    act(open.window, cx, |_, cx| crate::window_key_monitor::key_released(cx));
+    act(open.window, cx, |_, cx| {
+        crate::window_key_monitor::key_released(cx)
+    });
     start(cx);
-    open.until("the second estimate", |p| matches!(p, RetriageBatchModelPhase::Confirming(_)), cx).await;
+    open.until(
+        "the second estimate",
+        |p| matches!(p, RetriageBatchModelPhase::Confirming(_)),
+        cx,
+    )
+    .await;
     act(open.window, cx, |window, cx| window.press("escape", cx));
     assert_eq!(open.phase(cx), RetriageBatchModelPhase::Idle);
-    assert!(open.paid_calls().is_empty(), "nothing was asked: {:?}", open.batch.calls());
-    act(open.window, cx, |_, cx| crate::window_key_monitor::key_released(cx));
+    assert!(
+        open.paid_calls().is_empty(),
+        "nothing was asked: {:?}",
+        open.batch.calls()
+    );
+    act(open.window, cx, |_, cx| {
+        crate::window_key_monitor::key_released(cx)
+    });
     start(cx);
-    open.until("the third estimate", |p| matches!(p, RetriageBatchModelPhase::Confirming(_)), cx).await;
+    open.until(
+        "the third estimate",
+        |p| matches!(p, RetriageBatchModelPhase::Confirming(_)),
+        cx,
+    )
+    .await;
     act(open.window, cx, |window, cx| window.press("enter", cx));
-    open.until("the end", |p| matches!(p, RetriageBatchModelPhase::Finished(_)), cx).await;
+    open.until(
+        "the end",
+        |p| matches!(p, RetriageBatchModelPhase::Finished(_)),
+        cx,
+    )
+    .await;
     assert_eq!(open.paid_calls().len(), 1);
 }
 
@@ -219,7 +323,9 @@ const SECONDARY: &str = "ctrl";
 async fn one_selected_role_leaves_the_shortcut_to_its_own_pane(cx: &mut TestAppContext) {
     let open = Open::new(PLAN, cx).await;
     open.select(&[A], cx);
-    act(open.window, cx, |window, cx| window.press(&RETRIAGE_KEYS.replace("secondary", SECONDARY), cx));
+    act(open.window, cx, |window, cx| {
+        window.press(&RETRIAGE_KEYS.replace("secondary", SECONDARY), cx)
+    });
     pause(cx, 100).await;
     assert_eq!(open.phase(cx), RetriageBatchModelPhase::Idle);
     assert!(open.batch.calls().is_empty());
@@ -227,11 +333,23 @@ async fn one_selected_role_leaves_the_shortcut_to_its_own_pane(cx: &mut TestAppC
 
 #[gpui_kit::test]
 async fn an_estimate_that_fails_says_why_and_is_dismissed(cx: &mut TestAppContext) {
-    let open = Open::new(r#"{"error":"the ledger could not be read","code":"runtime"}"#, cx).await;
+    let open = Open::new(
+        r#"{"error":"the ledger could not be read","code":"runtime"}"#,
+        cx,
+    )
+    .await;
     open.batch.put("refuse", "");
     open.click("batch.start", cx);
-    open.until("the failure", |p| matches!(p, RetriageBatchModelPhase::Failed(_)), cx).await;
-    has(&said(open.window, cx), &["the ledger could not be read", "Dismiss"]);
+    open.until(
+        "the failure",
+        |p| matches!(p, RetriageBatchModelPhase::Failed(_)),
+        cx,
+    )
+    .await;
+    has(
+        &said(open.window, cx),
+        &["the ledger could not be read", "Dismiss"],
+    );
     assert!(!shows(open.window, "batch.confirm", cx));
     open.click("batch.dismiss", cx);
     assert_eq!(open.phase(cx), RetriageBatchModelPhase::Idle);
@@ -264,7 +382,11 @@ impl Render for MenuHost {
 #[gpui_kit::test]
 async fn the_menu_over_several_rows_copies_and_exports_them(cx: &mut TestAppContext) {
     let open = Open::new(PLAN, cx).await;
-    let mut picked = open.app.models.jobs.read_with(cx, |jobs, _| jobs.selected_jobs());
+    let mut picked = open
+        .app
+        .models
+        .jobs
+        .read_with(cx, |jobs, _| jobs.selected_jobs());
     picked[0].url = Some("https://example.com/a".into());
     picked[1].url = Some("javascript:alert(1)".into());
     let exported = Rc::new(RefCell::new(Vec::new()));
@@ -273,26 +395,64 @@ async fn the_menu_over_several_rows_copies_and_exports_them(cx: &mut TestAppCont
         .app
         .window((400., 400.), cx, move |window, cx| {
             let menu = PopupMenu::build(window, cx, move |menu, _, cx| {
-                selection_menu(menu, picked, move |scope, _, _| to.borrow_mut().push(scope), cx)
+                selection_menu(
+                    menu,
+                    picked,
+                    move |scope, _, _| to.borrow_mut().push(scope),
+                    cx,
+                )
             });
             cx.new(|_| MenuHost(menu))
         })
         .await;
     act(window, cx, |_, _| ());
-    has(&said(window, cx), &["Re-triage 2 roles…", "Copy 2 Titles", "Copy 1 Links", "Export 2 to Excel…"]);
+    has(
+        &said(window, cx),
+        &[
+            "Re-triage 2 roles…",
+            "Copy 2 Titles",
+            "Copy 1 Links",
+            "Export 2 to Excel…",
+        ],
+    );
     let press = |label: &'static str, cx: &mut TestAppContext| {
         act(window, cx, |window, cx| {
-            let position = snapshots(window).into_iter().find(|e| e.label() == Some(label)).unwrap().bounds().center();
+            let position = snapshots(window)
+                .into_iter()
+                .find(|e| e.label() == Some(label))
+                .unwrap()
+                .bounds()
+                .center();
             let button = gpui_kit::MouseButton::Left;
-            let down = gpui_kit::MouseDownEvent { button, position, click_count: 1, ..Default::default() };
+            let down = gpui_kit::MouseDownEvent {
+                button,
+                position,
+                click_count: 1,
+                ..Default::default()
+            };
             window.dispatch_event(gpui_kit::PlatformInput::MouseDown(down), cx);
-            let up = gpui_kit::MouseUpEvent { button, position, click_count: 1, ..Default::default() };
+            let up = gpui_kit::MouseUpEvent {
+                button,
+                position,
+                click_count: 1,
+                ..Default::default()
+            };
             window.dispatch_event(gpui_kit::PlatformInput::MouseUp(up), cx);
         });
     };
     press("Copy 2 Titles", cx);
-    let copied = |cx: &TestAppContext| cx.read_from_clipboard().and_then(|c| c.text()).unwrap_or_default();
-    assert_eq!(copied(cx), "Platform Engineer · Alpha Labs\nData Engineer · Beta Systems");
+    let copied = |cx: &TestAppContext| {
+        cx.read_from_clipboard()
+            .and_then(|c| c.text())
+            .unwrap_or_default()
+    };
+    assert_eq!(
+        copied(cx),
+        "Platform Engineer · Alpha Labs\nData Engineer · Beta Systems"
+    );
     press("Export 2 to Excel…", cx);
-    assert_eq!(*exported.borrow(), [JobsExportScope::Keys(vec![A.into(), C.into()])]);
+    assert_eq!(
+        *exported.borrow(),
+        [JobsExportScope::Keys(vec![A.into(), C.into()])]
+    );
 }

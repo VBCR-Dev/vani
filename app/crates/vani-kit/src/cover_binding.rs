@@ -53,14 +53,24 @@ pub fn bind(
 ) -> Result<CoverBindingOutcome, CoverStoreFailure> {
     let keys = distinct(keys);
     if keys.is_empty() {
-        return Err(CoverStoreFailure::new("bad_request", "there is no page key to save the cover letter under"));
+        return Err(CoverStoreFailure::new(
+            "bad_request",
+            "there is no page key to save the cover letter under",
+        ));
     }
     let mut bound = Vec::new();
     let mut failures = Vec::new();
     for key in keys {
         match letters.put(key, name, pdf, body) {
-            Ok(entry) => bound.push(CoverBindingBound { key: key.clone(), entry }),
-            Err(f) => failures.push(CoverBindingKeyFailure { key: key.clone(), code: f.code, message: f.message }),
+            Ok(entry) => bound.push(CoverBindingBound {
+                key: key.clone(),
+                entry,
+            }),
+            Err(f) => failures.push(CoverBindingKeyFailure {
+                key: key.clone(),
+                code: f.code,
+                message: f.message,
+            }),
         }
     }
     if bound.is_empty() {
@@ -84,7 +94,10 @@ pub fn bind_used(
 ) -> Result<CoverBindingOutcome, CoverStoreFailure> {
     if targets.keys.is_empty() {
         let none = "this job has no address a browser cover letter can be saved under";
-        return Err(CoverStoreFailure::new("bad_request", targets.skipped.first().map_or(none, String::as_str)));
+        return Err(CoverStoreFailure::new(
+            "bad_request",
+            targets.skipped.first().map_or(none, String::as_str),
+        ));
     }
     bind(name, pdf, body, &targets.keys, letters, store, source)
 }
@@ -99,8 +112,15 @@ pub fn note(outcome: &CoverBindingOutcome, targets: &ResumeBindingTargets, versi
         1 => "1 address".to_owned(),
         n => format!("{n} addresses"),
     };
-    let mut parts = vec![format!("v{version} is the letter the browser may attach under {addresses} of this job.")];
-    parts.extend(outcome.failures.iter().map(|f| format!("One address was not saved: {}", f.message)));
+    let mut parts = vec![format!(
+        "v{version} is the letter the browser may attach under {addresses} of this job."
+    )];
+    parts.extend(
+        outcome
+            .failures
+            .iter()
+            .map(|f| format!("One address was not saved: {}", f.message)),
+    );
     parts.extend(targets.skipped.iter().cloned());
     parts.join(" ")
 }

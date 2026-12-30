@@ -14,8 +14,9 @@ use vani_kit::exclusions::ExclusionListsField;
 use vani_kit::impressions::{ImpressionSurface, ImpressionsOptions};
 use vani_kit::job_list_presentation::JobsPageIndex;
 use vani_kit::jobs::{
-    Job, JobFilter, JobMark, JobSort, JobStage, JobView, JobsAlreadyExported, JobsClient, JobsExport,
-    JobsExportOptions, JobsExportRepeatPrompt, JobsExportScope, JobsListOptions, JobsPage, JobsStats,
+    Job, JobFilter, JobMark, JobSort, JobStage, JobView, JobsAlreadyExported, JobsClient,
+    JobsExport, JobsExportOptions, JobsExportRepeatPrompt, JobsExportScope, JobsListOptions,
+    JobsPage, JobsStats,
 };
 use vani_kit::jobs_gaps::JobsGaps;
 use vani_kit::labels;
@@ -31,7 +32,9 @@ use vani_kit::watchlist::WatchlistEntry;
 use crate::cover_letter_model::CoverLetterModel;
 use crate::exclusions_model::ExclusionsModel;
 use crate::feedback_coordinator::FeedbackCoordinator;
-use crate::model_work::{Action, Completion, SavePanel, blocking, mapped, present_error, run, run_app, show_undo};
+use crate::model_work::{
+    Action, Completion, SavePanel, blocking, mapped, present_error, run, run_app, show_undo,
+};
 use crate::resume_studio_model::{ResumeStudioModel, ResumeStudioModelConfirmationHost};
 use crate::retriage_batch_model::RetriageBatchModel;
 use crate::retriage_model::RetriageModel;
@@ -151,16 +154,33 @@ impl JobsModel {
     /// How long a quit waits for open note drafts to be saved.
     pub const QUIT_FLUSH_TIMEOUT: Duration = Duration::from_secs(5);
 
-    pub fn new(client: Rc<dyn Fn(&App) -> JobsClient>, options: JobsModelOptions, cx: &mut Context<Self>) -> Self {
-        let JobsModelOptions { retriage, resume, cover, bank_store, save_panel } = options;
+    pub fn new(
+        client: Rc<dyn Fn(&App) -> JobsClient>,
+        options: JobsModelOptions,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let JobsModelOptions {
+            retriage,
+            resume,
+            cover,
+            bank_store,
+            save_panel,
+        } = options;
         let resume = cx.new(|_| ResumeStudioModel::new(resume, Rc::clone(&bank_store)));
         let cover = cx.new(|_| CoverLetterModel::new(cover, bank_store, save_panel, None));
-        let batch_client = retriage.clone().map(|make| -> Rc<dyn Fn(&App) -> RetriageBatchClient> {
-            Rc::new(move |cx| {
-                let one = make(cx);
-                RetriageBatchClient::new(one.runner, RetriageClient::RUN_TIMEOUT, RetriageClient::QUICK_TIMEOUT)
-            })
-        });
+        let batch_client =
+            retriage
+                .clone()
+                .map(|make| -> Rc<dyn Fn(&App) -> RetriageBatchClient> {
+                    Rc::new(move |cx| {
+                        let one = make(cx);
+                        RetriageBatchClient::new(
+                            one.runner,
+                            RetriageClient::RUN_TIMEOUT,
+                            RetriageClient::QUICK_TIMEOUT,
+                        )
+                    })
+                });
         let retriage = cx.new(|_| RetriageModel::new(retriage, None));
         let batch = cx.new(|_| RetriageBatchModel::new(batch_client, None));
         cx.observe(&retriage, |_, _, cx| cx.notify()).detach();
@@ -192,19 +212,24 @@ impl JobsModel {
         });
         retriage.update(cx, |m, _| {
             let (this, other) = (this.clone(), batch.downgrade());
-            m.other_busy = Rc::new(move |cx| other.read_with(cx, |b, _| b.is_busy()).unwrap_or(false));
+            m.other_busy =
+                Rc::new(move |cx| other.read_with(cx, |b, _| b.is_busy()).unwrap_or(false));
             // Re-list (the reading moves the job in the order) and re-read the open posting, so its
             // `manual_triage` and score factors are the ones vani now reports.
             m.on_manual_change = Rc::new(move |key, cx| {
                 let key = key.to_owned();
-                refresh_then(&this, cx, move |m| m.selection.as_deref() == Some(key.as_str()))
+                refresh_then(&this, cx, move |m| {
+                    m.selection.as_deref() == Some(key.as_str())
+                })
             });
             m.candidate = find;
         });
         batch.update(cx, |m, _| {
             let other = retriage.downgrade();
-            m.other_busy = Rc::new(move |cx| other.read_with(cx, |r, _| r.is_busy()).unwrap_or(false));
-            m.on_manual_change = Rc::new(move |cx| refresh_then(&this, cx, |m| m.selection.is_some()));
+            m.other_busy =
+                Rc::new(move |cx| other.read_with(cx, |r, _| r.is_busy()).unwrap_or(false));
+            m.on_manual_change =
+                Rc::new(move |cx| refresh_then(&this, cx, |m| m.selection.is_some()));
         });
 
         Self {
@@ -247,7 +272,9 @@ impl JobsModel {
             detail_generation: 0,
             notes: Notes::default(),
             flush_outstanding: Rc::default(),
-            labels_note: Some("Vani's label table has not been read yet; showing built-in labels.".to_owned()),
+            labels_note: Some(
+                "Vani's label table has not been read yet; showing built-in labels.".to_owned(),
+            ),
             labels_loaded: false,
             impressions_error: None,
             impressions_user_error: None,
@@ -282,7 +309,8 @@ impl JobsModel {
         let next = JobSort::default_sort(view);
         // A picked order the new view cannot offer (priority in Awaiting triage)
         // also gives way to the view's own.
-        let follows = self.sort == JobSort::default_sort(old) || !JobSort::options(view).contains(&self.sort);
+        let follows =
+            self.sort == JobSort::default_sort(old) || !JobSort::options(view).contains(&self.sort);
         if follows && self.sort != next {
             self.set_sort(next, cx);
         } else {
@@ -389,7 +417,10 @@ impl JobsModel {
         }
         self.selected_keys = keys;
         cx.notify();
-        let single = self.selected_keys.first().filter(|_| self.selected_keys.len() == 1);
+        let single = self
+            .selected_keys
+            .first()
+            .filter(|_| self.selected_keys.len() == 1);
         if self.selection.as_ref() != single {
             self.set_selection(single.cloned(), cx);
         }
@@ -404,10 +435,19 @@ impl JobsModel {
     pub fn selected_jobs(&self) -> Vec<Job> {
         match self.selected_keys.first() {
             None => Vec::new(),
-            Some(key) if self.selected_keys.len() == 1 => {
-                self.page_index.by_key.get(key).map(|j| Job::clone(j)).into_iter().collect()
-            }
-            Some(_) => self.jobs().iter().filter(|j| self.selected_keys.contains(&j.key)).cloned().collect(),
+            Some(key) if self.selected_keys.len() == 1 => self
+                .page_index
+                .by_key
+                .get(key)
+                .map(|j| Job::clone(j))
+                .into_iter()
+                .collect(),
+            Some(_) => self
+                .jobs()
+                .iter()
+                .filter(|j| self.selected_keys.contains(&j.key))
+                .cloned()
+                .collect(),
         }
     }
 
@@ -418,7 +458,10 @@ impl JobsModel {
 
     /// The posting as last shown, else its row.
     fn known(&self, key: &str) -> Option<&Job> {
-        self.detail.as_ref().filter(|d| d.key == key).or_else(|| self.page_index.by_key.get(key).map(Arc::as_ref))
+        self.detail
+            .as_ref()
+            .filter(|d| d.key == key)
+            .or_else(|| self.page_index.by_key.get(key).map(Arc::as_ref))
     }
 
     /// The posting's row, else the posting as last shown.
@@ -434,7 +477,8 @@ impl JobsModel {
     /// When the open role left the list, open the one that took its place.
     fn move_on(&mut self, key: &str, index: Option<usize>, cx: &mut Context<Self>) {
         if self.selection.as_deref() == Some(key) && !self.page_index.by_key.contains_key(key) {
-            let next = index.and_then(|i| self.jobs().get(i.min(self.jobs().len().saturating_sub(1))));
+            let next =
+                index.and_then(|i| self.jobs().get(i.min(self.jobs().len().saturating_sub(1))));
             self.set_selection(next.map(|j| j.key.clone()), cx);
         }
     }
@@ -479,7 +523,8 @@ impl JobsModel {
     /// are current (or there are none). A failed refresh keeps the rows, so they are never shown as
     /// current without this.
     pub fn last_good_load(&self) -> Option<OffsetDateTime> {
-        self.page_loaded_at.filter(|_| self.page.is_some() && self.error.is_some())
+        self.page_loaded_at
+            .filter(|_| self.page.is_some() && self.error.is_some())
     }
 
     /// Distributions over the selection, loaded with the list while Insights is open.
@@ -547,8 +592,13 @@ impl JobsModel {
         cx.notify();
     }
 
-    pub fn set_feedback(&mut self, feedback: Option<Entity<FeedbackCoordinator>>, cx: &mut Context<Self>) {
-        self.retriage.update(cx, |m, _| m.feedback = feedback.clone());
+    pub fn set_feedback(
+        &mut self,
+        feedback: Option<Entity<FeedbackCoordinator>>,
+        cx: &mut Context<Self>,
+    ) {
+        self.retriage
+            .update(cx, |m, _| m.feedback = feedback.clone());
         self.batch.update(cx, |m, _| m.feedback = feedback.clone());
         self.cover.update(cx, |m, _| m.feedback = feedback.clone());
         self.feedback = feedback;
@@ -564,7 +614,9 @@ impl JobsModel {
             return;
         }
         self.set_selection(Some(job.key.clone()), cx);
-        self.resume.update(cx, |m, cx| m.start(job, None, ResumeStudioModelConfirmationHost::Jobs, cx));
+        self.resume.update(cx, |m, cx| {
+            m.start(job, None, ResumeStudioModelConfirmationHost::Jobs, cx)
+        });
     }
 
     /// Open the Resume Studio window for a job (the window for a job already open is brought forward).
@@ -615,7 +667,10 @@ impl JobsModel {
     /// Select the roles whose fit Sonnet changed in the last batch, to look them over.
     pub fn select_changed(&mut self, cx: &mut Context<Self>) {
         let changed = self.batch.read(cx).changed_keys().iter();
-        let keys: BTreeSet<_> = changed.filter(|k| self.page_index.by_key.contains_key(*k)).cloned().collect();
+        let keys: BTreeSet<_> = changed
+            .filter(|k| self.page_index.by_key.contains_key(*k))
+            .cloned()
+            .collect();
         if !keys.is_empty() {
             self.set_selected_keys(keys, cx);
         }
@@ -624,7 +679,12 @@ impl JobsModel {
     /// Ask again about the roles of the last batch that failed or were not asked.
     pub fn retry_batch(&mut self, cx: &mut Context<Self>) {
         let keys: BTreeSet<_> = self.batch.read(cx).retryable().into_iter().collect();
-        let again: Vec<Job> = self.jobs().iter().filter(|j| keys.contains(&j.key)).cloned().collect();
+        let again: Vec<Job> = self
+            .jobs()
+            .iter()
+            .filter(|j| keys.contains(&j.key))
+            .cloned()
+            .collect();
         self.batch.update(cx, |m, cx| m.dismiss(cx));
         if again.is_empty() {
             return;
@@ -683,7 +743,9 @@ impl JobsModel {
                     Err(e) => {
                         labels::use_fallback();
                         let why = mapped(&e).message;
-                        m.labels_note = Some(format!("Showing built-in labels: vani labels could not be read ({why})"));
+                        m.labels_note = Some(format!(
+                            "Showing built-in labels: vani labels could not be read ({why})"
+                        ));
                     }
                 }
                 cx.notify();
@@ -733,10 +795,19 @@ impl JobsModel {
         // Stats and gaps chart fit, relevance and priority, which postings awaiting
         // triage have none of: vani refuses them, so they are not asked.
         let charts = (self.show_insights && view.is_ranked()).then(|| {
-            let (c, query, filter, flag) = (c.clone(), self.query.clone(), self.filter.clone(), Arc::clone(&flag));
-            let (c2, query2, filter2, flag2) = (c.clone(), query.clone(), filter.clone(), flag.clone());
+            let (c, query, filter, flag) = (
+                c.clone(),
+                self.query.clone(),
+                self.filter.clone(),
+                Arc::clone(&flag),
+            );
+            let (c2, query2, filter2, flag2) =
+                (c.clone(), query.clone(), filter.clone(), flag.clone());
             let counted = blocking(cx, move || c.stats(view, &query, &filter, Some(&flag)));
-            (counted, blocking(cx, move || c2.gaps(view, &query2, &filter2, Some(&flag2))))
+            (
+                counted,
+                blocking(cx, move || c2.gaps(view, &query2, &filter2, Some(&flag2))),
+            )
         });
         let listed = blocking(cx, move || c.list(view, options));
         run(cx, async move |this, cx| {
@@ -761,8 +832,12 @@ impl JobsModel {
                         // Only ranked roles were put in front of the owner to pass over; an
                         // unranked posting awaiting triage is not "seen and passed".
                         if view.is_ranked() {
-                            let keys: Vec<_> =
-                                page.jobs.iter().take(JobsClient::IMPRESSION_ROWS).map(|j| j.key.clone()).collect();
+                            let keys: Vec<_> = page
+                                .jobs
+                                .iter()
+                                .take(JobsClient::IMPRESSION_ROWS)
+                                .map(|j| j.key.clone())
+                                .collect();
                             impressions = Some(keys);
                         }
                         m.set_page(page, &Source::Read(read_start));
@@ -806,7 +881,10 @@ impl JobsModel {
         if self.retrying_impressions {
             return Completion::ready(());
         }
-        let last = self.last_impressions.clone().filter(|(_, _, g)| *g == self.list_generation);
+        let last = self
+            .last_impressions
+            .clone()
+            .filter(|(_, _, g)| *g == self.list_generation);
         let Some((keys, view, generation)) = last else {
             self.dismiss_impressions_error(cx);
             return Completion::ready(());
@@ -841,7 +919,10 @@ impl JobsModel {
         let work = blocking(cx, move || {
             let now = OffsetDateTime::now_utc();
             let slate = JobsClient::jobs_slate(view, now, local_offset(now));
-            let options = ImpressionsOptions { section: view.raw_value().to_owned(), ..Default::default() };
+            let options = ImpressionsOptions {
+                section: view.raw_value().to_owned(),
+                ..Default::default()
+            };
             c.log_impressions(ImpressionSurface::Jobs, &slate, &keys, &options)
         });
         run(cx, async move |this, cx| {
@@ -956,7 +1037,10 @@ impl JobsModel {
         retry: impl Fn(&mut Self, &mut Context<Self>) -> Completion<()> + 'static,
     ) -> Option<Action> {
         let this = cx.weak_entity();
-        Some(Rc::new(move |cx| this.update(cx, &retry).unwrap_or_else(|_| Completion::ready(()))))
+        Some(Rc::new(move |cx| {
+            this.update(cx, &retry)
+                .unwrap_or_else(|_| Completion::ready(()))
+        }))
     }
 
     fn report_action_error(
@@ -1001,7 +1085,12 @@ impl JobsModel {
     /// Set (or, with `None`, clear) a job's mark. When the job leaves the current
     /// view, selection moves to the job that took its place, so a list can be
     /// worked through from the keyboard.
-    pub fn set_mark(&mut self, key: &str, mark: Option<JobMark>, cx: &mut Context<Self>) -> Completion<()> {
+    pub fn set_mark(
+        &mut self,
+        key: &str,
+        mark: Option<JobMark>,
+        cx: &mut Context<Self>,
+    ) -> Completion<()> {
         let key = key.to_owned();
         let generation = self.list_generation;
         let previous = self.listed(&key).and_then(Job::mark);
@@ -1016,7 +1105,9 @@ impl JobsModel {
                 Err(e) => {
                     let key = key.clone();
                     let retry = Self::retrying(cx, move |m, cx| {
-                        if m.list_generation != generation || m.listed(&key).and_then(Job::mark) != previous {
+                        if m.list_generation != generation
+                            || m.listed(&key).and_then(Job::mark) != previous
+                        {
                             return Completion::ready(());
                         }
                         m.set_mark(&key, mark, cx)
@@ -1039,7 +1130,12 @@ impl JobsModel {
 
     /// Set the stage of an applied job, or with `None` set it back to plain applied. The job stays Applied, so
     /// it stays in its view and selection does not move.
-    pub fn set_stage(&mut self, key: &str, stage: Option<JobStage>, cx: &mut Context<Self>) -> Completion<()> {
+    pub fn set_stage(
+        &mut self,
+        key: &str,
+        stage: Option<JobStage>,
+        cx: &mut Context<Self>,
+    ) -> Completion<()> {
         let key = key.to_owned();
         let generation = self.list_generation;
         let previous = self.listed(&key).and_then(Job::stage);
@@ -1052,7 +1148,9 @@ impl JobsModel {
                 Ok(reply) => Some(m.show_write(reply, cx)),
                 Err(e) => {
                     let retry = Self::retrying(cx, move |m, cx| {
-                        if m.list_generation != generation || m.listed(&key).and_then(Job::stage) != previous {
+                        if m.list_generation != generation
+                            || m.listed(&key).and_then(Job::stage) != previous
+                        {
                             return Completion::ready(());
                         }
                         m.set_stage(&key, stage, cx)
@@ -1085,7 +1183,12 @@ impl JobsModel {
     }
 
     /// A yes is written at once; a maybe or a no first asks what kept it from a yes.
-    pub fn choose_would_apply(&mut self, key: &str, verdict: AuditVerdict, cx: &mut Context<Self>) -> Completion<()> {
+    pub fn choose_would_apply(
+        &mut self,
+        key: &str,
+        verdict: AuditVerdict,
+        cx: &mut Context<Self>,
+    ) -> Completion<()> {
         if self.would_apply.contains_key(key) || self.would_apply_in_flight.contains(key) {
             return Completion::ready(());
         }
@@ -1104,7 +1207,9 @@ impl JobsModel {
         reason: Option<AuditReason>,
         cx: &mut Context<Self>,
     ) -> Completion<()> {
-        let Some(verdict) = self.would_apply_pending.get(key).copied() else { return Completion::ready(()) };
+        let Some(verdict) = self.would_apply_pending.get(key).copied() else {
+            return Completion::ready(());
+        };
         let answered = self.answer_would_apply(key, verdict, reason, cx);
         let key = key.to_owned();
         run(cx, async move |this, cx| {
@@ -1133,7 +1238,8 @@ impl JobsModel {
         reason: Option<AuditReason>,
         cx: &mut Context<Self>,
     ) -> Completion<()> {
-        if self.would_apply.contains_key(key) || !self.would_apply_in_flight.insert(key.to_owned()) {
+        if self.would_apply.contains_key(key) || !self.would_apply_in_flight.insert(key.to_owned())
+        {
             return Completion::ready(());
         }
         cx.notify();
@@ -1148,13 +1254,17 @@ impl JobsModel {
                 cx.notify();
                 match result {
                     Ok(_) => {
-                        m.would_apply.insert(key, JobsModelWouldApplyState::Answered(verdict));
+                        m.would_apply
+                            .insert(key, JobsModelWouldApplyState::Answered(verdict));
                     }
                     Err(e) if AuditClient::is_already_answered(&e) => {
-                        m.would_apply.insert(key, JobsModelWouldApplyState::AlreadyAnswered);
+                        m.would_apply
+                            .insert(key, JobsModelWouldApplyState::AlreadyAnswered);
                     }
                     Err(e) => {
-                        let retry = Self::retrying(cx, move |m, cx| m.answer_would_apply(&key, verdict, reason, cx));
+                        let retry = Self::retrying(cx, move |m, cx| {
+                            m.answer_would_apply(&key, verdict, reason, cx)
+                        });
                         m.report_action_error(&e, "", retry, cx);
                     }
                 }
@@ -1180,12 +1290,26 @@ impl JobsModel {
     /// write, when a visible list is in flight (it may have read the marks before the write and would
     /// land over the patch), and while Insights is open (its charts are over the selection, and only
     /// vani can recount them).
-    fn apply_write(&mut self, reply: &Job, own_note: bool, cx: &mut Context<Self>) -> Completion<()> {
+    fn apply_write(
+        &mut self,
+        reply: &Job,
+        own_note: bool,
+        cx: &mut Context<Self>,
+    ) -> Completion<()> {
         cx.notify();
-        let next = self.page.as_ref().and_then(|p| p.patched(reply, self.filter.min_relevance));
+        let next = self
+            .page
+            .as_ref()
+            .and_then(|p| p.patched(reply, self.filter.min_relevance));
         let placed = next.is_some();
         if let Some(next) = next {
-            self.set_page(next, &Source::Patch { key: reply.key.clone(), learns: !own_note });
+            self.set_page(
+                next,
+                &Source::Patch {
+                    key: reply.key.clone(),
+                    learns: !own_note,
+                },
+            );
         }
         if !placed || self.loading || (self.show_insights && self.view.is_ranked()) {
             return self.refresh(false, cx);
@@ -1259,26 +1383,43 @@ impl JobsModel {
     ) -> Completion<()> {
         let (job, exclusions) = (job.clone(), exclusions.clone());
         let index = self.row_index(&job.key);
-        let added = exclusions.update(cx, |e, cx| e.add(&job.company, ExclusionListsField::Companies, cx));
+        let added = exclusions.update(cx, |e, cx| {
+            e.add(&job.company, ExclusionListsField::Companies, cx)
+        });
         run(cx, async move |this, cx| {
             let problem = added.await;
             let refreshed = this.update(cx, |m, cx| {
-                let Some(problem) = problem else { return Some(m.refresh(false, cx)) };
+                let Some(problem) = problem else {
+                    return Some(m.refresh(false, cx));
+                };
                 let (job, exclusions, via) = (job.clone(), exclusions.clone(), feedback.clone());
-                let retry = Self::retrying(cx, move |m, cx| m.exclude_company(&job, &exclusions, via.clone(), cx));
+                let retry = Self::retrying(cx, move |m, cx| {
+                    m.exclude_company(&job, &exclusions, via.clone(), cx)
+                });
                 let error = UserFacingError::new(&problem, None, true, None);
                 m.present_action_error(error, feedback.as_ref(), retry, cx);
                 None
             });
-            let Ok(Some(refreshed)) = refreshed else { return };
+            let Ok(Some(refreshed)) = refreshed else {
+                return;
+            };
             refreshed.await;
             let _ = this.update(cx, |m, cx| {
                 m.move_on(&job.key, index, cx);
-                let Some(feedback) = feedback.or_else(|| m.feedback.clone()) else { return };
+                let Some(feedback) = feedback.or_else(|| m.feedback.clone()) else {
+                    return;
+                };
                 let company = job.company.clone();
-                let undo = Self::retrying(cx, move |m, cx| m.unexclude_company(&company, &exclusions, cx));
+                let undo = Self::retrying(cx, move |m, cx| {
+                    m.unexclude_company(&company, &exclusions, cx)
+                });
                 if let Some(undo) = undo {
-                    show_undo(&feedback, &format!("Excluded \u{201C}{}\u{201D}.", job.company), undo, cx);
+                    show_undo(
+                        &feedback,
+                        &format!("Excluded \u{201C}{}\u{201D}.", job.company),
+                        undo,
+                        cx,
+                    );
                 }
             });
         })
@@ -1291,13 +1432,24 @@ impl JobsModel {
         cx: &mut Context<Self>,
     ) -> Completion<()> {
         let (company, exclusions) = (company.to_owned(), exclusions.clone());
-        let removed = exclusions.update(cx, |e, cx| e.remove(&company, ExclusionListsField::Companies, cx));
+        let removed = exclusions.update(cx, |e, cx| {
+            e.remove(&company, ExclusionListsField::Companies, cx)
+        });
         run(cx, async move |this, cx| {
             let problem = removed.await;
             let refreshed = this.update(cx, |m, cx| {
-                let Some(problem) = problem else { return Some(m.refresh(false, cx)) };
-                let retry = Self::retrying(cx, move |m, cx| m.unexclude_company(&company, &exclusions, cx));
-                m.present_action_error(UserFacingError::new(&problem, None, true, None), None, retry, cx);
+                let Some(problem) = problem else {
+                    return Some(m.refresh(false, cx));
+                };
+                let retry = Self::retrying(cx, move |m, cx| {
+                    m.unexclude_company(&company, &exclusions, cx)
+                });
+                m.present_action_error(
+                    UserFacingError::new(&problem, None, true, None),
+                    None,
+                    retry,
+                    cx,
+                );
                 None
             });
             if let Ok(Some(refreshed)) = refreshed {
@@ -1355,16 +1507,25 @@ impl JobsModel {
     ) -> Completion<Option<JobsExport>> {
         let owns = self.begin_export(cx);
         let c = (self.client)(cx);
-        let (view, query, sort, filter) = (self.view, self.query.clone(), self.sort, self.filter.clone());
+        let (view, query, sort, filter) = (
+            self.view,
+            self.query.clone(),
+            self.sort,
+            self.filter.clone(),
+        );
         let scope = scope.clone();
-        let work = blocking(cx, move || c.export_check(view, &query, sort, &filter, &scope));
+        let work = blocking(cx, move || {
+            c.export_check(view, &query, sort, &filter, &scope)
+        });
         run(cx, async move |this, cx| {
             let result = work.await;
             let checked = this.update(cx, |m, cx| {
                 if owns {
                     m.end_export(cx);
                 }
-                result.map_err(|e| m.report_action_error(&e, "Export failed: ", on_retry, cx)).ok()
+                result
+                    .map_err(|e| m.report_action_error(&e, "Export failed: ", on_retry, cx))
+                    .ok()
             });
             checked.ok().flatten()
         })
@@ -1386,8 +1547,12 @@ impl JobsModel {
         let owns = self.begin_export(cx);
         let c = (self.client)(cx);
         let view = self.view;
-        let options =
-            JobsExportOptions { query: self.query.clone(), sort: self.sort, filter: self.filter.clone(), already };
+        let options = JobsExportOptions {
+            query: self.query.clone(),
+            sort: self.sort,
+            filter: self.filter.clone(),
+            already,
+        };
         let (scope, asked, dest) = (scope.clone(), scope.clone(), to.clone());
         let work = blocking(cx, move || c.export(view, &asked, &dest, &options));
         run(cx, async move |this, cx| {
@@ -1403,7 +1568,9 @@ impl JobsModel {
                         cx.notify();
                     }
                     Err(e) => {
-                        let retry = Self::retrying(cx, move |m, cx| m.export(&scope, to.clone(), already, cx));
+                        let retry = Self::retrying(cx, move |m, cx| {
+                            m.export(&scope, to.clone(), already, cx)
+                        });
                         m.report_action_error(&e, "Export failed: ", retry, cx);
                     }
                 }
@@ -1427,7 +1594,9 @@ impl JobsModel {
 
     fn prune_notes(&mut self) {
         let (index, detail) = (&self.page_index, &self.detail);
-        self.notes.prune(|key| index.by_key.contains_key(key) || detail.as_ref().is_some_and(|d| d.key == key));
+        self.notes.prune(|key| {
+            index.by_key.contains_key(key) || detail.as_ref().is_some_and(|d| d.key == key)
+        });
     }
 
     /// Keep what is typed in the note box for `key` as its draft (nothing when it equals the saved note).
@@ -1443,7 +1612,9 @@ impl JobsModel {
     /// then, when that save ends (false is returned for the queued call). An oversized draft is kept,
     /// unsaved, for the pane to show.
     pub fn commit_note(&mut self, key: &str, cx: &mut Context<Self>) -> Completion<bool> {
-        let Some(text) = self.notes.drafts.get(key).cloned() else { return Completion::ready(false) };
+        let Some(text) = self.notes.drafts.get(key).cloned() else {
+            return Completion::ready(false);
+        };
         let key = key.to_owned();
         if self.notes.saving.contains(&key) {
             self.notes.queued.insert(key);
@@ -1464,7 +1635,8 @@ impl JobsModel {
             let saved = save.await;
             let again = this.update(cx, |m, cx| {
                 m.notes.saving.remove(&key);
-                (m.notes.queued.remove(&key) && m.notes.drafts.contains_key(&key)).then(|| m.commit_note(&key, cx))
+                (m.notes.queued.remove(&key) && m.notes.drafts.contains_key(&key))
+                    .then(|| m.commit_note(&key, cx))
             });
             match again {
                 Ok(Some(again)) => again.await || saved,
@@ -1476,7 +1648,11 @@ impl JobsModel {
     /// Save every open note draft, waiting at most `timeout` (a save already in flight counts).
     /// Returns the keys whose drafts are still unsaved: a save that failed, an oversized draft, or one
     /// still running at the deadline. The caller must not discard those silently (the app asks at quit).
-    pub fn flush_note_drafts(&mut self, timeout: Duration, cx: &mut Context<Self>) -> Completion<Vec<String>> {
+    pub fn flush_note_drafts(
+        &mut self,
+        timeout: Duration,
+        cx: &mut Context<Self>,
+    ) -> Completion<Vec<String>> {
         let deadline = cx.background_executor().now() + timeout;
         let keys: Vec<String> = self.notes.drafts.keys().cloned().collect();
         self.flush_outstanding.update(|n| n + keys.len());
@@ -1494,11 +1670,15 @@ impl JobsModel {
                     let saving = m.flush_outstanding.get() > 0 || !m.notes.saving.is_empty();
                     (saving, m.notes.drafts.keys().cloned().collect::<Vec<_>>())
                 });
-                let Ok((saving, unsaved)) = state else { return Vec::new() };
+                let Ok((saving, unsaved)) = state else {
+                    return Vec::new();
+                };
                 if !saving || cx.background_executor().now() >= deadline {
                     return unsaved;
                 }
-                cx.background_executor().timer(Duration::from_millis(20)).await;
+                cx.background_executor()
+                    .timer(Duration::from_millis(20))
+                    .await;
             }
         })
     }
@@ -1539,7 +1719,9 @@ impl JobsModel {
                     }
                 }
             });
-            let Ok(Some(applied)) = applied else { return false };
+            let Ok(Some(applied)) = applied else {
+                return false;
+            };
             applied.await;
             let _ = this.update(cx, |m, _| m.notes.finalizing.remove(&key));
             true
@@ -1555,7 +1737,9 @@ fn refresh_then(
 ) -> Completion<()> {
     let this = this.clone();
     run_app(cx, async move |cx| {
-        let Ok(refreshed) = this.update(cx, |m, cx| m.refresh(false, cx)) else { return };
+        let Ok(refreshed) = this.update(cx, |m, cx| m.refresh(false, cx)) else {
+            return;
+        };
         refreshed.await;
         let _ = this.update(cx, |m, cx| {
             if open(m) {
@@ -1632,9 +1816,16 @@ impl Notes {
         }
         let silent = match source {
             Source::OwnReply(own) => own == key,
-            Source::Patch { key: written, learns } => !(*learns && written == key),
+            Source::Patch {
+                key: written,
+                learns,
+            } => !(*learns && written == key),
             Source::Read(start) => {
-                *start < self.prune_floor || self.save_generation.get(key).is_some_and(|saved| saved > start)
+                *start < self.prune_floor
+                    || self
+                        .save_generation
+                        .get(key)
+                        .is_some_and(|saved| saved > start)
             }
             Source::Reply => false,
         };
@@ -1663,7 +1854,11 @@ impl Notes {
                 || self.saving.contains(key)
                 || self.inflight.contains_key(key)
         };
-        let held = self.save_generation.keys().chain(&self.by_save).chain(&self.unsettled);
+        let held = self
+            .save_generation
+            .keys()
+            .chain(&self.by_save)
+            .chain(&self.unsettled);
         let gone: BTreeSet<String> = held.filter(|key| !live(key)).cloned().collect();
         if gone.is_empty() {
             return;
@@ -1677,7 +1872,10 @@ impl Notes {
     /// The newest note state this app knows for `key`: the save in flight, else the confirmed note;
     /// `None` when the note was never read.
     fn known(&self, key: &str) -> Option<&str> {
-        self.inflight.get(key).or_else(|| self.confirmed.get(key)).map(String::as_str)
+        self.inflight
+            .get(key)
+            .or_else(|| self.confirmed.get(key))
+            .map(String::as_str)
     }
 
     /// Whether a draft is no change from the newest known note. A blank draft is no change either
@@ -1737,7 +1935,9 @@ impl Notes {
     }
 
     fn restore(&mut self, key: &str, trimmed: &str) {
-        self.drafts.entry(key.to_owned()).or_insert_with(|| trimmed.to_owned());
+        self.drafts
+            .entry(key.to_owned())
+            .or_insert_with(|| trimmed.to_owned());
     }
 }
 
@@ -1757,7 +1957,11 @@ pub enum ExportMenuChoice {
 pub struct OnScreenExport;
 
 impl OnScreenExport {
-    pub fn scope(hide_duplicates: bool, on_screen_keys: &[String], choice: ExportMenuChoice) -> JobsExportScope {
+    pub fn scope(
+        hide_duplicates: bool,
+        on_screen_keys: &[String],
+        choice: ExportMenuChoice,
+    ) -> JobsExportScope {
         let n = match choice {
             ExportMenuChoice::Selected(selected) => return JobsExportScope::Keys(selected),
             ExportMenuChoice::Top(n) => n,
@@ -1772,11 +1976,16 @@ impl OnScreenExport {
 
     /// The count the menu labels use. While hide-duplicates is on, that is the on-screen list.
     pub fn menu_total(hide_duplicates: bool, on_screen_count: usize, page_total: usize) -> usize {
-        if hide_duplicates { on_screen_count } else { page_total }
+        if hide_duplicates {
+            on_screen_count
+        } else {
+            page_total
+        }
     }
 }
 
-type AskAboutExported = Rc<dyn Fn(&JobsExportRepeatPrompt, &mut App) -> Completion<Option<JobsAlreadyExported>>>;
+type AskAboutExported =
+    Rc<dyn Fn(&JobsExportRepeatPrompt, &mut App) -> Completion<Option<JobsAlreadyExported>>>;
 type AskWhereToExport = Rc<dyn Fn(&JobsExportScope, &mut App) -> Completion<Option<PathBuf>>>;
 
 /// The alert and the save panel. Tests pass their own; the Jobs view has the app's.
@@ -1820,14 +2029,17 @@ async fn fly(
             None => Completion::ready(()),
         })
     };
-    let check = jobs.update(cx, |m, cx| m.check_export(&scope, Some(retry), cx)).await?;
+    let check = jobs
+        .update(cx, |m, cx| m.check_export(&scope, Some(retry), cx))
+        .await?;
     let offset = local_offset(OffsetDateTime::now_utc());
     let already = match check.repeat_prompt(&scope, offset) {
         Some(prompt) => Some(cx.update(|cx| (panels.ask)(&prompt, cx)).await?),
         None => None,
     };
     let to = cx.update(|cx| (panels.save)(&scope, cx)).await?;
-    jobs.update(cx, |m, cx| m.export(&scope, to, already, cx)).await;
+    jobs.update(cx, |m, cx| m.export(&scope, to, already, cx))
+        .await;
     Some(())
 }
 

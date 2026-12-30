@@ -20,8 +20,8 @@ use serde::{Deserialize, Deserializer};
 use crate::drafting::{DraftRunner, DraftRunnerInvocation, DraftRunnerInvokeOptions, refusal};
 use crate::jobs::{Job, formatted};
 use crate::retriage::{
-    self, RetriageClient, RetriageCost, RetriageEstimate, RetriageFailure, RetriageOutcome, RetriageResult,
-    UNTRIAGED_REASON, no_keychain,
+    self, RetriageClient, RetriageCost, RetriageEstimate, RetriageFailure, RetriageOutcome,
+    RetriageResult, UNTRIAGED_REASON, no_keychain,
 };
 use crate::vani_process::{self, CancelFlag, VaniProcessOutcome};
 use crate::wire::{WireError, read_object};
@@ -51,7 +51,12 @@ impl<'de> Deserialize<'de> for RetriageBatchItem {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         read_object(deserializer, |f| {
             let text = |key: &str| f.lenient_text(key);
-            Ok(RetriageBatchItem { key: f.required("key")?, skip: text("skip"), reason: text("reason"), read: text("read") })
+            Ok(RetriageBatchItem {
+                key: f.required("key")?,
+                skip: text("skip"),
+                reason: text("reason"),
+                read: text("read"),
+            })
         })
     }
 }
@@ -75,7 +80,9 @@ pub struct RetriageBatchPlan {
 impl RetriageBatchPlan {
     /// The items that would be asked, in order.
     fn asked(&self, skip_read: bool) -> impl Iterator<Item = &RetriageBatchItem> {
-        self.items.iter().filter(move |i| i.is_eligible() && !(skip_read && i.already_read()))
+        self.items
+            .iter()
+            .filter(move |i| i.is_eligible() && !(skip_read && i.already_read()))
     }
 
     /// The keys that would be asked, in order.
@@ -91,7 +98,11 @@ impl RetriageBatchPlan {
 
     /// The estimate for the choice; with `skip_read` and no separate estimate, `None` (unknown).
     pub fn estimate(&self, skip_read: bool) -> Option<&RetriageEstimate> {
-        if skip_read && self.already_read > 0 { self.estimate_unread.as_ref() } else { Some(&self.estimate) }
+        if skip_read && self.already_read > 0 {
+            self.estimate_unread.as_ref()
+        } else {
+            Some(&self.estimate)
+        }
     }
 }
 
@@ -107,7 +118,10 @@ impl<'de> Deserialize<'de> for RetriageBatchPlan {
             Ok(RetriageBatchPlan {
                 model: f.lenient("model"),
                 eligible: items.iter().filter(|i| i.is_eligible()).count(),
-                already_read: items.iter().filter(|i| i.is_eligible() && i.already_read()).count(),
+                already_read: items
+                    .iter()
+                    .filter(|i| i.is_eligible() && i.already_read())
+                    .count(),
                 items,
                 estimate: f.required("estimate")?,
                 estimate_unread: f.lenient("estimate_unread"),
@@ -157,8 +171,15 @@ impl<'de> Deserialize<'de> for RetriageBatchSummary {
 #[derive(Debug, Clone, PartialEq)]
 #[allow(clippy::large_enum_variant)]
 pub enum RetriageBatchEvent {
-    Start { model: Option<String>, total: i64, skipped: Vec<RetriageBatchItem> },
-    Item { key: String, outcome: Result<RetriageResult, RetriageFailure> },
+    Start {
+        model: Option<String>,
+        total: i64,
+        skipped: Vec<RetriageBatchItem>,
+    },
+    Item {
+        key: String,
+        outcome: Result<RetriageResult, RetriageFailure>,
+    },
     Done(RetriageBatchSummary),
 }
 
@@ -179,10 +200,16 @@ impl RetriageBatchEvent {
                     if result.key.as_ref().is_some_and(|named| *named != key) {
                         return None;
                     }
-                    return Some(RetriageBatchEvent::Item { key, outcome: Ok(result) });
+                    return Some(RetriageBatchEvent::Item {
+                        key,
+                        outcome: Ok(result),
+                    });
                 }
                 let failure = coded_failure(w.error?, w.code, w.cost);
-                Some(RetriageBatchEvent::Item { key, outcome: Err(failure) })
+                Some(RetriageBatchEvent::Item {
+                    key,
+                    outcome: Err(failure),
+                })
             }
             "done" => w.summary.map(RetriageBatchEvent::Done),
             _ => None,
@@ -224,9 +251,19 @@ impl<'de> Deserialize<'de> for Wire {
 }
 
 /// vani's own failure; a missing or empty code is "unknown".
-fn coded_failure(message: String, code: Option<String>, cost: Option<RetriageCost>) -> RetriageFailure {
-    let code = code.filter(|c| !c.is_empty()).unwrap_or_else(|| "unknown".to_string());
-    RetriageFailure { code, message, cost }
+fn coded_failure(
+    message: String,
+    code: Option<String>,
+    cost: Option<RetriageCost>,
+) -> RetriageFailure {
+    let code = code
+        .filter(|c| !c.is_empty())
+        .unwrap_or_else(|| "unknown".to_string());
+    RetriageFailure {
+        code,
+        message,
+        cost,
+    }
 }
 
 /// Splits a byte stream into lines. A line longer than `max_line` is dropped whole (counted in
@@ -241,7 +278,12 @@ pub struct LineSplitter {
 
 impl LineSplitter {
     pub fn new(max_line: usize) -> LineSplitter {
-        LineSplitter { max_line, buffer: Vec::new(), overflowing: false, dropped: 0 }
+        LineSplitter {
+            max_line,
+            buffer: Vec::new(),
+            overflowing: false,
+            dropped: 0,
+        }
     }
 
     pub fn max_line(&self) -> usize {
@@ -312,20 +354,36 @@ impl RetriageBatchClient {
     pub(crate) const MAX_PLAN_BYTES: usize = 4 << 20;
 
     /// The app passes `RetriageClient::RUN_TIMEOUT` and `RetriageClient::QUICK_TIMEOUT`.
-    pub fn new(runner: DraftRunner, per_posting: Duration, quick_timeout: Duration) -> RetriageBatchClient {
-        RetriageBatchClient { runner, per_posting, quick_timeout }
+    pub fn new(
+        runner: DraftRunner,
+        per_posting: Duration,
+        quick_timeout: Duration,
+    ) -> RetriageBatchClient {
+        RetriageBatchClient {
+            runner,
+            per_posting,
+            quick_timeout,
+        }
     }
 
     /// The ceiling on a run of `postings`: each one's own ceiling, `PARALLEL` at a time, plus a
     /// minute to read the ledger and start; never above five hours.
     pub fn run_timeout(&self, postings: usize) -> Duration {
-        let waves = postings.max(1).div_ceil(Self::PARALLEL).min(u32::MAX as usize) as u32;
+        let waves = postings
+            .max(1)
+            .div_ceil(Self::PARALLEL)
+            .min(u32::MAX as usize) as u32;
         let most = Duration::from_secs(5 * 3600);
-        self.per_posting.saturating_mul(waves).saturating_add(Duration::from_secs(60)).min(most)
+        self.per_posting
+            .saturating_mul(waves)
+            .saturating_add(Duration::from_secs(60))
+            .min(most)
     }
 
     pub(crate) fn arguments(keys: &[String], dry_run: bool, skip_read: bool) -> Vec<String> {
-        let mut args: Vec<String> = ["jobs", "retriage", "--json", "--batch"].map(String::from).to_vec();
+        let mut args: Vec<String> = ["jobs", "retriage", "--json", "--batch"]
+            .map(String::from)
+            .to_vec();
         if dry_run {
             args.push("--dry-run".to_string());
         }
@@ -342,14 +400,22 @@ impl RetriageBatchClient {
             return Some(RetriageFailure::new("bad_request", "no roles are selected"));
         }
         if keys.len() > Self::MAX_KEYS {
-            let message = format!("{} roles are selected; one batch takes at most {}", keys.len(), Self::MAX_KEYS);
+            let message = format!(
+                "{} roles are selected; one batch takes at most {}",
+                keys.len(),
+                Self::MAX_KEYS
+            );
             return Some(RetriageFailure::new("bad_request", message));
         }
         keys.iter().find_map(|k| RetriageClient::refuse(k))
     }
 
     /// What reading `keys` would cost and which can be read. Spends nothing. Blocks.
-    pub fn plan(&self, keys: &[String], cancellation: Option<Arc<CancelFlag>>) -> RetriageOutcome<RetriageBatchPlan> {
+    pub fn plan(
+        &self,
+        keys: &[String],
+        cancellation: Option<Arc<CancelFlag>>,
+    ) -> RetriageOutcome<RetriageBatchPlan> {
         if let Some(refusal) = Self::refuse(keys) {
             return RetriageOutcome::Failure(refusal);
         }
@@ -361,11 +427,16 @@ impl RetriageBatchClient {
             cancellation,
             ..Default::default()
         };
-        let out = match self.runner.invoke(&Self::arguments(keys, true, false), options) {
+        let out = match self
+            .runner
+            .invoke(&Self::arguments(keys, true, false), options)
+        {
             DraftRunnerInvocation::Failure(reply) if reply.code.as_deref() == Some("cancelled") => {
                 return RetriageOutcome::Cancelled;
             }
-            DraftRunnerInvocation::Failure(reply) => return RetriageOutcome::Failure(RetriageFailure::not_started(reply)),
+            DraftRunnerInvocation::Failure(reply) => {
+                return RetriageOutcome::Failure(RetriageFailure::not_started(reply));
+            }
             DraftRunnerInvocation::Output(out) => out,
         };
         if out.truncated {
@@ -374,9 +445,15 @@ impl RetriageBatchClient {
         }
         if let Some(f) = Self::failure(&out.stdout) {
             // A dry run asks no model, so a cancelled reply here has no cost to carry.
-            return if f.code == "cancelled" { RetriageOutcome::Cancelled } else { RetriageOutcome::Failure(f) };
+            return if f.code == "cancelled" {
+                RetriageOutcome::Cancelled
+            } else {
+                RetriageOutcome::Failure(f)
+            };
         }
-        if out.status == Some(0) && let Ok(plan) = serde_json::from_slice::<RetriageBatchPlan>(&out.stdout) {
+        if out.status == Some(0)
+            && let Ok(plan) = serde_json::from_slice::<RetriageBatchPlan>(&out.stdout)
+        {
             let asked: HashSet<&String> = keys.iter().collect();
             if !plan.items.iter().all(|i| asked.contains(&i.key)) {
                 let message = "vani's estimate names a role that was not asked about";
@@ -417,11 +494,16 @@ impl RetriageBatchClient {
             on_stdout: Some(Arc::new(move |chunk: &[u8]| reader.feed(chunk))),
             ..Default::default()
         };
-        let out = match self.runner.invoke(&Self::arguments(keys, false, skip_read), options) {
+        let out = match self
+            .runner
+            .invoke(&Self::arguments(keys, false, skip_read), options)
+        {
             DraftRunnerInvocation::Failure(reply) if reply.code.as_deref() == Some("cancelled") => {
                 return RetriageOutcome::Cancelled;
             }
-            DraftRunnerInvocation::Failure(reply) => return RetriageOutcome::Failure(RetriageFailure::not_started(reply)),
+            DraftRunnerInvocation::Failure(reply) => {
+                return RetriageOutcome::Failure(RetriageFailure::not_started(reply));
+            }
             DraftRunnerInvocation::Output(out) => out,
         };
         // A batch that stopped itself (or ended on a TERM it was not sent by this app) still
@@ -451,7 +533,12 @@ impl RetriageBatchClient {
         let lines = splitter.feed(&out.stdout);
         splitter.tail().is_empty()
             && splitter.dropped() == 0
-            && lines.last().is_some_and(|last| matches!(RetriageBatchEvent::decode(last), Some(RetriageBatchEvent::Done(_))))
+            && lines.last().is_some_and(|last| {
+                matches!(
+                    RetriageBatchEvent::decode(last),
+                    Some(RetriageBatchEvent::Done(_))
+                )
+            })
     }
 
     /// vani's `{"error","code"}` reply, when the whole of stdout is one.
@@ -462,7 +549,8 @@ impl RetriageBatchClient {
 
     fn no_reply(out: &VaniProcessOutcome, what: &str) -> RetriageFailure {
         let too_old = "this vani cannot re-triage several roles at once; rebuild the app";
-        let message = vani_process::no_reply("vani jobs retriage --batch", out, what, Some(too_old));
+        let message =
+            vani_process::no_reply("vani jobs retriage --batch", out, what, Some(too_old));
         RetriageFailure::new(vani_process::code(out), message)
     }
 }
@@ -477,7 +565,11 @@ struct Failure {
 impl<'de> Deserialize<'de> for Failure {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         read_object(deserializer, |f| {
-            Ok(Failure { error: f.required("error")?, code: f.optional("code")?, cost: f.optional("cost")? })
+            Ok(Failure {
+                error: f.required("error")?,
+                code: f.optional("code")?,
+                cost: f.optional("cost")?,
+            })
         })
     }
 }
@@ -501,7 +593,10 @@ impl EventStream {
     /// `on_event` is called with the lock free, so it may take its time.
     fn feed(&self, chunk: &[u8]) {
         let lines = self.state().0.feed(chunk);
-        for event in lines.iter().filter_map(|line| RetriageBatchEvent::decode(line)) {
+        for event in lines
+            .iter()
+            .filter_map(|line| RetriageBatchEvent::decode(line))
+        {
             match &event {
                 RetriageBatchEvent::Item { key, .. } if !self.asked.contains(key) => continue,
                 RetriageBatchEvent::Done(summary) => self.state().1 = Some(summary.clone()),
@@ -518,7 +613,9 @@ pub enum RetriageRowState {
     /// Waiting its turn (or being asked).
     Queued,
     /// Sonnet's reading was kept; `changed` when its role fit differs from what ranking used.
-    Done { changed: bool },
+    Done {
+        changed: bool,
+    },
     Failed(String),
     /// The batch stopped before it was asked.
     NotAsked,
@@ -599,7 +696,11 @@ pub(crate) fn top_choices(shown: usize) -> Vec<RetriageBatchPresentationTopChoic
         .into_iter()
         .map(|count| {
             let whole_list = count == shown && !TOP_SIZES.contains(&count);
-            let label = format!("{} {}", if whole_list { "All" } else { "Top" }, formatted(count as i64));
+            let label = format!(
+                "{} {}",
+                if whole_list { "All" } else { "Top" },
+                formatted(count as i64)
+            );
             RetriageBatchPresentationTopChoice { count, label }
         })
         .collect()
@@ -623,7 +724,11 @@ impl RetriageBatchPresentationSelection {
 pub fn selection(jobs: &[Job]) -> RetriageBatchPresentationSelection {
     let untriaged = jobs.iter().filter(|j| j.is_untriaged()).count();
     let read = |j: &&Job| !j.is_untriaged() && j.manual_triage().is_some_and(|m| m.current);
-    RetriageBatchPresentationSelection { total: jobs.len(), untriaged, already_read: jobs.iter().filter(read).count() }
+    RetriageBatchPresentationSelection {
+        total: jobs.len(),
+        untriaged,
+        already_read: jobs.iter().filter(read).count(),
+    }
 }
 
 /// Why the batch cannot start for these roles, or `None` when it can. `busy`: a re-triage is running.
@@ -633,11 +738,22 @@ pub fn blocked_reason(s: &RetriageBatchPresentationSelection, busy: bool) -> Opt
         return Some("No roles are selected.".to_string());
     }
     if s.total > max {
-        return Some(format!("Select at most {max} roles; {} are selected.", s.total));
+        return Some(format!(
+            "Select at most {max} roles; {} are selected.",
+            s.total
+        ));
     }
     if s.readable() == 0 {
-        let several = "None of these roles has been triaged yet, so there is no reading to compare.";
-        return Some(if s.total == 1 { UNTRIAGED_REASON } else { several }.to_string());
+        let several =
+            "None of these roles has been triaged yet, so there is no reading to compare.";
+        return Some(
+            if s.total == 1 {
+                UNTRIAGED_REASON
+            } else {
+                several
+            }
+            .to_string(),
+        );
     }
     busy.then(|| "Another re-triage is running. Wait for it to finish, or stop it.".to_string())
 }
@@ -677,13 +793,18 @@ pub fn confirmation(plan: &RetriageBatchPlan, skip_read: bool) -> RetriageBatchC
     match estimate {
         Some(e) => {
             parts.push(retriage::cost_clause(e));
-            parts.extend(e.input_tokens.filter(|t| *t > 0).map(|t| format!("{} input tokens", formatted(t))));
+            parts.extend(
+                e.input_tokens
+                    .filter(|t| *t > 0)
+                    .map(|t| format!("{} input tokens", formatted(t))),
+            );
             parts.push(retriage::cap_text(e));
         }
         None => parts.push("Vani did not estimate the cost of this choice".to_string()),
     }
 
-    let unpriced = || Some("Vani did not say what this would cost, so it cannot be confirmed.".to_string());
+    let unpriced =
+        || Some("Vani did not say what this would cost, so it cannot be confirmed.".to_string());
     let mut cap_warning = None;
     let mut blocked_reason = match estimate {
         _ if n == 0 && plan.eligible == 0 => Some("None of the selected roles can be read.".to_string()),
@@ -704,7 +825,10 @@ pub fn confirmation(plan: &RetriageBatchPlan, skip_read: bool) -> RetriageBatchC
         }
     };
     let fresh = plan.new_to_ask(skip_read);
-    if let Some(room) = plan.store_room.filter(|room| blocked_reason.is_none() && *room < fresh as i64) {
+    if let Some(room) = plan
+        .store_room
+        .filter(|room| blocked_reason.is_none() && *room < fresh as i64)
+    {
         if room == 0 && fresh == n {
             blocked_reason = Some(retriage::STORE_FULL_REASON.to_string());
         } else {
@@ -724,14 +848,21 @@ pub fn confirmation(plan: &RetriageBatchPlan, skip_read: bool) -> RetriageBatchC
     let skipped_lines = skips
         .into_iter()
         .filter_map(|(code, words)| {
-            let count = plan.items.iter().filter(|i| i.skip.as_deref() == Some(code)).count();
+            let count = plan
+                .items
+                .iter()
+                .filter(|i| i.skip.as_deref() == Some(code))
+                .count();
             (count > 0).then(|| format!("{} skipped: {words}", roles(count as i64)))
         })
         .collect();
     let read = plan.already_read;
     let already_read_text = (read > 0).then(|| {
         let have = if read == 1 { "has" } else { "have" };
-        format!("{} already {have} a current manual reading.", roles(read as i64))
+        format!(
+            "{} already {have} a current manual reading.",
+            roles(read as i64)
+        )
     });
     RetriageBatchConfirmation {
         title: match n {
@@ -765,7 +896,12 @@ pub fn progress_line(done: usize, failed: usize, total: usize, usd: f64) -> Stri
 /// The headline of a finished batch: "The triage model read 11 of 12 roles · role fit changed on 4".
 pub fn summary_line(s: &RetriageBatchSummary, model: Option<&str>) -> String {
     let asked = s.kept.saturating_add(s.failed).saturating_add(s.not_asked);
-    let mut parts = vec![format!("{} read {} of {}", retriage::sentence_model(model), s.kept, roles(asked))];
+    let mut parts = vec![format!(
+        "{} read {} of {}",
+        retriage::sentence_model(model),
+        s.kept,
+        roles(asked)
+    )];
     if s.kept > 0 {
         parts.push(match s.changed {
             0 => "no role fit changed".to_string(),
@@ -780,10 +916,16 @@ pub fn summary_details(s: &RetriageBatchSummary) -> Vec<String> {
     let mut lines = Vec::new();
     if s.failed > 0 {
         let them = if s.failed == 1 { "it" } else { "them" };
-        lines.push(format!("{} could not be read; nothing was saved for {them}.", roles(s.failed)));
+        lines.push(format!(
+            "{} could not be read; nothing was saved for {them}.",
+            roles(s.failed)
+        ));
     }
     if s.not_asked > 0 {
-        let why = s.stopped.as_deref().and_then(|code| stop_words(code, s.message.as_deref(), None));
+        let why = s
+            .stopped
+            .as_deref()
+            .and_then(|code| stop_words(code, s.message.as_deref(), None));
         let why = why.unwrap_or_else(|| "the batch stopped early".to_string());
         lines.push(format!("{} not asked: {why}", roles(s.not_asked)));
     }
@@ -802,7 +944,9 @@ pub fn summary_details(s: &RetriageBatchSummary) -> Vec<String> {
 pub(crate) fn stop_words(code: &str, message: Option<&str>, model: Option<&str>) -> Option<String> {
     Some(match code {
         "cancelled" => "you stopped it.".to_string(),
-        "cap_reached" => "today's daily language-model cap was reached (decide.daily_usd.llm).".to_string(),
+        "cap_reached" => {
+            "today's daily language-model cap was reached (decide.daily_usd.llm).".to_string()
+        }
         "no_key" => "no API key was available.".to_string(),
         "provider" => format!("{} could not be reached.", retriage::display_model(model)),
         _ => {
@@ -816,10 +960,17 @@ pub(crate) fn stop_words(code: &str, message: Option<&str>, model: Option<&str>)
 pub fn row_label(state: &RetriageRowState) -> (String, String) {
     let (text, help) = match state {
         RetriageRowState::Queued => ("Re-triaging…", "Waiting for the triage model's reading."),
-        RetriageRowState::Done { changed: true } => ("Fit changed", "Manual triage changed this role's fit."),
-        RetriageRowState::Done { changed: false } => ("Re-triaged ✓", "The triage model read this role; its fit did not change."),
+        RetriageRowState::Done { changed: true } => {
+            ("Fit changed", "Manual triage changed this role's fit.")
+        }
+        RetriageRowState::Done { changed: false } => (
+            "Re-triaged ✓",
+            "The triage model read this role; its fit did not change.",
+        ),
         RetriageRowState::Failed(message) => ("Failed", message.as_str()),
-        RetriageRowState::NotAsked => ("Not asked", "The batch stopped before this role was asked."),
+        RetriageRowState::NotAsked => {
+            ("Not asked", "The batch stopped before this role was asked.")
+        }
     };
     (text.to_string(), help.to_string())
 }

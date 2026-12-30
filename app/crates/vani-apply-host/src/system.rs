@@ -46,7 +46,11 @@ mod platform {
 
     /// Whether bytes are waiting on stdin right now (poll with no wait).
     pub fn input_pending() -> bool {
-        let mut fd = PollFd { fd: io::stdin().as_raw_fd(), events: POLLIN, revents: 0 };
+        let mut fd = PollFd {
+            fd: io::stdin().as_raw_fd(),
+            events: POLLIN,
+            revents: 0,
+        };
         // SAFETY: one valid pollfd, borrowed for a call that does not wait.
         unsafe { poll(&mut fd, 1, 0) > 0 }
     }
@@ -62,7 +66,14 @@ mod platform {
     /// What a viewer needs to find the desktop session, and nothing else of this process's environment.
     fn session() -> impl Iterator<Item = (std::ffi::OsString, std::ffi::OsString)> {
         const NAMES: [&str; 9] = [
-            "PATH", "HOME", "USER", "LOGNAME", "LANG", "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY",
+            "PATH",
+            "HOME",
+            "USER",
+            "LOGNAME",
+            "LANG",
+            "DISPLAY",
+            "WAYLAND_DISPLAY",
+            "XAUTHORITY",
             "DBUS_SESSION_BUS_ADDRESS",
         ];
         std::env::vars_os().filter(|(name, _)| {
@@ -75,8 +86,13 @@ mod platform {
     pub fn open(path: &Path) -> bool {
         let mut opener = Command::new(OPENER);
         opener.arg(path).env_clear().envs(session());
-        opener.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-        let Ok(mut child) = opener.spawn() else { return false };
+        opener
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let Ok(mut child) = opener.spawn() else {
+            return false;
+        };
         let deadline = Instant::now() + OPEN_WAIT;
         while Instant::now() < deadline {
             match child.try_wait() {
@@ -154,7 +170,14 @@ mod platform {
         let (verb, file) = (wide("open".as_ref()), wide(path.as_os_str()));
         // SAFETY: both strings end in NUL and outlive the call. Above 32 is success.
         let code = unsafe {
-            ShellExecuteW(ptr::null_mut(), verb.as_ptr(), file.as_ptr(), ptr::null(), ptr::null(), SHOW_NORMAL)
+            ShellExecuteW(
+                ptr::null_mut(),
+                verb.as_ptr(),
+                file.as_ptr(),
+                ptr::null(),
+                ptr::null(),
+                SHOW_NORMAL,
+            )
         };
         code > 32
     }

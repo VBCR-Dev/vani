@@ -25,7 +25,9 @@ impl Global for StudioWindows {}
 impl StudioWindows {
     /// Called by a Studio window for the posting `key`. `unsaved` holds its editor weakly.
     pub fn register(key: &str, unsaved: impl Fn(&App) -> Option<String> + 'static, cx: &mut App) {
-        cx.default_global::<Self>().editors.insert(key.to_owned(), Rc::new(unsaved));
+        cx.default_global::<Self>()
+            .editors
+            .insert(key.to_owned(), Rc::new(unsaved));
     }
 
     pub fn forget(key: &str, cx: &mut App) {
@@ -35,23 +37,41 @@ impl StudioWindows {
     }
 
     /// Asks `may_close` before a Close command closes this window.
-    pub fn guard(key: &str, window: &Window, may_close: impl Fn(&mut App) -> bool + 'static, cx: &mut App) {
-        let guard = (window.window_handle().window_id(), Rc::new(may_close) as Guard);
-        cx.default_global::<Self>().guards.insert(key.to_owned(), guard);
+    pub fn guard(
+        key: &str,
+        window: &Window,
+        may_close: impl Fn(&mut App) -> bool + 'static,
+        cx: &mut App,
+    ) {
+        let guard = (
+            window.window_handle().window_id(),
+            Rc::new(may_close) as Guard,
+        );
+        cx.default_global::<Self>()
+            .guards
+            .insert(key.to_owned(), guard);
     }
 
     /// Whether a Close command may close this window. A window that is no Studio's always may.
     pub fn may_close(window: &Window, cx: &mut App) -> bool {
         let id = window.window_handle().window_id();
         let guards = cx.try_global::<Self>().map(|this| &this.guards);
-        let guard = guards.and_then(|g| g.values().find(|(w, _)| *w == id)).map(|(_, guard)| Rc::clone(guard));
+        let guard = guards
+            .and_then(|g| g.values().find(|(w, _)| *w == id))
+            .map(|(_, guard)| Rc::clone(guard));
         guard.is_none_or(|may_close| may_close(cx))
     }
 
     /// The jobs whose Studio windows hold unsaved edits, in a stable order.
     pub fn dirty_jobs(cx: &App) -> Vec<String> {
-        let Some(this) = cx.try_global::<Self>() else { return Vec::new() };
-        let mut jobs: Vec<String> = this.editors.values().filter_map(|unsaved| unsaved(cx)).collect();
+        let Some(this) = cx.try_global::<Self>() else {
+            return Vec::new();
+        };
+        let mut jobs: Vec<String> = this
+            .editors
+            .values()
+            .filter_map(|unsaved| unsaved(cx))
+            .collect();
         jobs.sort();
         jobs
     }

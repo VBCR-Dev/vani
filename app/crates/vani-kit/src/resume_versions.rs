@@ -40,7 +40,9 @@ pub fn instruction_problem(text: &str) -> Option<String> {
     let t = text.trim();
     let n = t.chars().count();
     if n > MAX_INSTRUCTION {
-        return Some(format!("The instruction is {n} characters, over {MAX_INSTRUCTION}."));
+        return Some(format!(
+            "The instruction is {n} characters, over {MAX_INSTRUCTION}."
+        ));
     }
     (!t.chars().all(is_printable)).then(|| {
         "The instruction must be one printable line: it has a control, formatting or invisible character.".into()
@@ -62,7 +64,10 @@ pub fn name_problem(what: &str, name: &str) -> Option<String> {
 }
 
 pub fn names_problem(scope: Option<&str>, lock: &[String]) -> Option<String> {
-    if let Some(problem) = scope.filter(|s| !s.is_empty()).and_then(|s| name_problem("The scope", s)) {
+    if let Some(problem) = scope
+        .filter(|s| !s.is_empty())
+        .and_then(|s| name_problem("The scope", s))
+    {
         return Some(problem);
     }
     if lock.len() > MAX_LOCKS {
@@ -104,25 +109,46 @@ impl ResumeRedraftTargets {
         let fillable = pool.section_titles();
         let mut sections: Vec<ResumeRedraftTargetsSection> = Vec::new();
         for s in list {
-            let Some(title) = s.get("title").and_then(ResumeJSON::string_value) else { continue };
+            let Some(title) = s.get("title").and_then(ResumeJSON::string_value) else {
+                continue;
+            };
             if !fillable.iter().any(|t| t == title) || sections.iter().any(|x| x.title == title) {
                 continue;
             }
-            let entries =
-                s.get("entries").and_then(ResumeJSON::array_value).unwrap_or_default().iter().filter_map(|e| {
-                    let text = |key: &str| e.get(key).and_then(ResumeJSON::string_value).filter(|t| !t.is_empty());
+            let entries = s
+                .get("entries")
+                .and_then(ResumeJSON::array_value)
+                .unwrap_or_default()
+                .iter()
+                .filter_map(|e| {
+                    let text = |key: &str| {
+                        e.get(key)
+                            .and_then(ResumeJSON::string_value)
+                            .filter(|t| !t.is_empty())
+                    };
                     let id = text("entry")?;
-                    let title = text("title").or_else(|| pool.entry(id).map(|p| p.title.as_str())).unwrap_or(id);
-                    Some(ResumeRedraftTargetsEntry { id: id.into(), title: title.into() })
+                    let title = text("title")
+                        .or_else(|| pool.entry(id).map(|p| p.title.as_str()))
+                        .unwrap_or(id);
+                    Some(ResumeRedraftTargetsEntry {
+                        id: id.into(),
+                        title: title.into(),
+                    })
                 });
-            sections.push(ResumeRedraftTargetsSection { title: title.into(), entries: entries.collect() });
+            sections.push(ResumeRedraftTargetsSection {
+                title: title.into(),
+                entries: entries.collect(),
+            });
         }
         (!sections.is_empty()).then_some(Self { sections })
     }
 
     /// The title of the section that has entry `id`.
     pub fn section_containing_entry(&self, id: &str) -> Option<&str> {
-        self.sections.iter().find(|s| s.entries.iter().any(|e| e.id == id)).map(|s| s.title.as_str())
+        self.sections
+            .iter()
+            .find(|s| s.entries.iter().any(|e| e.id == id))
+            .map(|s| s.title.as_str())
     }
 }
 
@@ -143,8 +169,16 @@ pub struct ResumeRedraftForm {
 }
 
 impl ResumeRedraftForm {
-    pub fn new(scope: ResumeRedraftFormScope, locked: HashSet<String>, instruction: impl Into<String>) -> Self {
-        Self { scope, locked, instruction: instruction.into() }
+    pub fn new(
+        scope: ResumeRedraftFormScope,
+        locked: HashSet<String>,
+        instruction: impl Into<String>,
+    ) -> Self {
+        Self {
+            scope,
+            locked,
+            instruction: instruction.into(),
+        }
     }
 
     /// The section the scope is in, when there is a scope.
@@ -152,7 +186,9 @@ impl ResumeRedraftForm {
         match &self.scope {
             ResumeRedraftFormScope::Whole => None,
             ResumeRedraftFormScope::Section(t) => Some(t.clone()),
-            ResumeRedraftFormScope::Entry(id) => targets.section_containing_entry(id).map(str::to_owned),
+            ResumeRedraftFormScope::Entry(id) => {
+                targets.section_containing_entry(id).map(str::to_owned)
+            }
         }
     }
 
@@ -175,9 +211,16 @@ impl ResumeRedraftForm {
     pub fn request(&self, version: i64, targets: &ResumeRedraftTargets) -> ResumeRedraft {
         let scope = match &self.scope {
             ResumeRedraftFormScope::Whole => None,
-            ResumeRedraftFormScope::Section(name) | ResumeRedraftFormScope::Entry(name) => Some(name.clone()),
+            ResumeRedraftFormScope::Section(name) | ResumeRedraftFormScope::Entry(name) => {
+                Some(name.clone())
+            }
         };
-        ResumeRedraft::new(version, scope, self.effective_locks(targets), Some(self.instruction.clone()))
+        ResumeRedraft::new(
+            version,
+            scope,
+            self.effective_locks(targets),
+            Some(self.instruction.clone()),
+        )
     }
 
     /// Why the redraft cannot be asked for yet, each in a sentence.
@@ -187,9 +230,10 @@ impl ResumeRedraftForm {
             ResumeRedraftFormScope::Whole => None,
             ResumeRedraftFormScope::Section(t) => (!targets.sections.iter().any(|s| s.title == *t))
                 .then_some("The section to re-pick is not on this version."),
-            ResumeRedraftFormScope::Entry(id) => {
-                targets.section_containing_entry(id).is_none().then_some("The entry to re-pick is not on this version.")
-            }
+            ResumeRedraftFormScope::Entry(id) => targets
+                .section_containing_entry(id)
+                .is_none()
+                .then_some("The entry to re-pick is not on this version."),
         };
         if let Some(missing) = missing {
             out.push(missing.into());
@@ -253,7 +297,10 @@ pub(crate) fn is_derived(source: &str) -> bool {
 /// `v`'s instruction: its own, else for a derived page the nearest ancestor's (named). Bounded by the list.
 pub fn instruction(v: &ResumeVersion, all: &[ResumeVersion]) -> Option<ResumeInstructionLine> {
     let line = |v: &ResumeVersion, from| {
-        v.instruction.clone().filter(|t| !t.is_empty()).map(|text| ResumeInstructionLine { text, from })
+        v.instruction
+            .clone()
+            .filter(|t| !t.is_empty())
+            .map(|text| ResumeInstructionLine { text, from })
     };
     let mut at = v;
     let mut found = line(v, None);
@@ -287,8 +334,12 @@ pub fn rows(versions: &[ResumeVersion]) -> Vec<ResumeVersionRow> {
         .into_iter()
         .map(|v| ResumeVersionRow {
             version: v.version,
-            title: [format!("v{}", v.version), words::source(Some(&v.source)), words::pages_phrase(v.pages)]
-                .join(SEPARATOR),
+            title: [
+                format!("v{}", v.version),
+                words::source(Some(&v.source)),
+                words::pages_phrase(v.pages),
+            ]
+            .join(SEPARATOR),
             created: v.created,
             badges: [(v.current, "current"), (v.used, "in use")]
                 .into_iter()
@@ -304,7 +355,11 @@ pub fn rows(versions: &[ResumeVersion]) -> Vec<ResumeVersionRow> {
 
 /// The versions a version can be compared with: every other one, newest first.
 pub fn comparable(version: i64, versions: &[ResumeVersion]) -> Vec<i64> {
-    let mut out: Vec<i64> = versions.iter().map(|v| v.version).filter(|n| *n != version).collect();
+    let mut out: Vec<i64> = versions
+        .iter()
+        .map(|v| v.version)
+        .filter(|n| *n != version)
+        .collect();
     out.sort_unstable_by(|a, b| b.cmp(a));
     out
 }
@@ -350,8 +405,16 @@ pub struct ResumeDiffView {
 }
 
 /// Swift's `ResumeDiffPresentation.make`.
-pub fn make_diff(d: &ResumeDiff, pool: Option<&ResumePool>, versions: &[ResumeVersion]) -> ResumeDiffView {
-    let entry_name = |id: &str| pool.and_then(|p| p.entry(id)).map_or(id, |e| e.title.as_str()).to_owned();
+pub fn make_diff(
+    d: &ResumeDiff,
+    pool: Option<&ResumePool>,
+    versions: &[ResumeVersion],
+) -> ResumeDiffView {
+    let entry_name = |id: &str| {
+        pool.and_then(|p| p.entry(id))
+            .map_or(id, |e| e.title.as_str())
+            .to_owned()
+    };
     let place = |section: &str, entry: Option<&str>, index: i64| {
         let mut parts = vec![section.to_owned()];
         parts.extend(entry.map(entry_name));
@@ -381,13 +444,25 @@ pub fn make_diff(d: &ResumeDiff, pool: Option<&ResumePool>, versions: &[ResumeVe
             change: format!("{} → {}", at(&m.from), at(&m.to)),
         })
         .collect();
-    let overridden = |s: &str| if s.is_empty() { "(no override)".to_owned() } else { s.to_owned() };
+    let overridden = |s: &str| {
+        if s.is_empty() {
+            "(no override)".to_owned()
+        } else {
+            s.to_owned()
+        }
+    };
     let overrides: Vec<String> = d
         .overrides
         .iter()
         .map(|o| {
-            let field = ResumeOverrideField::from_raw_value(&o.field).map_or(o.field.as_str(), |f| f.label());
-            format!("{} · {field}: {} → {}", entry_name(&o.entry), overridden(&o.from), overridden(&o.to))
+            let field = ResumeOverrideField::from_raw_value(&o.field)
+                .map_or(o.field.as_str(), |f| f.label());
+            format!(
+                "{} · {field}: {} → {}",
+                entry_name(&o.entry),
+                overridden(&o.from),
+                overridden(&o.to)
+            )
         })
         .collect();
     let headline = if d.same {
@@ -398,23 +473,39 @@ pub fn make_diff(d: &ResumeDiff, pool: Option<&ResumePool>, versions: &[ResumeVe
             (added.len(), "added".to_owned()),
             (removed.len(), "removed".to_owned()),
             (moved.len(), "moved".to_owned()),
-            (overrides.len(), format!("override{} changed", words::plural(overrides.len() as i64))),
-            (usize::from(d.section_order.is_some()), "section order changed".to_owned()),
-            (keywords, format!("keyword{} changed", words::plural(keywords as i64))),
+            (
+                overrides.len(),
+                format!("override{} changed", words::plural(overrides.len() as i64)),
+            ),
+            (
+                usize::from(d.section_order.is_some()),
+                "section order changed".to_owned(),
+            ),
+            (
+                keywords,
+                format!("keyword{} changed", words::plural(keywords as i64)),
+            ),
         ]
         .into_iter()
         .filter(|(n, _)| *n > 0)
         .map(|(n, what)| format!("{n} {what}"))
         .collect();
-        format!("v{} to v{}: {}", d.from.version, d.to.version, counts.join(", "))
+        format!(
+            "v{} to v{}: {}",
+            d.from.version,
+            d.to.version,
+            counts.join(", ")
+        )
     };
     let side = |s: &ResumeDiffSide| {
         let mut parts = vec![format!("v{}", s.version), words::source(Some(&s.source))];
         parts.extend(kept_line(s.scope.as_deref(), &s.lock));
         if let Some(own) = &s.instruction {
             parts.push(format!("asked: {}", words::clipped(own, 140)));
-        } else if let Some(line) =
-            versions.iter().find(|v| v.version == s.version).and_then(|v| instruction(v, versions))
+        } else if let Some(line) = versions
+            .iter()
+            .find(|v| v.version == s.version)
+            .and_then(|v| instruction(v, versions))
         {
             parts.push(format!("asked {}", words::clipped(&line.display(), 160)));
         }
@@ -430,7 +521,10 @@ pub fn make_diff(d: &ResumeDiff, pool: Option<&ResumePool>, versions: &[ResumeVe
         removed,
         moved,
         overrides,
-        section_order: d.section_order.as_ref().map(|o| format!("{} → {}", o.from.join(", "), o.to.join(", "))),
+        section_order: d
+            .section_order
+            .as_ref()
+            .map(|o| format!("{} → {}", o.from.join(", "), o.to.join(", "))),
         keywords_added: d.keywords.added.clone(),
         keywords_removed: d.keywords.removed.clone(),
     }
@@ -477,21 +571,40 @@ pub struct ResumeCoverageView {
 }
 
 /// Swift's `ResumeCoveragePresentation.make`.
-pub fn make_coverage(c: &ResumeCoverage, pool: Option<&ResumePool>, dirty: bool) -> ResumeCoverageView {
+pub fn make_coverage(
+    c: &ResumeCoverage,
+    pool: Option<&ResumePool>,
+    dirty: bool,
+) -> ResumeCoverageView {
     let version = c.version.unwrap_or(0);
     let judged = c.judged();
     let headline = if judged == 0 {
         "No keyword could be judged, so there is no coverage to report.".into()
     } else {
-        let what = if c.base { "your base selection".into() } else { format!("v{version}") };
+        let what = if c.base {
+            "your base selection".into()
+        } else {
+            format!("v{version}")
+        };
         format!("{what} covers {} of {judged} judged keywords.", c.hit.len())
     };
     let scope_line = if c.base {
         "Measured on your base selection: this job has no saved version yet.".into()
     } else {
-        format!("Measured on v{version} as saved.{}", if dirty { " Your unsaved edits are not counted." } else { "" })
+        format!(
+            "Measured on v{version} as saved.{}",
+            if dirty {
+                " Your unsaved edits are not counted."
+            } else {
+                ""
+            }
+        )
     };
-    let mut notes: Vec<String> = c.keywords_error.iter().map(|e| words::clipped(e, words::CLIP)).collect();
+    let mut notes: Vec<String> = c
+        .keywords_error
+        .iter()
+        .map(|e| words::clipped(e, words::CLIP))
+        .collect();
     if c.terms_truncated {
         notes.push(format!(
             "{} terms were asked about and only the first 200 were judged. The rest are in no list below.",
@@ -559,9 +672,17 @@ pub fn orphan_ids(notes: &[String], bullets: &[ResumeBulletRef]) -> HashSet<Stri
     let named: HashSet<&str> = notes
         .iter()
         .flat_map(|note| note.split("orphan ").skip(1))
-        .filter_map(|rest| rest.split(|c: char| c.is_whitespace() || c == ',' || c == ')').next())
+        .filter_map(|rest| {
+            rest.split(|c: char| c.is_whitespace() || c == ',' || c == ')')
+                .next()
+        })
         .collect();
-    bullets.iter().map(|b| &b.id).filter(|id| named.contains(id.as_str())).cloned().collect()
+    bullets
+        .iter()
+        .map(|b| &b.id)
+        .filter(|id| named.contains(id.as_str()))
+        .cloned()
+        .collect()
 }
 
 /// What the owner is told on the bullet. Swift's `ResumeOrphans.words`.
@@ -583,13 +704,25 @@ pub fn quit_prompt(jobs: &[String]) -> Option<ResumeQuitPrompt> {
     if jobs.is_empty() {
         return None;
     }
-    let names: Vec<String> = jobs.iter().map(|j| words::clipped(j, 80)).filter(|n| !n.is_empty()).take(8).collect();
-    let more = if jobs.len() > 8 { format!("\nand {} more", jobs.len() - 8) } else { String::new() };
+    let names: Vec<String> = jobs
+        .iter()
+        .map(|j| words::clipped(j, 80))
+        .filter(|n| !n.is_empty())
+        .take(8)
+        .collect();
+    let more = if jobs.len() > 8 {
+        format!("\nand {} more", jobs.len() - 8)
+    } else {
+        String::new()
+    };
     Some(ResumeQuitPrompt {
         title: if jobs.len() == 1 {
             "Quit and discard your unsaved resume edits?".into()
         } else {
-            format!("Quit and discard unsaved resume edits in {} windows?", jobs.len())
+            format!(
+                "Quit and discard unsaved resume edits in {} windows?",
+                jobs.len()
+            )
         },
         message: format!(
             "These Resume Studio windows have edits that were not fitted, so they are not saved as a version:\n{}{more}\nQuitting discards them. This cannot be undone.",

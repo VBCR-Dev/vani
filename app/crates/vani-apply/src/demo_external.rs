@@ -27,14 +27,20 @@ impl DemoEvents {
     const MAX_DETAIL: usize = 300;
 
     pub fn events(cx: &App) -> Vec<DemoEvent> {
-        cx.try_global::<Self>().map(|e| e.events.iter().cloned().collect()).unwrap_or_default()
+        cx.try_global::<Self>()
+            .map(|e| e.events.iter().cloned().collect())
+            .unwrap_or_default()
     }
 
     pub fn note(kind: &str, detail: &str, cx: &mut App) {
         let this = cx.default_global::<Self>();
         this.seq += 1;
         let detail = detail.chars().take(Self::MAX_DETAIL).collect();
-        this.events.push_back(DemoEvent { seq: this.seq, kind: kind.to_owned(), detail });
+        this.events.push_back(DemoEvent {
+            seq: this.seq,
+            kind: kind.to_owned(),
+            detail,
+        });
         while this.events.len() > Self::LIMIT {
             this.events.pop_front();
         }

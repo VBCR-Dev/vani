@@ -73,7 +73,14 @@ impl ResumePoolBullet {
         figure_kind: Option<ResumePoolFigureKind>,
         unquantified_ok: bool,
     ) -> Self {
-        Self { id: id.into(), text: text.into(), text_hash: text_hash.into(), follows, figure_kind, unquantified_ok }
+        Self {
+            id: id.into(),
+            text: text.into(),
+            text_hash: text_hash.into(),
+            follows,
+            figure_kind,
+            unquantified_ok,
+        }
     }
 }
 
@@ -124,7 +131,10 @@ fn text<'j>(json: &'j ResumeJSON, key: &str) -> Option<&'j str> {
 /// The strings of a list; none for anything else.
 fn strings(json: Option<&ResumeJSON>) -> Vec<String> {
     let list = json.and_then(ResumeJSON::array_value).unwrap_or_default();
-    list.iter().filter_map(ResumeJSON::string_value).map(str::to_owned).collect()
+    list.iter()
+        .filter_map(ResumeJSON::string_value)
+        .map(str::to_owned)
+        .collect()
 }
 
 /// A bullet with no id cannot be placed, so it is left out.
@@ -134,9 +144,14 @@ fn pool_bullets(list: &[ResumeJSON]) -> Vec<ResumePoolBullet> {
             id: text(b, "id").filter(|id| !id.is_empty())?.into(),
             text: text(b, "text").unwrap_or_default().into(),
             text_hash: text(b, "text_hash").unwrap_or_default().into(),
-            follows: text(b, "follows").filter(|f| !f.is_empty()).map(str::to_owned),
+            follows: text(b, "follows")
+                .filter(|f| !f.is_empty())
+                .map(str::to_owned),
             figure_kind: text(b, "figure_kind").and_then(ResumePoolFigureKind::from_raw_value),
-            unquantified_ok: b.get("unquantified_ok").and_then(ResumeJSON::bool_value).unwrap_or(false),
+            unquantified_ok: b
+                .get("unquantified_ok")
+                .and_then(ResumeJSON::bool_value)
+                .unwrap_or(false),
         })
     };
     list.iter().filter_map(bullet).collect()
@@ -160,7 +175,11 @@ impl ResumePool {
                     org: text(e, "org").unwrap_or_default().into(),
                     dates: text(e, "dates").unwrap_or_default().into(),
                     sections: strings(e.get("sections")),
-                    bullets: pool_bullets(e.get("bullets").and_then(ResumeJSON::array_value).unwrap_or_default()),
+                    bullets: pool_bullets(
+                        e.get("bullets")
+                            .and_then(ResumeJSON::array_value)
+                            .unwrap_or_default(),
+                    ),
                 })
             })
             .collect();
@@ -169,8 +188,11 @@ impl ResumePool {
             .chain(entries.iter().flat_map(|e| &e.bullets))
             .filter_map(|b| Some((b.id.clone(), b.follows.clone()?)))
             .collect();
-        let reorderable_order: Vec<String> =
-            reorderable.iter().filter_map(ResumeJSON::string_value).map(str::to_owned).collect();
+        let reorderable_order: Vec<String> = reorderable
+            .iter()
+            .filter_map(ResumeJSON::string_value)
+            .map(str::to_owned)
+            .collect();
         Some(Self {
             summary,
             summary_sections: strings(json.get("summary_sections")),
@@ -184,7 +206,10 @@ impl ResumePool {
                 .filter_map(|h| {
                     let section = text(h, "section").filter(|s| !s.is_empty())?;
                     let entry = text(h, "entry").filter(|s| !s.is_empty())?;
-                    Some(ResumePoolHeading { section: section.into(), entry: entry.into() })
+                    Some(ResumePoolHeading {
+                        section: section.into(),
+                        entry: entry.into(),
+                    })
                 })
                 .collect(),
         })
@@ -196,12 +221,17 @@ impl ResumePool {
 
     /// Whether `entry` may stay in `section` with no bullets, as the pool says.
     pub fn may_stay_as_heading(&self, entry: &str, section: &str) -> bool {
-        self.headings.contains(&ResumePoolHeading { section: section.into(), entry: entry.into() })
+        self.headings.contains(&ResumePoolHeading {
+            section: section.into(),
+            entry: entry.into(),
+        })
     }
 
     /// Every bullet the pool offers, the summary's first.
     fn bullets(&self) -> impl Iterator<Item = &ResumePoolBullet> {
-        self.summary.iter().chain(self.entries.iter().flat_map(|e| &e.bullets))
+        self.summary
+            .iter()
+            .chain(self.entries.iter().flat_map(|e| &e.bullets))
     }
 
     /// What a section holds when its selection does not show it.
@@ -221,7 +251,11 @@ impl ResumePool {
     /// Every section title the pool can fill, summary first, in the order the pool lists them.
     pub fn section_titles(&self) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
-        for t in self.summary_sections.iter().chain(self.entries.iter().flat_map(|e| &e.sections)) {
+        for t in self
+            .summary_sections
+            .iter()
+            .chain(self.entries.iter().flat_map(|e| &e.sections))
+        {
             if !out.contains(t) {
                 out.push(t.clone());
             }
@@ -244,7 +278,10 @@ impl ResumePool {
             Some(ResumePoolFigureKind::None) => b.unquantified_ok,
             Some(_) => true,
         };
-        self.bullets().all(backed) && self.bullets().any(|b| b.figure_kind == Some(ResumePoolFigureKind::Impact))
+        self.bullets().all(backed)
+            && self
+                .bullets()
+                .any(|b| b.figure_kind == Some(ResumePoolFigureKind::Impact))
     }
 }
 
@@ -309,7 +346,9 @@ pub struct ResumeOverrides {
 
 impl ResumeOverrides {
     pub fn is_empty(&self) -> bool {
-        ResumeOverrideField::ALL_CASES.into_iter().all(|f| self.get(f).is_empty())
+        ResumeOverrideField::ALL_CASES
+            .into_iter()
+            .all(|f| self.get(f).is_empty())
     }
 
     pub fn get(&self, field: ResumeOverrideField) -> &str {
@@ -347,7 +386,9 @@ pub fn override_problem(field: ResumeOverrideField, value: &str) -> Option<Strin
     let name = field.label();
     let trimmed = value.trim();
     if trimmed.is_empty() {
-        return Some(format!("{name} is only whitespace; leave it empty to override nothing."));
+        return Some(format!(
+            "{name} is only whitespace; leave it empty to override nothing."
+        ));
     }
     if trimmed != value {
         return Some(format!("{name} has space around it."));
@@ -379,7 +420,8 @@ pub(crate) fn is_printable(c: char) -> bool {
     use GeneralCategory::*;
     match c.general_category() {
         SpaceSeparator => c == ' ',
-        LineSeparator | ParagraphSeparator | Control | Format | Surrogate | PrivateUse | Unassigned => false,
+        LineSeparator | ParagraphSeparator | Control | Format | Surrogate | PrivateUse
+        | Unassigned => false,
         _ => true,
     }
 }
@@ -387,13 +429,19 @@ pub(crate) fn is_printable(c: char) -> bool {
 /// General category L: not `char::is_alphabetic`, which also takes letter numbers and some marks.
 pub(crate) fn is_letter(c: char) -> bool {
     use GeneralCategory::*;
-    matches!(c.general_category(), UppercaseLetter | LowercaseLetter | TitlecaseLetter | ModifierLetter | OtherLetter)
+    matches!(
+        c.general_category(),
+        UppercaseLetter | LowercaseLetter | TitlecaseLetter | ModifierLetter | OtherLetter
+    )
 }
 
 /// General category N.
 pub(crate) fn is_number(c: char) -> bool {
     use GeneralCategory::*;
-    matches!(c.general_category(), DecimalNumber | LetterNumber | OtherNumber)
+    matches!(
+        c.general_category(),
+        DecimalNumber | LetterNumber | OtherNumber
+    )
 }
 
 /// General category Nd.
@@ -425,7 +473,10 @@ pub struct ResumeDraftBulletRow {
 impl ResumeDraftBulletRow {
     /// Swift's `included` defaults to true.
     pub fn new(id: impl Into<String>, included: bool) -> Self {
-        Self { id: id.into(), included }
+        Self {
+            id: id.into(),
+            included,
+        }
     }
 }
 
@@ -437,8 +488,16 @@ pub struct ResumeDraftEntryRow {
 }
 
 impl ResumeDraftEntryRow {
-    pub fn new(id: impl Into<String>, bullets: Vec<ResumeDraftBulletRow>, overrides: ResumeOverrides) -> Self {
-        Self { id: id.into(), bullets, overrides }
+    pub fn new(
+        id: impl Into<String>,
+        bullets: Vec<ResumeDraftBulletRow>,
+        overrides: ResumeOverrides,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            bullets,
+            overrides,
+        }
     }
 }
 
@@ -470,7 +529,13 @@ impl ResumeDraftSection {
         entries: Vec<ResumeDraftEntryRow>,
         listed: bool,
     ) -> Self {
-        Self { title: title.into(), kind, bullets, entries, listed }
+        Self {
+            title: title.into(),
+            kind,
+            bullets,
+            entries,
+            listed,
+        }
     }
 
     pub fn id(&self) -> &str {
@@ -492,7 +557,10 @@ pub enum ResumeDraftIssueTarget {
     Section(String),
     Entry(String),
     Bullet(String),
-    Override { entry: String, field: ResumeOverrideField },
+    Override {
+        entry: String,
+        field: ResumeOverrideField,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -506,7 +574,11 @@ pub struct ResumeDraftIssue {
 impl ResumeDraftIssue {
     /// Swift's `blocking` defaults to true.
     pub fn new(target: ResumeDraftIssueTarget, message: impl Into<String>, blocking: bool) -> Self {
-        Self { target, message: message.into(), blocking }
+        Self {
+            target,
+            message: message.into(),
+            blocking,
+        }
     }
 
     pub fn id(&self) -> String {
@@ -524,11 +596,18 @@ pub struct ResumeDraft {
 
 /// The bullets a selection lists, each on the page.
 fn included_rows(json: Option<&ResumeJSON>) -> Vec<ResumeDraftBulletRow> {
-    strings(json).into_iter().map(|id| ResumeDraftBulletRow::new(id, true)).collect()
+    strings(json)
+        .into_iter()
+        .map(|id| ResumeDraftBulletRow::new(id, true))
+        .collect()
 }
 
 /// Where the group that `start` leads ends: past the bullets that each continue the one before it.
-fn group_end(rows: &[ResumeDraftBulletRow], start: usize, follows: &HashMap<String, String>) -> usize {
+fn group_end(
+    rows: &[ResumeDraftBulletRow],
+    start: usize,
+    follows: &HashMap<String, String>,
+) -> usize {
     let mut end = start + 1;
     while end < rows.len() && follows.get(&rows[end].id) == Some(&rows[end - 1].id) {
         end += 1;
@@ -552,17 +631,31 @@ impl<'a> IssueCheck<'a> {
     fn bullets(&mut self, rows: &'a [ResumeDraftBulletRow], place: &ResumeDraftPlace) {
         let mut previous: Option<&str> = None;
         for row in rows.iter().filter(|r| r.included) {
-            let mark =
-                |check: &mut Self, message: &str| check.add(ResumeDraftIssueTarget::Bullet(row.id.clone()), message);
+            let mark = |check: &mut Self, message: &str| {
+                check.add(ResumeDraftIssueTarget::Bullet(row.id.clone()), message)
+            };
             if !self.seen.insert(&row.id) {
-                mark(self, "This bullet is on the page twice; each bullet may be used once.");
+                mark(
+                    self,
+                    "This bullet is on the page twice; each bullet may be used once.",
+                );
             }
             if let Some(pool) = self.pool {
                 if pool.bullet(&row.id, place).is_none() {
-                    mark(self, "Your knowledge base does not offer this bullet here any more.");
+                    mark(
+                        self,
+                        "Your knowledge base does not offer this bullet here any more.",
+                    );
                 }
-                if pool.follows.get(&row.id).is_some_and(|lead| previous != Some(lead)) {
-                    mark(self, "This bullet continues another one and must come directly after it.");
+                if pool
+                    .follows
+                    .get(&row.id)
+                    .is_some_and(|lead| previous != Some(lead))
+                {
+                    mark(
+                        self,
+                        "This bullet continues another one and must come directly after it.",
+                    );
                 }
             }
             previous = Some(&row.id);
@@ -579,7 +672,10 @@ impl<'a> IssueCheck<'a> {
             // An entry the base lists bare has no eligible bullet, so the pool has no entry for it;
             // it is on offer as a heading, and only as one.
             if !heading {
-                self.add(target(), "Your knowledge base does not offer this entry any more.");
+                self.add(
+                    target(),
+                    "Your knowledge base does not offer this entry any more.",
+                );
             }
             return;
         };
@@ -602,12 +698,28 @@ impl<'a> IssueCheck<'a> {
                 kinds.entry(&b.id).or_insert(kind);
             }
         }
-        let on_page: Vec<ResumePoolFigureKind> = self.seen.iter().filter_map(|id| kinds.get(id).copied()).collect();
+        let on_page: Vec<ResumePoolFigureKind> = self
+            .seen
+            .iter()
+            .filter_map(|id| kinds.get(id).copied())
+            .collect();
         let total = on_page.len();
-        let quant = on_page.iter().filter(|k| **k != ResumePoolFigureKind::None).count();
-        let impact = on_page.iter().filter(|k| **k == ResumePoolFigureKind::Impact).count();
+        let quant = on_page
+            .iter()
+            .filter(|k| **k != ResumePoolFigureKind::None)
+            .count();
+        let impact = on_page
+            .iter()
+            .filter(|k| **k == ResumePoolFigureKind::Impact)
+            .count();
         let share = |part: usize, whole: usize| part as f64 / whole as f64;
-        let mut advise = |message| self.out.push(ResumeDraftIssue::new(ResumeDraftIssueTarget::Page, message, false));
+        let mut advise = |message| {
+            self.out.push(ResumeDraftIssue::new(
+                ResumeDraftIssueTarget::Page,
+                message,
+                false,
+            ))
+        };
         if total > 0 && share(quant, total) < 0.85 {
             let pct = (100.0 * share(quant, total)).round();
             advise(format!(
@@ -656,7 +768,11 @@ impl ResumeDraft {
                         for f in ResumeOverrideField::ALL_CASES {
                             overrides.set(f, text(e, f.raw_value()).unwrap_or_default());
                         }
-                        section.entries.push(ResumeDraftEntryRow::new(id, included_rows(e.get("bullets")), overrides));
+                        section.entries.push(ResumeDraftEntryRow::new(
+                            id,
+                            included_rows(e.get("bullets")),
+                            overrides,
+                        ));
                     }
                 }
             }
@@ -670,7 +786,10 @@ impl ResumeDraft {
                 }
             }
         }
-        Some(Self { sections, keywords: strings(selection.get("jd_keywords")) })
+        Some(Self {
+            sections,
+            keywords: strings(selection.get("jd_keywords")),
+        })
     }
 
     // MARK: Lookup
@@ -681,18 +800,25 @@ impl ResumeDraft {
 
     /// The section an entry is under.
     pub fn section_title(&self, entry_id: &str) -> Option<&str> {
-        self.sections.iter().find(|s| s.entries.iter().any(|e| e.id == entry_id)).map(|s| s.title.as_str())
+        self.sections
+            .iter()
+            .find(|s| s.entries.iter().any(|e| e.id == entry_id))
+            .map(|s| s.title.as_str())
     }
 
     pub fn entry(&self, id: &str) -> Option<&ResumeDraftEntryRow> {
-        self.sections.iter().flat_map(|s| &s.entries).find(|e| e.id == id)
+        self.sections
+            .iter()
+            .flat_map(|s| &s.entries)
+            .find(|e| e.id == id)
     }
 
     pub fn rows(&self, place: &ResumeDraftPlace) -> Option<&[ResumeDraftBulletRow]> {
         match place {
-            ResumeDraftPlace::Summary(title) => {
-                self.section(title).filter(|s| s.kind == ResumeDraftKind::Bullets).map(|s| s.bullets.as_slice())
-            }
+            ResumeDraftPlace::Summary(title) => self
+                .section(title)
+                .filter(|s| s.kind == ResumeDraftKind::Bullets)
+                .map(|s| s.bullets.as_slice()),
             ResumeDraftPlace::Entry(id) => self.entry(id).map(|e| e.bullets.as_slice()),
         }
     }
@@ -701,7 +827,11 @@ impl ResumeDraft {
     pub fn included_bullet_ids(&self) -> Vec<String> {
         self.sections
             .iter()
-            .flat_map(|s| s.bullets.iter().chain(s.entries.iter().flat_map(|e| &e.bullets)))
+            .flat_map(|s| {
+                s.bullets
+                    .iter()
+                    .chain(s.entries.iter().flat_map(|e| &e.bullets))
+            })
             .filter(|b| b.included)
             .map(|b| b.id.clone())
             .collect()
@@ -711,7 +841,10 @@ impl ResumeDraft {
 
     /// Row ranges, each a bullet with the continuations attached to it. Moving or switching off a lead
     /// acts on its whole group.
-    pub fn groups(rows: &[ResumeDraftBulletRow], follows: &HashMap<String, String>) -> Vec<Range<usize>> {
+    pub fn groups(
+        rows: &[ResumeDraftBulletRow],
+        follows: &HashMap<String, String>,
+    ) -> Vec<Range<usize>> {
         let mut out = Vec::new();
         let mut start = 0;
         while start < rows.len() {
@@ -731,40 +864,67 @@ impl ResumeDraft {
                 .iter_mut()
                 .find(|s| s.title == *title && s.kind == ResumeDraftKind::Bullets)
                 .map(|s| &mut s.bullets),
-            ResumeDraftPlace::Entry(id) => {
-                self.sections.iter_mut().flat_map(|s| &mut s.entries).find(|e| e.id == *id).map(|e| &mut e.bullets)
-            }
+            ResumeDraftPlace::Entry(id) => self
+                .sections
+                .iter_mut()
+                .flat_map(|s| &mut s.entries)
+                .find(|e| e.id == *id)
+                .map(|e| &mut e.bullets),
         }
     }
 
     /// The section, and the places in it, that moving entry `id` by `delta` would swap; none when it cannot move.
     fn entry_move(&self, id: &str, delta: i64) -> Option<(usize, usize, usize)> {
         let find = |s: &ResumeDraftSection| s.entries.iter().position(|e| e.id == id);
-        let (s, from) = self.sections.iter().enumerate().find_map(|(i, s)| Some((i, find(s)?)))?;
+        let (s, from) = self
+            .sections
+            .iter()
+            .enumerate()
+            .find_map(|(i, s)| Some((i, find(s)?)))?;
         let to = from.checked_add_signed(isize::try_from(delta).ok()?)?;
         (to != from && to < self.sections[s].entries.len()).then_some((s, from, to))
     }
 
     /// The sections that moving `title` past its next reorderable neighbour would swap; none when it cannot move.
-    fn section_move(&self, title: &str, delta: i64, movable: &HashSet<String>) -> Option<(usize, usize)> {
-        let slots: Vec<usize> =
-            (0..self.sections.len()).filter(|i| movable.contains(&self.sections[*i].title)).collect();
-        let from = slots.iter().position(|i| self.sections[*i].title == title)?;
+    fn section_move(
+        &self,
+        title: &str,
+        delta: i64,
+        movable: &HashSet<String>,
+    ) -> Option<(usize, usize)> {
+        let slots: Vec<usize> = (0..self.sections.len())
+            .filter(|i| movable.contains(&self.sections[*i].title))
+            .collect();
+        let from = slots
+            .iter()
+            .position(|i| self.sections[*i].title == title)?;
         let to = from.checked_add_signed(delta.signum() as isize)?;
         (to != from && to < slots.len()).then(|| (slots[from], slots[to]))
     }
 
     /// Switch a bullet on or off. Switching a lead off switches off the continuations after it; switching a
     /// continuation on needs its lead on. Returns why when it refuses.
-    pub fn set_included(&mut self, id: &str, on: bool, place: &ResumeDraftPlace, pool: &ResumePool) -> Option<String> {
+    pub fn set_included(
+        &mut self,
+        id: &str,
+        on: bool,
+        place: &ResumeDraftPlace,
+        pool: &ResumePool,
+    ) -> Option<String> {
         const NOT_HERE: &str = "That bullet is not here.";
-        let Some(rows) = self.rows_mut(place) else { return Some(NOT_HERE.into()) };
-        let Some(i) = rows.iter().position(|r| r.id == id) else { return Some(NOT_HERE.into()) };
+        let Some(rows) = self.rows_mut(place) else {
+            return Some(NOT_HERE.into());
+        };
+        let Some(i) = rows.iter().position(|r| r.id == id) else {
+            return Some(NOT_HERE.into());
+        };
         if on {
             if let Some(lead) = pool.follows.get(id)
                 && !(i > 0 && rows[i - 1].id == *lead && rows[i - 1].included)
             {
-                return Some("This bullet continues the one before it. Switch that one on first.".into());
+                return Some(
+                    "This bullet continues the one before it. Switch that one on first.".into(),
+                );
             }
             rows[i].included = true;
         } else {
@@ -776,25 +936,48 @@ impl ResumeDraft {
 
     /// Move a group within its place: `from` and `to_offset` are group indices, the destination in the
     /// coordinates of the list before the move (as SwiftUI's `onMove` gives them).
-    pub fn move_group(&mut self, place: &ResumeDraftPlace, from: usize, to_offset: usize, pool: &ResumePool) {
-        let Some(rows) = self.rows_mut(place) else { return };
+    pub fn move_group(
+        &mut self,
+        place: &ResumeDraftPlace,
+        from: usize,
+        to_offset: usize,
+        pool: &ResumePool,
+    ) {
+        let Some(rows) = self.rows_mut(place) else {
+            return;
+        };
         let ranges = Self::groups(rows, &pool.follows);
         if from >= ranges.len() || to_offset > ranges.len() {
             return;
         }
-        let mut chunks: Vec<Vec<ResumeDraftBulletRow>> = ranges.into_iter().map(|r| rows[r].to_vec()).collect();
+        let mut chunks: Vec<Vec<ResumeDraftBulletRow>> =
+            ranges.into_iter().map(|r| rows[r].to_vec()).collect();
         let moved = chunks.remove(from);
-        chunks.insert(if to_offset > from { to_offset - 1 } else { to_offset }, moved);
+        chunks.insert(
+            if to_offset > from {
+                to_offset - 1
+            } else {
+                to_offset
+            },
+            moved,
+        );
         *rows = chunks.concat();
     }
 
     /// Put a pool bullet on the page under `place`. A bullet already switched off is switched on; a
     /// continuation goes directly after its lead, which must be on. Returns why when it refuses.
-    pub fn add_bullet(&mut self, id: &str, place: &ResumeDraftPlace, pool: &ResumePool) -> Option<String> {
+    pub fn add_bullet(
+        &mut self,
+        id: &str,
+        place: &ResumeDraftPlace,
+        pool: &ResumePool,
+    ) -> Option<String> {
         if pool.bullet(id, place).is_none() {
             return Some("Your knowledge base does not offer that bullet here.".into());
         }
-        let Some(rows) = self.rows_mut(place) else { return Some("That place is not on the page.".into()) };
+        let Some(rows) = self.rows_mut(place) else {
+            return Some("That place is not on the page.".into());
+        };
         match rows.iter().find(|r| r.id == id) {
             Some(r) if r.included => return Some("That bullet is already on the page.".into()),
             Some(_) => return self.set_included(id, true, place, pool),
@@ -804,7 +987,9 @@ impl ResumeDraft {
             None => rows.len(),
             Some(lead) => match rows.iter().position(|r| r.id == *lead && r.included) {
                 Some(lead) => lead + 1,
-                None => return Some("This bullet continues another one. Add that one first.".into()),
+                None => {
+                    return Some("This bullet continues another one. Add that one first.".into());
+                }
             },
         };
         rows.insert(at, ResumeDraftBulletRow::new(id, true));
@@ -813,7 +998,13 @@ impl ResumeDraft {
 
     /// Replace a bullet (and the continuations attached to it) with another pool bullet, in the same spot.
     /// Returns why when it refuses.
-    pub fn swap_bullet(&mut self, old: &str, new: &str, place: &ResumeDraftPlace, pool: &ResumePool) -> Option<String> {
+    pub fn swap_bullet(
+        &mut self,
+        old: &str,
+        new: &str,
+        place: &ResumeDraftPlace,
+        pool: &ResumePool,
+    ) -> Option<String> {
         if pool.bullet(new, place).is_none() {
             return Some("Your knowledge base does not offer that bullet here.".into());
         }
@@ -821,10 +1012,15 @@ impl ResumeDraft {
             return Some("That bullet continues another one; add it with its lead instead.".into());
         }
         let rows = self.rows_mut(place);
-        if rows.as_ref().is_some_and(|rows| rows.iter().any(|r| r.id == new)) {
+        if rows
+            .as_ref()
+            .is_some_and(|rows| rows.iter().any(|r| r.id == new))
+        {
             return Some("That bullet is already on the page.".into());
         }
-        let Some((rows, i)) = rows.and_then(|rows| rows.iter().position(|r| r.id == old).map(|i| (rows, i))) else {
+        let Some((rows, i)) =
+            rows.and_then(|rows| rows.iter().position(|r| r.id == old).map(|i| (rows, i)))
+        else {
             return Some("That bullet is not here.".into());
         };
         let end = group_end(rows, i, &pool.follows);
@@ -835,27 +1031,40 @@ impl ResumeDraft {
     /// Put a pool entry in a section, with its first bullet that is not a continuation (an entry with no
     /// bullet is only allowed for a job). Returns why when it refuses.
     pub fn add_entry(&mut self, id: &str, title: &str, pool: &ResumePool) -> Option<String> {
-        let Some(e) = pool.entry(id).filter(|e| e.sections.iter().any(|s| s == title)) else {
+        let Some(e) = pool
+            .entry(id)
+            .filter(|e| e.sections.iter().any(|s| s == title))
+        else {
             return Some("That entry does not go in this section.".into());
         };
         if self.entry(id).is_some() {
             return Some("That entry is already on the page.".into());
         }
         let used = |id: &str| {
-            self.sections
-                .iter()
-                .any(|s| s.bullets.iter().chain(s.entries.iter().flat_map(|e| &e.bullets)).any(|b| b.id == id))
+            self.sections.iter().any(|s| {
+                s.bullets
+                    .iter()
+                    .chain(s.entries.iter().flat_map(|e| &e.bullets))
+                    .any(|b| b.id == id)
+            })
         };
         let first = e
             .bullets
             .iter()
             .find(|b| b.follows.is_none() && !used(&b.id))
             .map(|b| ResumeDraftBulletRow::new(&b.id, true));
-        let Some(section) = self.sections.iter_mut().find(|s| s.title == title && s.kind == ResumeDraftKind::Entries)
+        let Some(section) = self
+            .sections
+            .iter_mut()
+            .find(|s| s.title == title && s.kind == ResumeDraftKind::Entries)
         else {
             return Some("That section is not on this page.".into());
         };
-        section.entries.push(ResumeDraftEntryRow::new(id, first.into_iter().collect(), ResumeOverrides::default()));
+        section.entries.push(ResumeDraftEntryRow::new(
+            id,
+            first.into_iter().collect(),
+            ResumeOverrides::default(),
+        ));
         None
     }
 
@@ -890,7 +1099,12 @@ impl ResumeDraft {
     }
 
     pub fn set_override(&mut self, field: ResumeOverrideField, value: &str, entry_id: &str) {
-        if let Some(e) = self.sections.iter_mut().flat_map(|s| &mut s.entries).find(|e| e.id == entry_id) {
+        if let Some(e) = self
+            .sections
+            .iter_mut()
+            .flat_map(|s| &mut s.entries)
+            .find(|e| e.id == entry_id)
+        {
             e.overrides.set(field, value);
         }
     }
@@ -899,18 +1113,34 @@ impl ResumeDraft {
 
     /// The pool's bullets for a place that have no row there yet (switched off ones are rows, and are
     /// switched back on in place), in the pool's order.
-    pub fn candidates<'p>(&self, place: &ResumeDraftPlace, pool: &'p ResumePool) -> Vec<&'p ResumePoolBullet> {
+    pub fn candidates<'p>(
+        &self,
+        place: &ResumeDraftPlace,
+        pool: &'p ResumePool,
+    ) -> Vec<&'p ResumePoolBullet> {
         let have = self.rows(place).unwrap_or_default();
         let all = match place {
             ResumeDraftPlace::Summary(_) => pool.summary.as_slice(),
-            ResumeDraftPlace::Entry(id) => pool.entry(id).map(|e| e.bullets.as_slice()).unwrap_or_default(),
+            ResumeDraftPlace::Entry(id) => pool
+                .entry(id)
+                .map(|e| e.bullets.as_slice())
+                .unwrap_or_default(),
         };
-        all.iter().filter(|b| !have.iter().any(|r| r.id == b.id)).collect()
+        all.iter()
+            .filter(|b| !have.iter().any(|r| r.id == b.id))
+            .collect()
     }
 
     /// The pool's entries that may go in the section and are not on the page yet.
-    pub fn addable_entries<'p>(&self, title: &str, pool: &'p ResumePool) -> Vec<&'p ResumePoolEntry> {
-        pool.entries.iter().filter(|e| e.sections.iter().any(|s| s == title) && self.entry(&e.id).is_none()).collect()
+    pub fn addable_entries<'p>(
+        &self,
+        title: &str,
+        pool: &'p ResumePool,
+    ) -> Vec<&'p ResumePoolEntry> {
+        pool.entries
+            .iter()
+            .filter(|e| e.sections.iter().any(|s| s == title) && self.entry(&e.id).is_none())
+            .collect()
     }
 
     // MARK: Issues
@@ -920,7 +1150,11 @@ impl ResumeDraft {
     /// that is switched off is not on the page and is not checked.
     pub fn issues(&self, pool: Option<&ResumePool>) -> Vec<ResumeDraftIssue> {
         use ResumeDraftIssueTarget as Target;
-        let mut check = IssueCheck { pool, out: Vec::new(), seen: HashSet::new() };
+        let mut check = IssueCheck {
+            pool,
+            out: Vec::new(),
+            seen: HashSet::new(),
+        };
         let mut seen_entries = HashSet::new();
         for s in &self.sections {
             match s.kind {
@@ -939,11 +1173,20 @@ impl ResumeDraft {
                 ResumeDraftKind::Entries => {
                     for e in &s.entries {
                         if !seen_entries.insert(e.id.as_str()) {
-                            check.add(Target::Entry(e.id.clone()), "This entry is on the page twice.");
+                            check.add(
+                                Target::Entry(e.id.clone()),
+                                "This entry is on the page twice.",
+                            );
                         }
                         for field in ResumeOverrideField::ALL_CASES {
                             if let Some(problem) = override_problem(field, e.overrides.get(field)) {
-                                check.add(Target::Override { entry: e.id.clone(), field }, problem);
+                                check.add(
+                                    Target::Override {
+                                        entry: e.id.clone(),
+                                        field,
+                                    },
+                                    problem,
+                                );
                             }
                         }
                         check.entry(e, &s.title);
@@ -953,7 +1196,10 @@ impl ResumeDraft {
             }
         }
         if check.seen.is_empty() && seen_entries.is_empty() {
-            check.add(Target::Page, "Nothing is on the page. Add a bullet or an entry.");
+            check.add(
+                Target::Page,
+                "Nothing is on the page. Add a bullet or an entry.",
+            );
         } else if let Some(pool) = pool.filter(|p| p.enforces_figure_shares()) {
             check.figure_shares(pool);
         }
@@ -968,7 +1214,10 @@ impl ResumeDraft {
     /// heading lists no bullets.
     pub fn edit_json(&self) -> serde_json::Result<Vec<u8>> {
         fn included(rows: &[ResumeDraftBulletRow]) -> Vec<&str> {
-            rows.iter().filter(|b| b.included).map(|b| b.id.as_str()).collect()
+            rows.iter()
+                .filter(|b| b.included)
+                .map(|b| b.id.as_str())
+                .collect()
         }
         fn entry(e: &ResumeDraftEntryRow) -> WireEntry<'_> {
             let over = |f| Some(e.overrides.get(f)).filter(|v| !v.is_empty());
@@ -988,15 +1237,26 @@ impl ResumeDraft {
             .filter(|s| s.listed || !s.is_empty())
             .map(|s| {
                 let (bullets, entries) = match s.kind {
-                    ResumeDraftKind::Bullets => (Some(included(&s.bullets)).filter(|b| !b.is_empty()), None),
-                    ResumeDraftKind::Entries => {
-                        (None, Some(s.entries.iter().map(entry).collect()).filter(|e: &Vec<_>| !e.is_empty()))
+                    ResumeDraftKind::Bullets => {
+                        (Some(included(&s.bullets)).filter(|b| !b.is_empty()), None)
                     }
+                    ResumeDraftKind::Entries => (
+                        None,
+                        Some(s.entries.iter().map(entry).collect())
+                            .filter(|e: &Vec<_>| !e.is_empty()),
+                    ),
                 };
-                WireSection { bullets, entries, title: &s.title }
+                WireSection {
+                    bullets,
+                    entries,
+                    title: &s.title,
+                }
             })
             .collect();
-        serde_json::to_vec(&Wire { jd_keywords: Some(self.keywords.as_slice()).filter(|k| !k.is_empty()), sections })
+        serde_json::to_vec(&Wire {
+            jd_keywords: Some(self.keywords.as_slice()).filter(|k| !k.is_empty()),
+            sections,
+        })
     }
 }
 
@@ -1081,7 +1341,11 @@ impl<'t> FoldedText<'t> {
             folded.extend(fold(g, true));
             cuts.push(folded.len());
         }
-        Self { graphemes, folded, cuts }
+        Self {
+            graphemes,
+            folded,
+            cuts,
+        }
     }
 
     /// The first run of characters at or after `from` that folds to `term`; an empty term is nowhere.
@@ -1126,7 +1390,8 @@ pub fn hits(text: &str, terms: &[String]) -> Vec<String> {
     let folded = FoldedText::new(text);
     let mut out: Vec<String> = Vec::new();
     for t in terms {
-        if !out.iter().any(|o| same_ignoring_case(o, t)) && folded.find(&fold(t, true), 0).is_some() {
+        if !out.iter().any(|o| same_ignoring_case(o, t)) && folded.find(&fold(t, true), 0).is_some()
+        {
             out.push(t.clone());
         }
     }

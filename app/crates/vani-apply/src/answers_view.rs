@@ -15,8 +15,9 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    Pixels, Render, SharedString, Styled as _, WeakEntity, Window, div, px, relative,
+    AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, Pixels, Render, SharedString, Styled as _, WeakEntity, Window, div, px,
+    relative,
 };
 use vani_kit::bank::{Answer, Sensitivity};
 use vani_kit::classifier;
@@ -47,11 +48,22 @@ pub struct AnswersView {
 impl AnswersView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let app = cx.global::<AppModels>().app.clone();
-        let search = text_input("", "Search questions and answers", window, cx, |this, text, cx| {
-            this.query = text;
-            this.refresh(cx);
-        });
-        let delegate = AnswersTable { rows: Vec::new(), keys: Vec::new(), width: px(900.), view: cx.weak_entity() };
+        let search = text_input(
+            "",
+            "Search questions and answers",
+            window,
+            cx,
+            |this, text, cx| {
+                this.query = text;
+                this.refresh(cx);
+            },
+        );
+        let delegate = AnswersTable {
+            rows: Vec::new(),
+            keys: Vec::new(),
+            width: px(900.),
+            view: cx.weak_entity(),
+        };
         let table = cx.new(|cx| {
             TableState::new(delegate, window, cx)
                 .multiple(true)
@@ -62,14 +74,23 @@ impl AnswersView {
         cx.observe(&app, |this, _, cx| this.refresh(cx)).detach();
         // The buttons follow the selection.
         cx.observe(&table, |_, _, cx| cx.notify()).detach();
-        cx.subscribe_in(&table, window, |this, table, event: &TableEvent, window, cx| {
-            if let TableEvent::DoubleClickedRow(row) = event {
-                let answer = table.read(cx).delegate().rows.get(*row).cloned();
-                this.edit(answer, window, cx);
-            }
-        })
+        cx.subscribe_in(
+            &table,
+            window,
+            |this, table, event: &TableEvent, window, cx| {
+                if let TableEvent::DoubleClickedRow(row) = event {
+                    let answer = table.read(cx).delegate().rows.get(*row).cloned();
+                    this.edit(answer, window, cx);
+                }
+            },
+        )
         .detach();
-        let mut this = Self { app, query: String::new(), search, table };
+        let mut this = Self {
+            app,
+            query: String::new(),
+            search,
+            table,
+        };
         this.refresh(cx);
         this
     }
@@ -80,7 +101,10 @@ impl AnswersView {
         self.table.update(cx, |table, cx| {
             if table.delegate().rows != rows {
                 let delegate = table.delegate_mut();
-                delegate.keys = rows.iter().map(|a| SharedString::from(a.key.clone())).collect();
+                delegate.keys = rows
+                    .iter()
+                    .map(|a| SharedString::from(a.key.clone()))
+                    .collect();
                 delegate.rows = rows;
                 table.refresh(cx);
             }
@@ -90,7 +114,11 @@ impl AnswersView {
 
     fn selection(&self, cx: &App) -> HashSet<String> {
         let table = self.table.read(cx);
-        table.selected_rows(cx).into_iter().filter_map(|ix| Some(table.delegate().rows.get(ix)?.key.clone())).collect()
+        table
+            .selected_rows(cx)
+            .into_iter()
+            .filter_map(|ix| Some(table.delegate().rows.get(ix)?.key.clone()))
+            .collect()
     }
 
     fn edit(&mut self, answer: Option<Answer>, window: &mut Window, cx: &mut Context<Self>) {
@@ -101,7 +129,10 @@ impl AnswersView {
 
     fn edit_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let table = self.table.read(cx);
-        let answer = table.selected_row().and_then(|ix| table.delegate().rows.get(ix)).cloned();
+        let answer = table
+            .selected_row()
+            .and_then(|ix| table.delegate().rows.get(ix))
+            .cloned();
         self.edit(answer, window, cx);
     }
 
@@ -113,22 +144,28 @@ impl AnswersView {
         let (app, table) = (self.app.clone(), self.table.downgrade());
         let title = format!("Delete {}?", counted(keys.len(), "answer"));
         let action: Action = Rc::new(move |cx| {
-            let (deleting, table) = (app.update(cx, |app, cx| app.delete(keys.clone(), cx)), table.clone());
+            let (deleting, table) = (
+                app.update(cx, |app, cx| app.delete(keys.clone(), cx)),
+                table.clone(),
+            );
             run_app(cx, async move |cx| {
                 deleting.await;
                 // The pane may be gone by now.
                 let _ = table.update(cx, |table, cx| table.clear_selection(cx));
             })
         });
-        cx.global::<AppModels>().feedback.clone().update(cx, |f, cx| {
-            f.confirm(
-                title,
-                "The next form will leave these questions blank until you answer them again.",
-                "Delete",
-                action,
-                cx,
-            )
-        });
+        cx.global::<AppModels>()
+            .feedback
+            .clone()
+            .update(cx, |f, cx| {
+                f.confirm(
+                    title,
+                    "The next form will leave these questions blank until you answer them again.",
+                    "Delete",
+                    action,
+                    cx,
+                )
+            });
     }
 
     fn toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -138,8 +175,19 @@ impl AnswersView {
         let summary = format!("{count} answers · {} KB", app.bank_bytes() / 1000);
         let selected = self.table.read(cx).selected_row_count(cx);
         wrap_layout(8.)
-            .child(heading("answers.title", "Answers", 1).font_title2().flex_shrink_0())
-            .child(Label::new(summary).id("answers.summary").font_callout().text_secondary(cx).flex_1().min_w(px(130.)))
+            .child(
+                heading("answers.title", "Answers", 1)
+                    .font_title2()
+                    .flex_shrink_0(),
+            )
+            .child(
+                Label::new(summary)
+                    .id("answers.summary")
+                    .font_callout()
+                    .text_secondary(cx)
+                    .flex_1()
+                    .min_w(px(130.)),
+            )
             .child(
                 Button::new("answers.draft")
                     .outline()
@@ -208,15 +256,25 @@ impl AnswersView {
         }
         let words = format!("No questions or answers match “{}”.", self.query);
         Some(
-            empty_state("answers.noMatch", IconName::Search, "No matching answers", words, cx)
-                .child(Button::new("answers.clearSearch").outline().label("Clear Search").on_click(cx.listener(
-                    |this, _, window, cx| {
+            empty_state(
+                "answers.noMatch",
+                IconName::Search,
+                "No matching answers",
+                words,
+                cx,
+            )
+            .child(
+                Button::new("answers.clearSearch")
+                    .outline()
+                    .label("Clear Search")
+                    .on_click(cx.listener(|this, _, window, cx| {
                         this.query.clear();
-                        this.search.update(cx, |search, cx| search.set_value("", window, cx));
+                        this.search
+                            .update(cx, |search, cx| search.set_value("", window, cx));
                         this.refresh(cx);
-                    },
-                )))
-                .into_any_element(),
+                    })),
+            )
+            .into_any_element(),
         )
     }
 }
@@ -232,7 +290,8 @@ fn matching<'a>(answers: impl Iterator<Item = &'a Answer>, search: &str) -> Vec<
         .filter(|a| {
             a.key.contains(&normalized)
                 || a.labels.iter().any(|label| label.contains(&normalized))
-                || (a.sensitivity != Sensitivity::SelfID && a.value.iter().any(|v| v.to_lowercase().contains(&lowered)))
+                || (a.sensitivity != Sensitivity::SelfID
+                    && a.value.iter().any(|v| v.to_lowercase().contains(&lowered)))
         })
         .cloned()
         .collect()
@@ -245,12 +304,14 @@ impl Render for AnswersView {
             div()
                 .id("answers.list")
                 .size_full()
-                .on_key_down(cx.listener(|this, event: &gpui_kit::KeyDownEvent, window, cx| {
-                    if event.keystroke.key == "enter" && !event.keystroke.modifiers.modified() {
-                        this.edit_selected(window, cx);
-                        cx.stop_propagation();
-                    }
-                }))
+                .on_key_down(
+                    cx.listener(|this, event: &gpui_kit::KeyDownEvent, window, cx| {
+                        if event.keystroke.key == "enter" && !event.keystroke.modifiers.modified() {
+                            this.edit_selected(window, cx);
+                            cx.stop_propagation();
+                        }
+                    }),
+                )
                 .on_prepaint(move |bounds, _, cx| {
                     if table.read(cx).delegate().width != bounds.size.width {
                         // After this frame: its header is laid out already, and its rows are not.
@@ -282,7 +343,11 @@ impl Render for AnswersView {
                 Input::new(&self.search)
                     .id("answers.search")
                     .aria_label("Search questions and answers")
-                    .prefix(Icon::new(IconName::Search).with_size(px(14.)).text_color(cx.theme().muted_foreground))
+                    .prefix(
+                        Icon::new(IconName::Search)
+                            .with_size(px(14.))
+                            .text_color(cx.theme().muted_foreground),
+                    )
                     .cleanable(true),
             )
             .child(div().flex_1().min_h_0().w_full().child(body))
@@ -305,7 +370,11 @@ struct AnswersTable {
 
 impl AnswersTable {
     fn answer_text(a: &Answer) -> String {
-        if a.sensitivity == Sensitivity::SelfID { HIDDEN_ANSWER.into() } else { a.value.join(", ") }
+        if a.sensitivity == Sensitivity::SelfID {
+            HIDDEN_ANSWER.into()
+        } else {
+            a.value.join(", ")
+        }
     }
 }
 
@@ -346,7 +415,11 @@ impl TableDelegate for AnswersTable {
                     Sensitivity::SelfID => "Hidden self-identification answer".to_owned(),
                     _ => a.value.join(", "),
                 };
-                if a.review { format!("{text}, draft").into() } else { text.into() }
+                if a.review {
+                    format!("{text}, draft").into()
+                } else {
+                    text.into()
+                }
             }
             2 => a.kind.raw_value().into(),
             3 => a.uses.to_string().into(),
@@ -363,7 +436,9 @@ impl TableDelegate for AnswersTable {
         cx: &mut Context<TableState<Self>>,
     ) -> PopupMenu {
         // The whole selection when the row is one of it, else the row alone.
-        let Some(answer) = self.rows.get(row).cloned() else { return menu };
+        let Some(answer) = self.rows.get(row).cloned() else {
+            return menu;
+        };
         // The rows may move while the menu is open, so it keeps the answer and not the row.
         let (view, key) = (self.view.clone(), answer.key.clone());
         // The table is being changed while it makes this menu, so the choice waits until it is free.
@@ -374,18 +449,30 @@ impl TableDelegate for AnswersTable {
                 let _ = view.update(cx, |view, cx| view.edit(Some(answer.clone()), window, cx));
             }
         }))
-        .item(PopupMenuItem::new("Delete").danger().on_click(move |_, _, cx| {
-            let Some(table) = table.upgrade() else { return };
-            let _ = view.update(cx, |view, cx| {
-                let mut keys = view.selection(cx);
-                if !keys.contains(&key) {
-                    let Some(row) = table.read(cx).delegate().rows.iter().position(|a| a.key == key) else { return };
-                    table.update(cx, |table, cx| table.set_selected_rows([row], cx));
-                    keys = HashSet::from([key.clone()]);
-                }
-                view.confirm_delete(keys, cx);
-            });
-        }))
+        .item(
+            PopupMenuItem::new("Delete")
+                .danger()
+                .on_click(move |_, _, cx| {
+                    let Some(table) = table.upgrade() else { return };
+                    let _ = view.update(cx, |view, cx| {
+                        let mut keys = view.selection(cx);
+                        if !keys.contains(&key) {
+                            let Some(row) = table
+                                .read(cx)
+                                .delegate()
+                                .rows
+                                .iter()
+                                .position(|a| a.key == key)
+                            else {
+                                return;
+                            };
+                            table.update(cx, |table, cx| table.set_selected_rows([row], cx));
+                            keys = HashSet::from([key.clone()]);
+                        }
+                        view.confirm_delete(keys, cx);
+                    });
+                }),
+        )
     }
 
     fn render_td(
@@ -395,8 +482,15 @@ impl TableDelegate for AnswersTable {
         _: &mut Window,
         cx: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
-        let Some(a) = self.rows.get(row) else { return div().into_any_element() };
-        let quiet = |text: String| Label::new(text).id("cell").text_secondary(cx).into_any_element();
+        let Some(a) = self.rows.get(row) else {
+            return div().into_any_element();
+        };
+        let quiet = |text: String| {
+            Label::new(text)
+                .id("cell")
+                .text_secondary(cx)
+                .into_any_element()
+        };
         let cell = match col {
             0 => v_flex()
                 .min_w_0()
@@ -421,7 +515,9 @@ impl TableDelegate for AnswersTable {
                         .line_height(relative(1.3))
                         .line_clamp(2)
                         .text_ellipsis()
-                        .when(a.sensitivity == Sensitivity::SelfID, |label| label.text_secondary(cx)),
+                        .when(a.sensitivity == Sensitivity::SelfID, |label| {
+                            label.text_secondary(cx)
+                        }),
                 )
                 .when(a.review, |this| {
                     this.child(
@@ -437,10 +533,17 @@ impl TableDelegate for AnswersTable {
                 .into_any_element(),
             2 => quiet(a.kind.raw_value().to_owned()),
             3 => Label::new(a.uses.to_string()).id("cell").into_any_element(),
-            4 => Label::new(a.fills.to_string()).id("cell").into_any_element(),
+            4 => Label::new(a.fills.to_string())
+                .id("cell")
+                .into_any_element(),
             _ => quiet(day(&a.updated_at)),
         };
-        h_flex().size_full().min_w_0().overflow_hidden().child(div().flex_1().min_w_0().child(cell)).into_any_element()
+        h_flex()
+            .size_full()
+            .min_w_0()
+            .overflow_hidden()
+            .child(div().flex_1().min_w_0().child(cell))
+            .into_any_element()
     }
 }
 

@@ -3,7 +3,8 @@ use std::cell::Cell;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::test::{TestEventExt as _, TestWindowExt as _};
 use gpui_kit::{
-    AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _, TestAppContext, div,
+    AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _,
+    TestAppContext, div,
 };
 
 use super::*;
@@ -88,7 +89,9 @@ async fn a_key_pressed_again_at_once_acts_again_with_nothing_focused(cx: &mut Te
     let count = Rc::clone(&taken);
     let _monitor = act(window, cx, |window, cx| {
         let matches = |key: &Keystroke, _| (key.key == "u").then_some(());
-        WindowKeyDownMonitor::new(window, cx, matches, move |(), _, _| count.set(count.get() + 1))
+        WindowKeyDownMonitor::new(window, cx, matches, move |(), _, _| {
+            count.set(count.get() + 1)
+        })
     });
     act(window, cx, |window, cx| window.blur(cx));
     for presses in 1..=3 {
@@ -109,12 +112,18 @@ async fn a_key_that_removed_the_focused_element_is_heard_going_up(cx: &mut TestA
     struct Rows(gpui_kit::FocusHandle, usize);
     impl Render for Rows {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            div().size_full().children((self.1 == 0).then(|| div().size(gpui_kit::px(20.)).track_focus(&self.0)))
+            div()
+                .size_full()
+                .children((self.1 == 0).then(|| div().size(gpui_kit::px(20.)).track_focus(&self.0)))
         }
     }
     let app = TestApp::new(cx).await;
     cx.update(install);
-    let (window, rows) = app.window((320., 200.), cx, |_, cx| cx.new(|cx| Rows(cx.focus_handle(), 0))).await;
+    let (window, rows) = app
+        .window((320., 200.), cx, |_, cx| {
+            cx.new(|cx| Rows(cx.focus_handle(), 0))
+        })
+        .await;
     let taken = rows.clone();
     let _monitor = act(window, cx, |window, cx| {
         let focus = rows.read(cx).0.clone();
