@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { describe, test } from "node:test";
 import { REQUIRED_WORKFLOWS, problems } from "./release-guard.mjs";
 
@@ -64,12 +64,22 @@ describe("release guard", () => {
 });
 
 describe("release workflow wiring", () => {
-  const read = name => readFileSync(new URL(`../.github/workflows/${name}`, import.meta.url), "utf8");
+  const workflowsDir = new URL("../.github/workflows/", import.meta.url);
+  const read = name => readFileSync(new URL(name, workflowsDir), "utf8");
+  const unfilteredMainPush = /^  push:\n    branches:(?: \[main\]|\n      - main)\n(?!    )/m;
 
   test("every required workflow runs on every push to main", () => {
     for (const name of REQUIRED_WORKFLOWS) {
-      assert.match(read(name), /^  push:\n    branches: \[main\]\n  [a-z]/m, `${name} is filtered or not run on main`);
+      assert.match(read(name), unfilteredMainPush, `${name} is filtered or not run on main`);
     }
+  });
+
+  test("every workflow running unfiltered on main is required", () => {
+    const unfiltered = readdirSync(workflowsDir)
+      .filter(name => name.endsWith(".yml") || name.endsWith(".yaml"))
+      .filter(name => unfilteredMainPush.test(read(name)))
+      .sort();
+    assert.deepEqual([...REQUIRED_WORKFLOWS].sort(), unfiltered);
   });
 
   test("a tag push runs the guard in the job that publishing depends on", () => {
