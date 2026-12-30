@@ -1,7 +1,7 @@
 # Unified required status check (`ci-gate`) for pull requests.
 # Evaluates changed paths once on ubuntu-latest, invokes only affected reusable workflows
-# (skipping macos-swift-ci when no macos/** or bootstrap/test files change), and publishes
-# one final `ci-gate` summary job for branch protection / repository rulesets.
+# (skipping macos-swift-ci when no macos/**, Go vani binary, or bootstrap/test files change),
+# and publishes one final `ci-gate` summary job for branch protection / repository rulesets.
 name: ci-gate
 
 on:
