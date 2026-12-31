@@ -586,6 +586,19 @@ answer is saved on Submit into that answer (`FieldInfo.answerOf`): the page's wo
 labels, so the next Fill answers that wording without a review. The Mac app passes no Anthropic
 key or account launcher to a review that names Claude Code or Antigravity.
 
+## Contacts from Jarvis (`VANI_JARVIS_*`)
+
+`vani` reads contact values from `jarvis serve` (`internal/jarvisio`). It uses these variables, each an
+absolute path:
+
+- `VANI_JARVIS_SOCKET`: the Unix socket of a running `jarvis serve --listen`. Calls share one connection per
+  process, made again when the server dropped it.
+- `VANI_JARVIS_BINARY` and `VANI_JARVIS_ROOT`: used when the socket is unset or nothing answers there; `vani` then starts
+  one `jarvis serve` per call.
+- `VANI_JARVIS_BANK`: the bank executable. When it is unset, `<root>/build/jarvis-bank` is passed if it exists, else none.
+
+Both ways share one time limit per call. A request to type a value into a page is never sent twice.
+
 ## Fill reports (`vani autofill issues`)
 
 Every Fill, page step (Next, Enter, route change), Submit, Review, Apply, correction (you changed

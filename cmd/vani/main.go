@@ -465,6 +465,9 @@ commands:
                              write a free, local, redacted diagnostic bundle (CLI version, OS/arch,
                              config validation status, recent runs, latest failure summary, and
                              bounded fill-issue counts; zero network or model calls)
+  support import-fixture BUNDLE-DIR --slug NAME [--fixtures-dir DIR] [--portal P] [--bank-words FILE] [--json]
+                             turn an exported diagnostic bundle into an extension test fixture: the page,
+                             its frames and labels to complete by hand; local, no network or model calls
   data export [--json] --out PATH [--include-secrets] [--extension-export PATH] [--rkb-root DIR]
                              write a versioned .tar.gz archive (0600) with manifest.json covering
                              the personal stores (rkb through rkb data export); API keys stay excluded
