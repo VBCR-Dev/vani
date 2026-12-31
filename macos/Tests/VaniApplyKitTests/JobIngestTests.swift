@@ -336,10 +336,18 @@ final class JobIngestTests: XCTestCase {
         try Data("{}".utf8).write(to: jarvisBank)
 
         let loc = JarvisLocation(binary: jarvisBin.path, root: jarvisRoot.path, bank: jarvisBank.path)
+        let socketVani = dir.appendingPathComponent("vani-socket")
         let payload = try JobIngest.payload(from: request())
         _ = try JobsClient(vaniBinary: vani, jarvis: .configured(loc)).ingest(payload: payload)
         let recorded = try String(contentsOf: envFile, encoding: .utf8)
         XCTAssertEqual(recorded, "BIN=\(jarvisBin.path)\nROOT=\(jarvisRoot.path)\nBANK=\(jarvisBank.path)\n")
+
+        // A Jarvis that is only a socket is given as one.
+        try Data("#!/bin/sh\nprintf '%s|%s' \"$VANI_JARVIS_SOCKET\" \"${VANI_JARVIS_BINARY-unset}\" > '\(envFile.path)'\necho '{}'\n".utf8).write(to: socketVani)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: socketVani.path)
+        let listening = JarvisLocation(binary: "", root: "", socket: "/run/jarvis.sock")
+        _ = try JobsClient(vaniBinary: socketVani, jarvis: .configured(listening)).ingest(payload: payload)
+        XCTAssertEqual(try String(contentsOf: envFile, encoding: .utf8), "/run/jarvis.sock|unset")
 
         // DraftSettings.jobsBackend(loadingFrom:) also loads jarvis.json and propagates VANI_JARVIS_*.
         let settingsDir = try tempDir(self)

@@ -348,8 +348,8 @@ fn jarvis_fingerprint(jarvis: &JarvisLocationState, contacts_copied: bool) -> St
     match jarvis {
         JarvisLocationState::Absent => format!("absent\t{marker}"),
         JarvisLocationState::Configured(at) => format!(
-            "configured\t{marker}\t{}\t{}\t{}",
-            at.binary, at.root, at.bank
+            "configured\t{marker}\t{}\t{}\t{}\t{}",
+            at.binary, at.root, at.bank, at.socket
         ),
         JarvisLocationState::Broken(reason) => format!("broken\t{marker}\t{reason}"),
     }

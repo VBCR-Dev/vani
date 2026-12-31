@@ -168,7 +168,8 @@ func (e *env) importContacts(ctx context.Context, items []contactItem) any {
 			msg := contacts.NotRunNote
 			var je *jarvisio.Error
 			if errors.As(err, &je) && je.Code == jarvisio.CodeJarvis && !jarvisio.Unavailable(err) {
-				msg = "jarvis refused the input"
+				// E_JARVIS is a refusal or a store that could not run: this is true of both.
+				msg = "jarvis did not store the input"
 			}
 			failed = append(failed, fail{Key: item.Key, Code: code, Error: msg})
 			if jarvisio.Unavailable(err) {

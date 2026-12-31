@@ -264,6 +264,13 @@ fn export_relays_vanis_reply_and_its_refusal() {
     let jarvis = JarvisLocationState::Configured(JarvisLocation::new("/j/bin", "/j/root", ""));
     let env = r#"echo "$VANI_JARVIS_BINARY $VANI_JARVIS_ROOT ${VANI_JARVIS_BANK-unset}""#;
     assert_eq!(run(jarvis, env).unwrap(), b"/j/bin /j/root unset\n");
+    let mut jarvis = JarvisLocation::new("", "", "");
+    jarvis.socket = "/j/jarvis.sock".into();
+    let env = r#"echo "$VANI_JARVIS_SOCKET ${VANI_JARVIS_BINARY-unset} ${VANI_JARVIS_ROOT-unset}""#;
+    assert_eq!(
+        run(JarvisLocationState::Configured(jarvis), env).unwrap(),
+        b"/j/jarvis.sock unset unset\n"
+    );
     let e = run(
         JarvisLocationState::Broken("no root".into()),
         "echo started",

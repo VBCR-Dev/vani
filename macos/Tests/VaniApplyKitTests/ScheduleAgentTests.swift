@@ -173,9 +173,10 @@ final class ScheduleAgentTests: XCTestCase {
         return (bin, root, bank)
     }
 
-    private func writeJarvisJSON(in dir: URL, binary: String, root: String, bank: String = "") throws {
+    private func writeJarvisJSON(in dir: URL, binary: String, root: String, bank: String = "", socket: String = "") throws {
         var obj: [String: String] = ["binary": binary, "root": root]
         if !bank.isEmpty { obj["bank"] = bank }
+        if !socket.isEmpty { obj["socket"] = socket }
         let data = try JSONSerialization.data(withJSONObject: obj)
         try data.write(to: dir.appendingPathComponent(JarvisLocation.fileName))
     }
@@ -189,6 +190,11 @@ final class ScheduleAgentTests: XCTestCase {
         XCTAssertEqual(l.environment["VANI_JARVIS_BINARY"], fx.binary.path)
         XCTAssertEqual(l.environment["VANI_JARVIS_ROOT"], fx.root.path)
         XCTAssertEqual(l.environment["VANI_JARVIS_BANK"], fx.bank.path)
+        XCTAssertNil(l.environment["VANI_JARVIS_SOCKET"])
+
+        try writeJarvisJSON(in: dir, binary: fx.binary.path, root: fx.root.path, socket: "/run/jarvis.sock")
+        let (listening, _, _) = try launch(attempt(dir) { sentinel })
+        XCTAssertEqual(listening.environment["VANI_JARVIS_SOCKET"], "/run/jarvis.sock")
     }
 
     func testAttemptRefusesBrokenJarvisWithoutLeakingContents() throws {
@@ -235,6 +241,10 @@ final class ScheduleAgentTests: XCTestCase {
         try writeJarvisJSON(in: dir, binary: fx2.binary.path, root: fx2.root.path, bank: fx2.bank.path)
         let fpConfigured2 = try XCTUnwrap(ScheduleAgent.currentFingerprint(settingsDir: dir))
         XCTAssertNotEqual(fpConfiguredWithMarker, fpConfigured2)
+
+        // So does adding a socket to it.
+        try writeJarvisJSON(in: dir, binary: fx2.binary.path, root: fx2.root.path, bank: fx2.bank.path, socket: "/run/jarvis.sock")
+        XCTAssertNotEqual(fpConfigured2, try XCTUnwrap(ScheduleAgent.currentFingerprint(settingsDir: dir)))
 
         // Breaking jarvis.json changes the fingerprint.
         try Data("{broken".utf8).write(to: jarvisFile)

@@ -109,13 +109,7 @@ impl DiagnosticBundleBackend for DiagnosticBundleClient {
         );
         match &self.jarvis {
             JarvisLocationState::Absent => {}
-            JarvisLocationState::Configured(loc) => {
-                env.insert("VANI_JARVIS_BINARY".into(), loc.binary.clone());
-                env.insert("VANI_JARVIS_ROOT".into(), loc.root.clone());
-                if !loc.bank.is_empty() {
-                    env.insert("VANI_JARVIS_BANK".into(), loc.bank.clone());
-                }
-            }
+            JarvisLocationState::Configured(loc) => env.extend(loc.environment()),
             JarvisLocationState::Broken(reason) => {
                 let why = format!("Jarvis is configured but unusable: {reason}");
                 return Err(refusal(&why, "E_DIAGNOSTIC_SCREEN"));

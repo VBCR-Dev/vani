@@ -591,13 +591,21 @@ key or account launcher to a review that names Claude Code or Antigravity.
 `vani` reads contact values from `jarvis serve` (`internal/jarvisio`). It uses these variables, each an
 absolute path:
 
-- `VANI_JARVIS_SOCKET`: the Unix socket of a running `jarvis serve --listen`. Calls share one connection per
-  process, made again when the server dropped it.
-- `VANI_JARVIS_BINARY` and `VANI_JARVIS_ROOT`: used when the socket is unset or nothing answers there; `vani` then starts
-  one `jarvis serve` per call.
+- `VANI_JARVIS_SOCKET`: the Unix socket of a running `jarvis serve --listen`. Calls close together
+  share one connection per process. It is closed after half a second without a call, because jarvis serves one
+  controller at a time. While another controller holds jarvis, a call tries again for about a second.
+- `VANI_JARVIS_BINARY` and `VANI_JARVIS_ROOT`: used when the socket is unset, nothing answers there, or it stays busy;
+  `vani` then starts one `jarvis serve` per call. With the socket set, both may be left out.
 - `VANI_JARVIS_BANK`: the bank executable. When it is unset, `<root>/build/jarvis-bank` is passed if it exists, else none.
 
 Both ways share one time limit per call. A request to type a value into a page is never sent twice.
+
+The desktop apps (Rust and Swift) read the same four variables. When none is set they read `jarvis.json` in the
+app's store folder, with the string fields `socket`, `binary`, `root` and `bank`: either an absolute `socket`, or
+`binary` and `root`, or all three. They pass what they found to every `vani` that needs the contacts or sends a
+prompt. A setting that is present but unusable (a relative path, a binary that moved, one of `binary` and `root`
+without the other) stops those runs instead of counting as "no Jarvis". Whether the socket answers is checked by
+`vani` on each call, not by the apps.
 
 ## Fill reports (`vani autofill issues`)
 

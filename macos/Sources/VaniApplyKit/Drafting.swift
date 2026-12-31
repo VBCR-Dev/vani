@@ -661,9 +661,7 @@ public struct DraftRunner: Sendable {
         }
         var env = VaniProcess.environment(configPath: configPath, stateDir: stateDir)
         if needsJarvisGuard, case let .configured(loc) = jarvis {
-            env["VANI_JARVIS_BINARY"] = loc.binary
-            env["VANI_JARVIS_ROOT"] = loc.root
-            if !loc.bank.isEmpty { env["VANI_JARVIS_BANK"] = loc.bank }
+            env.merge(loc.environment) { _, new in new }
         }
         // A job that calls no model gets no model key, workspace or decision key.
         var outcome = KeyOutcome.notRequested

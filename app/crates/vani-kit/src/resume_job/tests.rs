@@ -243,7 +243,7 @@ mod with_a_fake_vani {
                 r#"#!/bin/sh
 {FAKE_CONFIG_MODELS}
 echo "$@" >> '{d}/argv.log'
-printf '%s|%s|%s|%s\n' "$3" "$VANI_JARVIS_BINARY" "$VANI_JARVIS_ROOT" "$VANI_JARVIS_BANK" >> '{d}/env.log'
+printf '%s|%s|%s|%s\n' "$3" "$VANI_JARVIS_BINARY" "$VANI_JARVIS_ROOT" "$VANI_JARVIS_BANK$VANI_JARVIS_SOCKET" >> '{d}/env.log'
 [ "$1 $2" = "jobs resume" ] || {{ echo '{{"error":"wrong subcommand","code":"bad_request"}}'; exit 1; }}
 case "$3" in
   build) cat '{d}/build.json' ;;
@@ -548,6 +548,7 @@ esac
             })
         };
         let jarvis = JarvisLocation {
+            socket: "/j/run/jarvis.sock".into(),
             binary: "/j/bin/jarvis".into(),
             root: "/j".into(),
             bank: "/j/bank".into(),
@@ -556,7 +557,7 @@ esac
         assert!(ok.get("error").is_none(), "{ok}");
         assert_eq!(
             f.lines("env.log"),
-            ["build|/j/bin/jarvis|/j|/j/bank", "use|||"]
+            ["build|/j/bin/jarvis|/j|/j/bank/j/run/jarvis.sock", "use|||"]
         );
         let refused = run(
             &with(JarvisLocationState::Broken(

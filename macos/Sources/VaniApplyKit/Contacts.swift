@@ -1,15 +1,18 @@
 import Foundation
 
 /// Where `jarvis serve` lives. The Chrome host reads `jarvis.json` beside the
-/// bank. There is no network listener: vani talks to the binary on stdin.
+/// bank. There is no network listener: vani talks to the Unix socket of a running
+/// one, or to the binary on stdin. `binary` and `root` may be empty beside a `socket`.
 public struct JarvisLocation: Equatable, Sendable {
+    public var socket: String
     public var binary: String
     public var root: String
     public var bank: String
 
     public static let fileName = "jarvis.json"
 
-    public init(binary: String, root: String, bank: String = "") {
+    public init(binary: String, root: String, bank: String = "", socket: String = "") {
+        self.socket = socket
         self.binary = binary
         self.root = root
         self.bank = bank
@@ -46,11 +49,12 @@ public struct JarvisLocation: Equatable, Sendable {
     public static func load(from directory: URL, environment: [String: String] = ProcessInfo.processInfo.environment,
                             demo: DemoRoot? = DemoMode.root) -> State {
         if demo != nil { return .absent }
+        let envSocket = environment["VANI_JARVIS_SOCKET"] ?? ""
         let envBinary = environment["VANI_JARVIS_BINARY"] ?? ""
         let envRoot = environment["VANI_JARVIS_ROOT"] ?? ""
         let envBank = environment["VANI_JARVIS_BANK"] ?? ""
-        if !envBinary.isEmpty || !envRoot.isEmpty || !envBank.isEmpty {
-            let loc = JarvisLocation(binary: envBinary, root: envRoot, bank: envBank)
+        if !envSocket.isEmpty || !envBinary.isEmpty || !envRoot.isEmpty || !envBank.isEmpty {
+            let loc = JarvisLocation(binary: envBinary, root: envRoot, bank: envBank, socket: envSocket)
             if let reason = loc.validationError {
                 return .broken(reason)
             }
@@ -79,14 +83,23 @@ public struct JarvisLocation: Equatable, Sendable {
             guard let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
                 return .broken("\(fileName) is not a valid JSON object")
             }
-            guard let binary = obj["binary"] as? String, let root = obj["root"] as? String else {
+            if let rawSocket = obj["socket"], !(rawSocket is String) {
+                return .broken("\(fileName) has an invalid socket field")
+            }
+            let socket = obj["socket"] as? String ?? ""
+            // Only a socket stands in for them, and only when they are left out.
+            func part(_ key: String) -> String? {
+                if !socket.isEmpty, obj[key] == nil { return "" }
+                return obj[key] as? String
+            }
+            guard let binary = part("binary"), let root = part("root") else {
                 return .broken("\(fileName) is missing binary or root")
             }
             if let rawBank = obj["bank"], !(rawBank is String) {
                 return .broken("\(fileName) has an invalid bank field")
             }
             let bank = obj["bank"] as? String ?? ""
-            let loc = JarvisLocation(binary: binary, root: root, bank: bank)
+            let loc = JarvisLocation(binary: binary, root: root, bank: bank, socket: socket)
             if let reason = loc.validationError {
                 return .broken(reason)
             }
@@ -98,7 +111,13 @@ public struct JarvisLocation: Equatable, Sendable {
         return .absent
     }
 
+    /// Whether the socket is there is not checked: a jarvis that is not running now may be
+    /// later, and vani refuses when it cannot reach it.
     var validationError: String? {
+        if !socket.isEmpty {
+            guard socket.hasPrefix("/") else { return "jarvis socket path must be absolute" }
+            if binary.isEmpty, root.isEmpty, bank.isEmpty { return nil }
+        }
         guard !binary.isEmpty, !root.isEmpty else {
             return "jarvis binary and root must be set"
         }
@@ -121,6 +140,16 @@ public struct JarvisLocation: Equatable, Sendable {
             }
         }
         return nil
+    }
+
+    /// What a vani that is to use this Jarvis is given.
+    var environment: [String: String] {
+        [
+            "VANI_JARVIS_SOCKET": socket,
+            "VANI_JARVIS_BINARY": binary,
+            "VANI_JARVIS_ROOT": root,
+            "VANI_JARVIS_BANK": bank,
+        ].filter { !$0.value.isEmpty }
     }
 
     var checked: JarvisLocation? {
@@ -223,12 +252,8 @@ extension DraftRunner {
         }
         let op = request["op"] as? String ?? ""
         let model = op == "choose"
-        var extra = [
-            "VANI_JARVIS_BINARY": jarvis.binary,
-            "VANI_JARVIS_ROOT": jarvis.root,
-            "VANI_NO_KEYCHAIN": "1",
-        ]
-        if !jarvis.bank.isEmpty { extra["VANI_JARVIS_BANK"] = jarvis.bank }
+        var extra = jarvis.environment
+        extra["VANI_NO_KEYCHAIN"] = "1"
         switch invoke(arguments: ["contacts"], input: data, timeout: timeout ?? (model ? ContactsOp.chooseTimeout : ContactsOp.shortTimeout),
                       withDecisionKey: model, usesModel: model, extraEnvironment: extra) {
         case let .failure(f):
