@@ -96,7 +96,24 @@ function queryLocal<T extends Element>(root: ParentNode, selector: string): T[] 
  * `maxNodes`, and `maxMs` budgets. Cycle-safe.
  */
 export function composedRoots(root: ParentNode | null | undefined, opts: ComposedBudget = {}): ParentNode[] {
-  if (!root) return [];
+  return walkComposedRoots(root, opts, false).roots;
+}
+
+/**
+ * composedRoots, also saying whether the walk was incomplete: the node or time budget ran out, a root could not be read,
+ * or a shadow root sits below `maxDepth`. Finding the last one means reading the elements at `maxDepth`, which count
+ * against the same node budget.
+ */
+export function composedRootsScan(root: ParentNode | null | undefined, opts: ComposedBudget = {}): { roots: ParentNode[]; truncated: boolean } {
+  return walkComposedRoots(root, opts, true);
+}
+
+function walkComposedRoots(
+  root: ParentNode | null | undefined,
+  opts: ComposedBudget,
+  probeBelow: boolean,
+): { roots: ParentNode[]; truncated: boolean } {
+  if (!root) return { roots: [], truncated: false };
   const maxDepth = opts.maxDepth ?? COMPOSED_MAX_DEPTH;
   const maxNodes = opts.maxNodes ?? COMPOSED_MAX_NODES;
   const maxMs = opts.maxMs ?? COMPOSED_MAX_MS;
@@ -105,6 +122,7 @@ export function composedRoots(root: ParentNode | null | undefined, opts: Compose
   const out: ParentNode[] = [];
   let scanned = 0;
   let capped = false;
+  let missed = false;
 
   const visit = (node: ParentNode, depth: number): void => {
     if (capped || seen.has(node)) return;
@@ -113,13 +131,15 @@ export function composedRoots(root: ParentNode | null | undefined, opts: Compose
 
     const own = shadowRootOf(node as Element);
     if (own && depth < maxDepth) visit(own, depth + 1);
+    else if (own) missed = true;
 
-    if (depth >= maxDepth) return;
+    if (depth >= maxDepth && !probeBelow) return;
     if (typeof (node as { querySelectorAll?: unknown }).querySelectorAll !== "function") return;
     let all: Element[];
     try {
       all = Array.from(node.querySelectorAll("*"));
     } catch {
+      missed = true;
       return;
     }
     for (const el of all) {
@@ -129,12 +149,14 @@ export function composedRoots(root: ParentNode | null | undefined, opts: Compose
         return;
       }
       const sr = shadowRootOf(el);
-      if (sr) visit(sr, depth + 1);
+      if (!sr) continue;
+      if (depth < maxDepth) visit(sr, depth + 1);
+      else if (!seen.has(sr)) { missed = true; return; }
     }
   };
 
   visit(root, 0);
-  return out;
+  return { roots: out, truncated: capped || missed };
 }
 
 function localNameOf(el: Element): string {

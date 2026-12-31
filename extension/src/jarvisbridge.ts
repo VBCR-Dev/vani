@@ -2,17 +2,19 @@
 // to Vani's composed-DOM traversal, controlled-input readback, multi-step flow gating,
 // and native messaging transport modules without duplicating business logic.
 
+import { fieldExcluded, pageUrl, personalField } from "./autofilljob";
 import {
   COMPOSED_MAX_DEPTH,
   COMPOSED_MAX_MS,
   COMPOSED_MAX_NODES,
   type ComposedBudget,
-  composedRoots,
+  composedRootsScan,
   shadowRootOf,
 } from "./composeddom";
-import { type FieldRef, scanForm } from "./extract";
+import { type FieldRef, filledBy, labelOf, scanForm } from "./extract";
 import {
   type AggregatedStepDecision,
+  type FailedFrameEvaluation,
   type FlowHaltReason,
   type FrameStepEvaluation,
   type MultiStepFlowRecord,
@@ -30,11 +32,10 @@ import {
   DRAFT_VALUE_ATTR,
   type ElementSetLike,
   type WriteCheck,
-  draftHeld,
+  clearDraftUserEdit,
   evaluateWrites,
-  fileAttached,
-  parseFileMark,
 } from "./readback";
+import type { FieldInfo, FieldKind } from "./types";
 
 export interface JarvisDOMBudget {
   max_depth?: number;
@@ -57,7 +58,12 @@ export interface JarvisDOMNode {
   tag: string;
   role?: string;
   name?: string;
+  /** Absent when the control holds none, or when it is withheld (value_withheld). */
   value?: string;
+  /** The control is a password, hidden or file input, or a secret, personal or unnamed field: its value is never sent. */
+  value_withheld?: true;
+  /** For a withheld value: whether the control holds anything. Left out for a choice, where it would name the answer. */
+  has_value?: boolean;
   shadow_depth: number;
   in_closed_shadow?: boolean;
   frame_id: number;
@@ -94,8 +100,6 @@ export interface JarvisDOMWriteRequest {
 export interface JarvisReadbackCheck {
   label: string;
   held: boolean;
-  expected_value?: string;
-  actual_value?: string;
   user_edited?: boolean;
 }
 
@@ -103,7 +107,9 @@ export interface JarvisDOMWriteResult {
   origin: string;
   url: string;
   written: boolean;
-  readback_held: boolean;
+  /** Absent when the caller asked for no readback: the write is then unverified, not held. */
+  readback_held?: boolean;
+  unverified?: true;
   checks?: JarvisReadbackCheck[];
   halt_reason?: FlowHaltReason;
 }
@@ -117,6 +123,8 @@ export interface JarvisReadbackResult {
   origin: string;
   url: string;
   all_held: boolean;
+  /** Nothing was there to check, or the form scan was incomplete: all_held is false, though no check may have failed. */
+  unverified?: true;
   checks: JarvisReadbackCheck[];
   halt_reason?: FlowHaltReason;
 }
@@ -163,6 +171,8 @@ export interface JarvisBridgeContext {
   frameId?: number;
   flow?: MultiStepFlowRecord | null;
   frameEvaluations?: readonly FrameStepEvaluation[];
+  /** Frames that did not answer. flow_state needs it: pass [] when every frame answered; left out, the step halts. */
+  failedFrames?: readonly FailedFrameEvaluation[];
   fieldRefs?: readonly FieldRef[];
   userEdited?: ElementSetLike;
   /** Optional custom write callback (e.g. React/Angular controlled input driver). */
@@ -195,13 +205,40 @@ function readElementValue(el: Element): string | undefined {
   return undefined;
 }
 
+/** Input types whose value is what the person typed. Choices, files, buttons, password and hidden inputs are never written. */
+const WRITABLE_TYPES: ReadonlySet<string> = new Set([
+  "text", "search", "email", "tel", "url", "number", "date", "month", "week", "time", "datetime-local",
+]);
+/** Input types whose value is the page's own button text, not an answer. */
+const BUTTON_TYPES: ReadonlySet<string> = new Set(["submit", "button", "reset", "image"]);
+
+function tagOf(el: Element): string {
+  return (el.localName || el.tagName || "").toLowerCase();
+}
+
+function inputType(el: Element): string {
+  const t = (el as { type?: unknown }).type;
+  return (typeof t === "string" && t ? t : "text").toLowerCase();
+}
+
 function isEditableElement(el: Element): boolean {
-  const tag = (el.localName || el.tagName || "").toLowerCase();
+  const tag = tagOf(el);
   if (tag === "input" || tag === "textarea" || tag === "select") {
+    if (tag === "input" && !WRITABLE_TYPES.has(inputType(el))) return false;
     return !(el as { disabled?: boolean; readOnly?: boolean }).disabled
       && !(el as { readOnly?: boolean }).readOnly;
   }
   return Boolean((el as { isContentEditable?: boolean }).isContentEditable);
+}
+
+/** Whether an element's text is, or holds, what the person typed: a rich-text editor, part of one, or a textarea. */
+function holdsTypedText(el: Element): boolean {
+  if (tagOf(el) === "textarea" || (el as { isContentEditable?: boolean }).isContentEditable) return true;
+  try {
+    return el.querySelector("textarea, [contenteditable]") !== null;
+  } catch {
+    return true;
+  }
 }
 
 function elementName(el: Element): string {
@@ -210,8 +247,56 @@ function elementName(el: Element): string {
     || el.getAttribute("name")
     || el.getAttribute("placeholder")
     || el.getAttribute("id")
-    || (el.textContent ?? "").trim().slice(0, 80)
+    || (holdsTypedText(el) ? "" : (el.textContent ?? "").trim().slice(0, 80))
   );
+}
+
+/** The control a value belongs to: an option's select, the outermost editable element of a rich-text editor, else the element. */
+function valueOwner(el: Element): Element {
+  if (tagOf(el) === "option") return el.closest("select") ?? el;
+  let owner = el;
+  if ((el as { isContentEditable?: boolean }).isContentEditable) {
+    for (let p = el.parentElement; p && p.isContentEditable; p = p.parentElement) owner = p;
+  }
+  return owner;
+}
+
+function valueKind(el: Element): FieldKind {
+  const tag = tagOf(el);
+  if (tag === "select" || tag === "textarea") return tag;
+  if (tag !== "input") return "text";
+  const t = inputType(el);
+  switch (t) {
+    case "password": case "hidden": case "file": case "email": case "tel": case "url": case "number": case "date": case "radio": case "checkbox":
+      return t;
+    default: return "text";
+  }
+}
+
+/** A node's value as sent: withheld by the form review's rules (never-sent kinds, secret and personal fields), and for a field nothing names. */
+function wireValue(el: Element, infoOf: ReadonlyMap<Element, FieldInfo>): Pick<JarvisDOMNode, "value" | "value_withheld" | "has_value"> {
+  const value = readElementValue(el);
+  if (value === undefined) return {};
+  const tag = tagOf(el);
+  if (tag === "button" || (tag === "input" && BUTTON_TYPES.has(inputType(el)))) return { value };
+  const owner = valueOwner(el) as HTMLElement;
+  const kind = valueKind(owner);
+  const own: Pick<FieldInfo, "kind" | "label" | "name" | "autocomplete"> = {
+    kind,
+    label: labelOf(owner),
+    name: owner.getAttribute("name") || owner.getAttribute("id") || "",
+    autocomplete: (owner.getAttribute("autocomplete") ?? "").toLowerCase(),
+  };
+  // The scan's reading is checked as well when there is one: it knows a choice group's question.
+  const scanned = infoOf.get(owner);
+  const infos = scanned ? [own, scanned] : [own];
+  const fillKey = filledBy(owner, [value])?.key;
+  const none: ReadonlySet<string> = new Set();
+  const withheld = infos.every(i => i.label === "" && i.name === "" && i.autocomplete === "")
+    || infos.some(i => fieldExcluded(i, false) || personalField(i, [value], fillKey, none, none));
+  if (!withheld) return { value };
+  const choice = kind === "radio" || kind === "checkbox" || owner !== el;
+  return { value_withheld: true, ...(choice ? {} : { has_value: value !== "" }) };
 }
 
 function matchesSelectorFilters(el: Element, sel: JarvisDOMSelector): boolean {
@@ -236,7 +321,7 @@ interface FoundElement {
 }
 
 /**
- * Bounded composed-DOM query reusing Vani's `shadowRootOf` and `composedRoots`.
+ * Bounded composed-DOM query reusing Vani's `shadowRootOf` and `composedRootsScan`.
  * Supports explicit `shadow_path` host chains or full composed-tree scanning.
  */
 function findElements(
@@ -312,8 +397,9 @@ function findElements(
     return { found, scanned, truncated };
   }
 
-  // Full composed-tree walk using Vani's composedRoots with identical budgets.
-  const roots = composedRoots(root, budget);
+  // Full composed-tree walk with identical budgets. A walk that stopped early may have missed the element.
+  const { roots, truncated: rootsTruncated } = composedRootsScan(root, budget);
+  if (rootsTruncated) truncated = true;
   const depthOfRoot = new Map<ParentNode, { depth: number; closed: boolean }>();
   depthOfRoot.set(root, { depth: 0, closed: false });
   for (const r of roots) {
@@ -391,6 +477,13 @@ function checkOrigin(expectedOrigin: string, currentUrl: string): { origin: stri
   return { origin, mismatch: origin !== expectedOrigin };
 }
 
+/** Why a selector aimed at a frame may not run in this one, or null when it may. A frame this context cannot name never matches. */
+function frameRefusal(sel: JarvisDOMSelector, ctx: JarvisBridgeContext, origin: string): FlowHaltReason | null {
+  if (sel.frame_id !== undefined && sel.frame_id !== null && sel.frame_id !== ctx.frameId) return "frame_blocked";
+  if (sel.frame_origin && sel.frame_origin !== origin) return "origin_changed";
+  return null;
+}
+
 function toWireFrameEval(ev: FrameStepEvaluation, origin: string): JarvisFrameStepEvaluationWire {
   return {
     frame_id: ev.frameId,
@@ -417,62 +510,73 @@ export function handleJarvisBridgeRequest(
 ): JarvisDOMQueryResult | JarvisDOMWriteResult | JarvisReadbackResult | JarvisFlowStateSnapshot {
   const frameId = ctx.frameId ?? 0;
   const { origin, mismatch } = checkOrigin(req.expected_origin, ctx.url);
+  // Another site's address is not the caller's to read, and a query or fragment can carry tokens.
+  const url = mismatch ? "" : pageUrl(ctx.url);
 
   if (req.op === "dom_query") {
-    if (mismatch) {
+    const refusal = mismatch ? "origin_changed" : frameRefusal(req.selector, ctx, origin);
+    if (refusal) {
       return {
         origin,
-        url: ctx.url,
+        url,
         nodes: [],
         scanned_nodes: 0,
         truncated: false,
-        halt_reason: "origin_changed",
+        halt_reason: refusal,
       };
     }
     const budget = clampBudget(req.budget);
     const { found, scanned, truncated } = findElements(ctx.doc, req.selector, budget);
-    const nodes: JarvisDOMNode[] = found.map((item, idx) => {
-      const val = readElementValue(item.el);
+    const infoOf = new Map<Element, FieldInfo>();
+    for (const ref of ctx.fieldRefs ?? []) for (const el of ref.els) infoOf.set(el, ref.info);
+    const t0 = nowMs();
+    let cut = false;
+    const nodes: JarvisDOMNode[] = [];
+    for (const [idx, item] of found.entries()) {
+      // Reading each value's question takes time too: the same budget bounds it.
+      if (nowMs() - t0 > budget.maxMs) { cut = true; break; }
       const role = item.el.getAttribute("role") || (item.el.localName || item.el.tagName || "").toLowerCase();
-      return {
+      nodes.push({
         id: item.el.getAttribute("id") || `node-${frameId}-${idx}`,
         tag: (item.el.localName || item.el.tagName || "").toLowerCase(),
         role,
         name: elementName(item.el),
-        ...(val !== undefined ? { value: val } : {}),
+        ...wireValue(item.el, infoOf),
         shadow_depth: item.shadowDepth,
         ...(item.inClosedShadow ? { in_closed_shadow: true } : {}),
         frame_id: frameId,
         frame_origin: origin,
         editable: isEditableElement(item.el),
         disabled: Boolean((item.el as { disabled?: boolean }).disabled),
-      };
-    });
+      });
+    }
     return {
       origin,
-      url: ctx.url,
+      url,
       nodes,
       scanned_nodes: scanned,
-      truncated,
+      truncated: truncated || cut,
     };
   }
 
   if (req.op === "dom_write") {
-    if (mismatch) {
+    const refusal = mismatch ? "origin_changed" : frameRefusal(req.selector, ctx, origin);
+    if (refusal) {
       return {
         origin,
-        url: ctx.url,
+        url,
         written: false,
         readback_held: false,
-        halt_reason: "origin_changed",
+        halt_reason: refusal,
       };
     }
     const budget = clampBudget(req.budget);
-    const { found } = findElements(ctx.doc, req.selector, budget);
-    if (found.length !== 1) {
+    const { found, truncated } = findElements(ctx.doc, req.selector, budget);
+    // A scan cut short does not prove the match is the only one.
+    if (found.length !== 1 || truncated) {
       return {
         origin,
-        url: ctx.url,
+        url,
         written: false,
         readback_held: false,
         halt_reason: "fill_error",
@@ -482,57 +586,40 @@ export function handleJarvisBridgeRequest(
     if (!isEditableElement(target)) {
       return {
         origin,
-        url: ctx.url,
+        url,
         written: false,
         readback_held: false,
         halt_reason: "fill_error",
       };
     }
     const writer = ctx.writeElement ?? defaultWriteElement;
-    writer(target, req.value);
-
-    // Verify readback using Vani's draftHeld / fileAttached / value readback semantics.
-    const verify = req.verify_readback !== false;
-    let held = true;
-    const checks: JarvisReadbackCheck[] = [];
-    if (verify) {
-      const fileMark = target.getAttribute("data-vani-file");
-      if (fileMark !== null) {
-        const expected = parseFileMark(fileMark);
-        held = expected !== null && fileAttached(target, expected);
-        checks.push({
-          label: elementName(target),
-          held,
-          expected_value: fileMark,
-        });
-      } else {
-        const actual = readElementValue(target) ?? "";
-        const drafted = target.getAttribute("data-vani-draft") === "1";
-        if (drafted && ctx.fieldRefs) {
-          const matchingRef = ctx.fieldRefs.find(r => r.els.includes(target as HTMLElement));
-          if (matchingRef) {
-            const dh = draftHeld(matchingRef, ctx.userEdited);
-            held = dh !== false;
-          } else {
-            held = actual === req.value;
-          }
-        } else {
-          held = actual === req.value;
-        }
-        checks.push({
-          label: elementName(target),
-          held,
-          expected_value: req.value,
-          actual_value: actual,
-        });
-      }
+    try {
+      writer(target, req.value);
+    } catch {
+      return {
+        origin,
+        url,
+        written: false,
+        readback_held: false,
+        halt_reason: "fill_error",
+      };
     }
+
+    // The field must read what was just written, whatever draft it carried before.
+    const held = readElementValue(target) === req.value;
+    if (held && target.getAttribute("data-vani-draft") === "1") {
+      // The write replaced the draft: the field stays marked for review, and later readbacks expect the new value.
+      target.setAttribute("data-vani-draft-text", req.value);
+      target.removeAttribute(DRAFT_VALUE_ATTR);
+      clearDraftUserEdit(target);
+    }
+    if (req.verify_readback === false) return { origin, url, written: true, unverified: true };
     return {
       origin,
-      url: ctx.url,
+      url,
       written: true,
       readback_held: held,
-      checks,
+      checks: [{ label: elementName(target), held }],
       ...(!held ? { halt_reason: "fill_error" as FlowHaltReason } : {}),
     };
   }
@@ -541,25 +628,28 @@ export function handleJarvisBridgeRequest(
     if (mismatch) {
       return {
         origin,
-        url: ctx.url,
+        url,
         all_held: false,
         checks: [],
         halt_reason: "origin_changed",
       };
     }
-    const refs = ctx.fieldRefs ?? scanForm(ctx.doc).refs;
+    const scan = ctx.fieldRefs ? null : scanForm(ctx.doc);
+    const refs = ctx.fieldRefs ?? scan?.refs ?? [];
     const rawChecks: WriteCheck[] = evaluateWrites(refs, ctx.userEdited);
     const checks: JarvisReadbackCheck[] = rawChecks.map(c => ({
       label: c.label,
       held: c.held,
     }));
-    const allHeld = checks.every(c => c.held);
+    const failed = checks.some(c => !c.held);
+    const unverified = checks.length === 0 || scan?.capped === true;
     return {
       origin,
-      url: ctx.url,
-      all_held: allHeld,
+      url,
+      all_held: !failed && !unverified,
+      ...(unverified ? { unverified: true as const } : {}),
       checks,
-      ...(!allHeld ? { halt_reason: "fill_error" as FlowHaltReason } : {}),
+      ...(failed ? { halt_reason: "fill_error" as FlowHaltReason } : {}),
     };
   }
 
@@ -568,30 +658,45 @@ export function handleJarvisBridgeRequest(
   const stepCount = flow?.stepCount ?? 0;
   const maxSteps = flow?.maxSteps ?? 12;
   const frameEvals = ctx.frameEvaluations ?? [];
-  const wireFrames = frameEvals.map(ev => toWireFrameEval(ev, origin));
 
   if (mismatch || (flow && flow.origin !== origin)) {
     return {
       transport: "extension",
       origin,
-      url: ctx.url,
+      url: "",
+      step_count: stepCount,
+      max_steps: maxSteps,
+      frames: [],
+      halt_reason: "origin_changed",
+      halt_detail: flowHaltMessage("origin_changed"),
+    };
+  }
+
+  const wireFrames = frameEvals.map(ev => toWireFrameEval(ev, origin));
+  if (!ctx.failedFrames) {
+    // Without the list, a frame that never answered would look like a clear step.
+    return {
+      transport: "extension",
+      origin,
+      url,
       step_count: stepCount,
       max_steps: maxSteps,
       frames: wireFrames,
-      halt_reason: "origin_changed",
-      halt_detail: flowHaltMessage("origin_changed"),
+      halt_reason: "frame_blocked",
+      halt_detail: "Stopped: it is not known whether every frame responded. Review and continue manually.",
     };
   }
 
   const decision: AggregatedStepDecision = aggregateStepEvaluations(frameEvals, {
     stepCount,
     maxSteps,
+    failedFrames: ctx.failedFrames,
   });
   if (decision.action === "halt") {
     return {
       transport: "extension",
       origin,
-      url: ctx.url,
+      url,
       step_count: stepCount,
       max_steps: maxSteps,
       frames: wireFrames,
@@ -602,7 +707,7 @@ export function handleJarvisBridgeRequest(
   return {
     transport: "extension",
     origin,
-    url: ctx.url,
+    url,
     step_count: stepCount,
     max_steps: maxSteps,
     frames: wireFrames,
