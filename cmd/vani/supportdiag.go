@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"html"
 	"io"
@@ -19,6 +20,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/bharathvbcr/Vani/internal/autofill/eval"
 	"github.com/bharathvbcr/Vani/internal/config"
 	"github.com/bharathvbcr/Vani/internal/cover"
 	"github.com/bharathvbcr/Vani/internal/decide/llmbackend"
@@ -26,28 +28,45 @@ import (
 )
 
 const (
-	diagnosticCaptureVersion   = 1
-	maxDiagnosticStdinBytes    = 4 * 1024 * 1024
-	maxDiagnosticHTMLBytes     = 2 * 1024 * 1024
-	maxDiagnosticInventoryRows = 80
-	maxDiagnosticTraceBytes    = 64 * 1024
-	maxDiagnosticBankWords     = 4000
-	maxDiagnosticHostRunes     = 253
-	maxDiagnosticPortalRunes   = 32
+	diagnosticCaptureVersion    = 1
+	maxDiagnosticStdinBytes     = 4 * 1024 * 1024
+	maxDiagnosticHTMLBytes      = 2 * 1024 * 1024
+	maxDiagnosticTotalHTMLBytes = 4 * 1024 * 1024
+	maxDiagnosticInventoryRows  = 200
+	maxDiagnosticFrames         = 8
+	maxDiagnosticTraceBytes     = 64 * 1024
+	maxDiagnosticBankWords      = 4000
+	maxDiagnosticHostRunes      = 253
+	maxDiagnosticPortalRunes    = 32
 )
+
+// diagnosticFrameInput is one captured subframe payload attached to diagnosticCaptureInput.
+type diagnosticFrameInput struct {
+	FrameID            int                  `json:"frame_id"`
+	Host               string               `json:"host"`
+	Portal             string               `json:"portal"`
+	HTML               string               `json:"html"`
+	Inventory          []diagnosticFieldRow `json:"inventory"`
+	InventoryTotal     int                  `json:"inventory_total,omitempty"`
+	InventoryTruncated bool                 `json:"inventory_truncated,omitempty"`
+	Trace              json.RawMessage      `json:"trace,omitempty"`
+}
 
 // diagnosticCaptureInput is the bounded JSON payload read from stdin by
 // `vani support bundle --diagnostic-stdin`. BankIdentifyingWords are used
 // strictly in memory for redaction screening and are never persisted or logged.
 type diagnosticCaptureInput struct {
-	Version              int                  `json:"version"`
-	Portal               string               `json:"portal"`
-	Host                 string               `json:"host"`
-	CapturedAt           string               `json:"captured_at,omitempty"`
-	HTML                 string               `json:"html"`
-	Inventory            []diagnosticFieldRow `json:"inventory"`
-	Trace                json.RawMessage      `json:"trace,omitempty"`
-	BankIdentifyingWords []string             `json:"bank_identifying_words,omitempty"`
+	Version              int                    `json:"version"`
+	Portal               string                 `json:"portal"`
+	Host                 string                 `json:"host"`
+	CapturedAt           string                 `json:"captured_at,omitempty"`
+	HTML                 string                 `json:"html"`
+	Inventory            []diagnosticFieldRow   `json:"inventory"`
+	InventoryTotal       int                    `json:"inventory_total,omitempty"`
+	InventoryTruncated   bool                   `json:"inventory_truncated,omitempty"`
+	Trace                json.RawMessage        `json:"trace,omitempty"`
+	Frames               []diagnosticFrameInput `json:"frames,omitempty"`
+	BankIdentifyingWords []string               `json:"bank_identifying_words,omitempty"`
 }
 
 // diagnosticFieldRow is one redacted field entry in field-inventory.json.
@@ -63,30 +82,53 @@ type diagnosticFieldRow struct {
 	Options      int    `json:"options"`
 }
 
+type diagnosticFrameInventory struct {
+	FrameID            int                  `json:"frame_id"`
+	Portal             string               `json:"portal"`
+	Host               string               `json:"host"`
+	File               string               `json:"file"`
+	Fields             []diagnosticFieldRow `json:"fields"`
+	InventoryTotal     int                  `json:"inventory_total,omitempty"`
+	InventoryTruncated bool                 `json:"inventory_truncated,omitempty"`
+}
+
 type diagnosticInventoryFile struct {
-	Version    int                  `json:"version"`
-	CapturedAt string               `json:"captured_at"`
-	Portal     string               `json:"portal"`
-	Host       string               `json:"host"`
-	Fields     []diagnosticFieldRow `json:"fields"`
+	Version            int                        `json:"version"`
+	CapturedAt         string                     `json:"captured_at"`
+	Portal             string                     `json:"portal"`
+	Host               string                     `json:"host"`
+	Fields             []diagnosticFieldRow       `json:"fields"`
+	InventoryTotal     int                        `json:"inventory_total,omitempty"`
+	InventoryTruncated bool                       `json:"inventory_truncated,omitempty"`
+	Frames             []diagnosticFrameInventory `json:"frames,omitempty"`
 }
 
 type diagnosticTraceFile struct {
-	Version    int             `json:"version"`
-	CapturedAt string          `json:"captured_at"`
-	Portal     string          `json:"portal"`
-	Host       string          `json:"host"`
-	Trace      json.RawMessage `json:"trace"`
+	Version    int                        `json:"version"`
+	CapturedAt string                     `json:"captured_at"`
+	Portal     string                     `json:"portal"`
+	Host       string                     `json:"host"`
+	Trace      json.RawMessage            `json:"trace"`
+	Frames     map[string]json.RawMessage `json:"frames,omitempty"`
+}
+
+type diagnosticManifestFrame struct {
+	FrameID        int    `json:"frameId"`
+	Portal         string `json:"portal"`
+	Host           string `json:"host"`
+	File           string `json:"file"`
+	DOMFingerprint string `json:"domFingerprint"`
 }
 
 type diagnosticManifestEntry struct {
-	Portal         string `json:"portal"`
-	File           string `json:"file"`
-	Host           string `json:"host"`
-	CapturedAt     string `json:"capturedAt"`
-	SanitizedBy    string `json:"sanitizedBy"`
-	SourceKind     string `json:"sourceKind"`
-	DOMFingerprint string `json:"domFingerprint"`
+	Portal         string                    `json:"portal"`
+	File           string                    `json:"file"`
+	Host           string                    `json:"host"`
+	CapturedAt     string                    `json:"capturedAt"`
+	SanitizedBy    string                    `json:"sanitizedBy"`
+	SourceKind     string                    `json:"sourceKind"`
+	DOMFingerprint string                    `json:"domFingerprint"`
+	Frames         []diagnosticManifestFrame `json:"frames,omitempty"`
 }
 
 type diagnosticManifest struct {
@@ -94,20 +136,35 @@ type diagnosticManifest struct {
 	Fixtures []diagnosticManifestEntry `json:"fixtures"`
 }
 
+type supportDiagnosticFrame struct {
+	FrameID            int    `json:"frame_id"`
+	Portal             string `json:"portal"`
+	Host               string `json:"host"`
+	File               string `json:"file"`
+	DOMFingerprint     string `json:"dom_fingerprint"`
+	InventoryCount     int    `json:"inventory_count"`
+	InventoryTotal     int    `json:"inventory_total,omitempty"`
+	InventoryTruncated bool   `json:"inventory_truncated,omitempty"`
+	HasTrace           bool   `json:"has_trace"`
+}
+
 type supportDiagnosticSection struct {
-	Version        int    `json:"version"`
-	Portal         string `json:"portal"`
-	Host           string `json:"host"`
-	CapturedAt     string `json:"captured_at"`
-	DOMFingerprint string `json:"dom_fingerprint"`
-	FixtureFile    string `json:"fixture_file"`
-	InventoryFile  string `json:"inventory_file"`
-	TraceFile      string `json:"trace_file"`
-	ManifestFile   string `json:"manifest_file"`
-	InventoryCount int    `json:"inventory_count"`
-	HasTrace       bool   `json:"has_trace"`
-	JarvisScreened bool   `json:"jarvis_screened"`
-	BankWordsCount int    `json:"bank_words_count"`
+	Version            int                      `json:"version"`
+	Portal             string                   `json:"portal"`
+	Host               string                   `json:"host"`
+	CapturedAt         string                   `json:"captured_at"`
+	DOMFingerprint     string                   `json:"dom_fingerprint"`
+	FixtureFile        string                   `json:"fixture_file"`
+	InventoryFile      string                   `json:"inventory_file"`
+	TraceFile          string                   `json:"trace_file"`
+	ManifestFile       string                   `json:"manifest_file"`
+	InventoryCount     int                      `json:"inventory_count"`
+	InventoryTotal     int                      `json:"inventory_total,omitempty"`
+	InventoryTruncated bool                     `json:"inventory_truncated,omitempty"`
+	HasTrace           bool                     `json:"has_trace"`
+	Frames             []supportDiagnosticFrame `json:"frames,omitempty"`
+	JarvisScreened     bool                     `json:"jarvis_screened"`
+	BankWordsCount     int                      `json:"bank_words_count"`
 }
 
 type diagViolation struct {
@@ -136,6 +193,7 @@ type htmlAttr struct {
 var (
 	diagPortalRe = regexp.MustCompile(`^[a-z0-9_-]{1,32}$`)
 	diagHostRe   = regexp.MustCompile(`^[a-z0-9.-]{1,253}$`)
+	diagSlugRe   = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
 
 	diagCSRFNameRe = regexp.MustCompile(`(?i)(?:^|[_.\-\[])(csrf|xsrf|authenticity_token|_token|__requestverificationtoken|__viewstate|__eventvalidation|viewstate|samlrequest|relaystate|g-recaptcha-response|h-captcha-response|cf-turnstile-response|captcha|turnstile|nonce|signature|session_?id|jsessionid|phpsessid|li_at|jwt|bearer|auth_?token|access_?token|id_?token)(?:$|[_.\-\]])`)
 	diagPersonalRe = regexp.MustCompile(`(?i)(?:first|last|full|given|family|email|mail|phone|tel|mobile|cell|address|street|city|zip|postal|ssn|social|linkedin|github|portfolio|website|name)`)
@@ -582,8 +640,24 @@ func sanitizeDiagnosticHTML(rawHTML, portal, host, capturedAt string) (string, d
 			continue
 		}
 
-		// 2. Remove embedded JSON state containers.
-		if tagName == "template" || tagName == "pre" || tagName == "code" || tagName == "div" || tagName == "span" {
+		// 2. Preserve declarative open shadow DOM (<template shadowrootmode="open">),
+		// drop closed shadow templates, and remove embedded JSON state containers.
+		isOpenShadowTemplate := false
+		if tagName == "template" {
+			if modeAttr, ok := findHTMLAttr(attrs, "shadowrootmode"); ok {
+				mode := strings.ToLower(strings.TrimSpace(modeAttr.value))
+				if mode == "open" {
+					isOpenShadowTemplate = true
+				} else if mode == "closed" {
+					if _, closeEnd, ok := findMatchingCloseEnd(src, tagName, gt+1); ok {
+						stats.StateBlocksRemoved++
+						i = closeEnd
+						continue
+					}
+				}
+			}
+		}
+		if !isOpenShadowTemplate && (tagName == "template" || tagName == "pre" || tagName == "code" || tagName == "div" || tagName == "span") {
 			isState := false
 			if idAttr, ok := findHTMLAttr(attrs, "id"); ok && diagStateContainerIDRe.MatchString(strings.TrimSpace(idAttr.value)) {
 				isState = true
@@ -1127,8 +1201,14 @@ func (e *env) runDiagnosticSupportBundle(ctx context.Context, at time.Time, runs
 	if len(payload.Inventory) > maxDiagnosticInventoryRows {
 		return e.reply(asJSON, nil, fmt.Errorf("support bundle: diagnostic inventory exceeds %d rows", maxDiagnosticInventoryRows), nil)
 	}
+	if payload.InventoryTotal < 0 {
+		return e.reply(asJSON, nil, errors.New("support bundle: invalid diagnostic inventory_total"), nil)
+	}
 	if len(payload.Trace) > maxDiagnosticTraceBytes {
 		return e.reply(asJSON, nil, fmt.Errorf("support bundle: diagnostic trace exceeds %d bytes", maxDiagnosticTraceBytes), nil)
+	}
+	if len(payload.Frames) > maxDiagnosticFrames {
+		return e.reply(asJSON, nil, fmt.Errorf("support bundle: diagnostic frames exceed %d entries", maxDiagnosticFrames), nil)
 	}
 	if len(payload.BankIdentifyingWords) > maxDiagnosticBankWords {
 		return e.reply(asJSON, nil, fmt.Errorf("support bundle: bank identifying words exceed %d entries", maxDiagnosticBankWords), nil)
@@ -1159,7 +1239,48 @@ func (e *env) runDiagnosticSupportBundle(ctx context.Context, at time.Time, runs
 		capturedAt = at.Format(time.RFC3339)
 	}
 
-	// Sanitize HTML and run all violation + identifying-word checks (fail closed).
+	screenField := func(where, val string) error {
+		if val == "" {
+			return nil
+		}
+		if vs := scanTextSecretsAndPII(val); len(vs) > 0 {
+			return fmt.Errorf("diagnostic capture refused: %s contains [%s] %s", where, vs[0].Kind, vs[0].Detail)
+		}
+		if screener.hasIdentifying(val) {
+			return fmt.Errorf("diagnostic capture refused: %s contains identifying word(s)", where)
+		}
+		return nil
+	}
+
+	screenInventory := func(prefix string, rows []diagnosticFieldRow) error {
+		for idx, row := range rows {
+			if row.Cls != "standard" && (row.Label != "" || row.Name != "" || row.AutomationID != "" || row.Autocomplete != "") {
+				return fmt.Errorf("diagnostic capture refused: %s[%d] withheld class carries text", prefix, idx)
+			}
+			for _, s := range []string{row.Kind, row.Widget, row.Cls, row.Label, row.Name, row.AutomationID, row.Autocomplete} {
+				if err := screenField(prefix+"["+strconv.Itoa(idx)+"]", s); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+
+	screenTrace := func(where string, raw json.RawMessage) (bool, json.RawMessage, error) {
+		if len(raw) == 0 || strings.TrimSpace(string(raw)) == "null" {
+			return false, json.RawMessage("null"), nil
+		}
+		var parsed any
+		if err := json.Unmarshal(raw, &parsed); err != nil {
+			return false, nil, fmt.Errorf("diagnostic capture refused: invalid %s JSON: %w", where, err)
+		}
+		if err := screenJSONValueStrings(parsed, func(s string) error { return screenField(where, s) }); err != nil {
+			return false, nil, err
+		}
+		return true, raw, nil
+	}
+
+	// Sanitize top HTML and run all violation + identifying-word checks (fail closed).
 	sanitizedHTML, _ := sanitizeDiagnosticHTML(payload.HTML, portal, host, capturedAt)
 	if violations := scanDiagnosticViolations(sanitizedHTML); len(violations) > 0 {
 		parts := make([]string, 0, len(violations))
@@ -1177,42 +1298,129 @@ func (e *env) runDiagnosticSupportBundle(ctx context.Context, at time.Time, runs
 		return e.reply(asJSON, nil, errors.New("diagnostic capture refused: host or portal contains identifying word(s)"), nil)
 	}
 
-	screenField := func(where, val string) error {
-		if val == "" {
-			return nil
-		}
-		if vs := scanTextSecretsAndPII(val); len(vs) > 0 {
-			return fmt.Errorf("diagnostic capture refused: %s contains [%s] %s", where, vs[0].Kind, vs[0].Detail)
-		}
-		if screener.hasIdentifying(val) {
-			return fmt.Errorf("diagnostic capture refused: %s contains identifying word(s)", where)
-		}
-		return nil
+	if err := screenInventory("inventory", payload.Inventory); err != nil {
+		return e.reply(asJSON, nil, err, nil)
 	}
 
-	for idx, row := range payload.Inventory {
-		if row.Cls != "standard" && (row.Label != "" || row.Name != "" || row.AutomationID != "" || row.Autocomplete != "") {
-			return e.reply(asJSON, nil, fmt.Errorf("diagnostic capture refused: inventory[%d] withheld class carries text", idx), nil)
+	hasTrace, traceRaw, err := screenTrace("attempt trace", payload.Trace)
+	if err != nil {
+		return e.reply(asJSON, nil, err, nil)
+	}
+
+	// Sanitize and screen every subframe (fail closed).
+	totalHTMLBytes := len(payload.HTML)
+	seenFrameIDs := map[int]bool{}
+	var (
+		frameHTMLFiles = map[string][]byte{}
+		manifestFrames []diagnosticManifestFrame
+		sectionFrames  []supportDiagnosticFrame
+		invFrames      []diagnosticFrameInventory
+		traceFrames    map[string]json.RawMessage
+	)
+	for i, f := range payload.Frames {
+		if f.FrameID <= 0 {
+			return e.reply(asJSON, nil, fmt.Errorf("support bundle: frames[%d] requires positive frame_id", i), nil)
 		}
-		for _, s := range []string{row.Kind, row.Widget, row.Cls, row.Label, row.Name, row.AutomationID, row.Autocomplete} {
-			if err := screenField("inventory["+strconv.Itoa(idx)+"]", s); err != nil {
-				return e.reply(asJSON, nil, err, nil)
+		if seenFrameIDs[f.FrameID] {
+			return e.reply(asJSON, nil, fmt.Errorf("support bundle: duplicate frame_id %d", f.FrameID), nil)
+		}
+		seenFrameIDs[f.FrameID] = true
+		if len(f.HTML) == 0 || len(f.HTML) > maxDiagnosticHTMLBytes {
+			return e.reply(asJSON, nil, fmt.Errorf("support bundle: frames[%d] HTML must be 1..%d bytes", i, maxDiagnosticHTMLBytes), nil)
+		}
+		totalHTMLBytes += len(f.HTML)
+		if totalHTMLBytes > maxDiagnosticTotalHTMLBytes {
+			return e.reply(asJSON, nil, fmt.Errorf("support bundle: total diagnostic HTML exceeds %d bytes", maxDiagnosticTotalHTMLBytes), nil)
+		}
+		if len(f.Inventory) > maxDiagnosticInventoryRows {
+			return e.reply(asJSON, nil, fmt.Errorf("support bundle: frames[%d] inventory exceeds %d rows", i, maxDiagnosticInventoryRows), nil)
+		}
+		if f.InventoryTotal < 0 {
+			return e.reply(asJSON, nil, fmt.Errorf("support bundle: frames[%d] invalid inventory_total", i), nil)
+		}
+		if len(f.Trace) > maxDiagnosticTraceBytes {
+			return e.reply(asJSON, nil, fmt.Errorf("support bundle: frames[%d] trace exceeds %d bytes", i, maxDiagnosticTraceBytes), nil)
+		}
+		fPortal := strings.ToLower(strings.TrimSpace(f.Portal))
+		if fPortal == "" {
+			fPortal = "other"
+		}
+		if !diagPortalRe.MatchString(fPortal) {
+			return e.reply(asJSON, nil, fmt.Errorf("support bundle: frames[%d] invalid portal identifier", i), nil)
+		}
+		fHost := strings.ToLower(strings.TrimSpace(f.Host))
+		if !diagHostRe.MatchString(fHost) {
+			return e.reply(asJSON, nil, fmt.Errorf("support bundle: frames[%d] invalid host", i), nil)
+		}
+		if screener.hasIdentifying(fHost) || screener.hasIdentifying(fPortal) {
+			return e.reply(asJSON, nil, fmt.Errorf("diagnostic capture refused: frames[%d] host or portal contains identifying word(s)", i), nil)
+		}
+
+		sanitizedFrameHTML, _ := sanitizeDiagnosticHTML(f.HTML, fPortal, fHost, capturedAt)
+		if violations := scanDiagnosticViolations(sanitizedFrameHTML); len(violations) > 0 {
+			parts := make([]string, 0, len(violations))
+			for _, v := range violations {
+				parts = append(parts, fmt.Sprintf("[%s] %s", v.Kind, v.Detail))
 			}
+			return e.reply(asJSON, nil, fmt.Errorf("diagnostic capture refused: frames[%d] sanitized HTML failed validation (%d violation(s)): %s", i, len(violations), strings.Join(parts, "; ")), nil)
 		}
-	}
-
-	hasTrace := false
-	traceRaw := json.RawMessage("null")
-	if len(payload.Trace) > 0 && strings.TrimSpace(string(payload.Trace)) != "null" {
-		var parsed any
-		if err := json.Unmarshal(payload.Trace, &parsed); err != nil {
-			return e.reply(asJSON, nil, fmt.Errorf("diagnostic capture refused: invalid trace JSON: %w", err), nil)
+		if screener.hasIdentifying(html.UnescapeString(sanitizedFrameHTML)) {
+			return e.reply(asJSON, nil, fmt.Errorf("diagnostic capture refused: frames[%d] sanitized HTML still contains identifying word(s)", i), nil)
 		}
-		if err := screenJSONValueStrings(parsed, func(s string) error { return screenField("attempt trace", s) }); err != nil {
+		if err := screenInventory(fmt.Sprintf("frames[%d].inventory", i), f.Inventory); err != nil {
 			return e.reply(asJSON, nil, err, nil)
 		}
-		hasTrace = true
-		traceRaw = payload.Trace
+		fHasTrace, fTraceRaw, err := screenTrace(fmt.Sprintf("frames[%d] attempt trace", i), f.Trace)
+		if err != nil {
+			return e.reply(asJSON, nil, err, nil)
+		}
+
+		frameFile := fmt.Sprintf("frame-%d.html", f.FrameID)
+		frameFP := computeDiagnosticDOMFingerprint(sanitizedFrameHTML)
+		fInvTotal := f.InventoryTotal
+		if fInvTotal < len(f.Inventory) {
+			fInvTotal = len(f.Inventory)
+		}
+		fInvTrunc := f.InventoryTruncated || fInvTotal > len(f.Inventory)
+		fFields := f.Inventory
+		if fFields == nil {
+			fFields = []diagnosticFieldRow{}
+		}
+
+		frameHTMLFiles[frameFile] = []byte(sanitizedFrameHTML)
+		manifestFrames = append(manifestFrames, diagnosticManifestFrame{
+			FrameID:        f.FrameID,
+			Portal:         fPortal,
+			Host:           fHost,
+			File:           frameFile,
+			DOMFingerprint: frameFP,
+		})
+		sectionFrames = append(sectionFrames, supportDiagnosticFrame{
+			FrameID:            f.FrameID,
+			Portal:             fPortal,
+			Host:               fHost,
+			File:               frameFile,
+			DOMFingerprint:     frameFP,
+			InventoryCount:     len(f.Inventory),
+			InventoryTotal:     fInvTotal,
+			InventoryTruncated: fInvTrunc,
+			HasTrace:           fHasTrace,
+		})
+		invFrames = append(invFrames, diagnosticFrameInventory{
+			FrameID:            f.FrameID,
+			Portal:             fPortal,
+			Host:               fHost,
+			File:               frameFile,
+			Fields:             fFields,
+			InventoryTotal:     fInvTotal,
+			InventoryTruncated: fInvTrunc,
+		})
+		if fHasTrace {
+			if traceFrames == nil {
+				traceFrames = map[string]json.RawMessage{}
+			}
+			traceFrames[strconv.Itoa(f.FrameID)] = fTraceRaw
+		}
 	}
 
 	domFP := computeDiagnosticDOMFingerprint(sanitizedHTML)
@@ -1221,20 +1429,29 @@ func (e *env) runDiagnosticSupportBundle(ctx context.Context, at time.Time, runs
 		return e.reply(asJSON, nil, errors.New("diagnostic capture refused: support bundle could not screen identifying words"), nil)
 	}
 
+	invTotal := payload.InventoryTotal
+	if invTotal < len(payload.Inventory) {
+		invTotal = len(payload.Inventory)
+	}
+	invTrunc := payload.InventoryTruncated || invTotal > len(payload.Inventory)
+
 	bundle.DiagnosticCapture = &supportDiagnosticSection{
-		Version:        diagnosticCaptureVersion,
-		Portal:         portal,
-		Host:           host,
-		CapturedAt:     capturedAt,
-		DOMFingerprint: domFP,
-		FixtureFile:    "fixture.html",
-		InventoryFile:  "field-inventory.json",
-		TraceFile:      "attempt-trace.json",
-		ManifestFile:   "manifest.json",
-		InventoryCount: len(payload.Inventory),
-		HasTrace:       hasTrace,
-		JarvisScreened: screener.jarvisScreened,
-		BankWordsCount: screener.bankWordsCount,
+		Version:            diagnosticCaptureVersion,
+		Portal:             portal,
+		Host:               host,
+		CapturedAt:         capturedAt,
+		DOMFingerprint:     domFP,
+		FixtureFile:        "fixture.html",
+		InventoryFile:      "field-inventory.json",
+		TraceFile:          "attempt-trace.json",
+		ManifestFile:       "manifest.json",
+		InventoryCount:     len(payload.Inventory),
+		InventoryTotal:     invTotal,
+		InventoryTruncated: invTrunc,
+		HasTrace:           hasTrace,
+		Frames:             sectionFrames,
+		JarvisScreened:     screener.jarvisScreened,
+		BankWordsCount:     screener.bankWordsCount,
 	}
 
 	bundleJSON, err := json.MarshalIndent(bundle, "", "  ")
@@ -1244,11 +1461,14 @@ func (e *env) runDiagnosticSupportBundle(ctx context.Context, at time.Time, runs
 	bundleJSON = append(bundleJSON, '\n')
 
 	invFile := diagnosticInventoryFile{
-		Version:    diagnosticCaptureVersion,
-		CapturedAt: capturedAt,
-		Portal:     portal,
-		Host:       host,
-		Fields:     payload.Inventory,
+		Version:            diagnosticCaptureVersion,
+		CapturedAt:         capturedAt,
+		Portal:             portal,
+		Host:               host,
+		Fields:             payload.Inventory,
+		InventoryTotal:     invTotal,
+		InventoryTruncated: invTrunc,
+		Frames:             invFrames,
 	}
 	if invFile.Fields == nil {
 		invFile.Fields = []diagnosticFieldRow{}
@@ -1265,6 +1485,7 @@ func (e *env) runDiagnosticSupportBundle(ctx context.Context, at time.Time, runs
 		Portal:     portal,
 		Host:       host,
 		Trace:      traceRaw,
+		Frames:     traceFrames,
 	}
 	traceJSON, err := json.MarshalIndent(traceFile, "", "  ")
 	if err != nil {
@@ -1287,6 +1508,7 @@ func (e *env) runDiagnosticSupportBundle(ctx context.Context, at time.Time, runs
 				SanitizedBy:    "vani support bundle",
 				SourceKind:     "real_capture",
 				DOMFingerprint: domFP,
+				Frames:         manifestFrames,
 			},
 		},
 	}
@@ -1307,6 +1529,9 @@ func (e *env) runDiagnosticSupportBundle(ctx context.Context, at time.Time, runs
 		"attempt-trace.json":   traceJSON,
 		"fixture.html":         []byte(sanitizedHTML),
 		"manifest.json":        manifestJSON,
+	}
+	for name, data := range frameHTMLFiles {
+		files[name] = data
 	}
 	totalBytes, err := writeDiagnosticBundleDir(destDir, files)
 	if err != nil {
@@ -1363,4 +1588,499 @@ func writeDiagnosticBundleDir(destDir string, files map[string][]byte) (int, err
 	}
 	cleanup = false
 	return total, nil
+}
+
+type supportImportFixtureReply struct {
+	Version        int      `json:"version"`
+	Slug           string   `json:"slug"`
+	Portal         string   `json:"portal"`
+	Host           string   `json:"host"`
+	FixtureFile    string   `json:"fixture_file"`
+	FrameFiles     []string `json:"frame_files,omitempty"`
+	LabelsFile     string   `json:"labels_file"`
+	ManifestFile   string   `json:"manifest_file"`
+	DOMFingerprint string   `json:"dom_fingerprint"`
+	FieldsCount    int      `json:"fields_count"`
+	AbstainCount   int      `json:"abstain_count"`
+	Reminder       string   `json:"reminder"`
+}
+
+func isSafeBundleFilename(name string) bool {
+	if name == "" || name == "." || name == ".." {
+		return false
+	}
+	if strings.ContainsAny(name, `/\`) || strings.Contains(name, "..") {
+		return false
+	}
+	return filepath.Base(name) == name
+}
+
+func readRegularFileBounded(path string, maxBytes int64) ([]byte, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", filepath.Base(path))
+	}
+	if info.Size() > maxBytes {
+		return nil, fmt.Errorf("%s exceeds %d bytes", filepath.Base(path), maxBytes)
+	}
+	return os.ReadFile(path)
+}
+
+func writeFixtureFileAtomic(dest string, data []byte) error {
+	dir := filepath.Dir(dest)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".vani-fixture-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpName)
+		}
+	}()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(0o644); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, dest); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
+}
+
+// parseImportFixtureArgs allows `<bundle-dir>` to appear either before or after flags.
+func parseImportFixtureArgs(fs *flag.FlagSet, args []string) (string, error) {
+	var (
+		flagArgs   []string
+		positional []string
+	)
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			positional = append(positional, args[i+1:]...)
+			break
+		}
+		if strings.HasPrefix(a, "-") && a != "-" {
+			flagArgs = append(flagArgs, a)
+			name := strings.TrimLeft(a, "-")
+			if !strings.Contains(name, "=") {
+				if f := fs.Lookup(name); f != nil {
+					type boolFlagger interface{ IsBoolFlag() bool }
+					isBool := false
+					if bf, ok := f.Value.(boolFlagger); ok && bf.IsBoolFlag() {
+						isBool = true
+					}
+					if !isBool && i+1 < len(args) {
+						i++
+						flagArgs = append(flagArgs, args[i])
+					}
+				}
+			}
+			continue
+		}
+		positional = append(positional, a)
+	}
+	if err := fs.Parse(flagArgs); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return "", err
+		}
+		return "", usageError{err.Error()}
+	}
+	if len(positional) != 1 {
+		return "", usagef("support import-fixture: expected <bundle-dir> and --slug <name>")
+	}
+	return strings.TrimSpace(positional[0]), nil
+}
+
+func scaffoldFieldLabel(row diagnosticFieldRow) eval.FieldLabel {
+	if row.Cls != "standard" {
+		return eval.FieldLabel{
+			MatchName:     "",
+			MatchLabel:    "",
+			Category:      eval.CategoryAbstain,
+			Expected:      []string{},
+			Abstain:       true,
+			Personal:      false,
+			HeldOut:       false,
+			ExpectedStage: "abstain",
+		}
+	}
+	cat := eval.CategoryStandard
+	if row.Kind == "file" {
+		cat = eval.CategoryFileUpload
+	}
+	widget := ""
+	if row.Widget != "" && row.Widget != "native" {
+		widget = row.Widget
+	}
+	return eval.FieldLabel{
+		MatchName:     row.Name,
+		MatchLabel:    row.Label,
+		Category:      cat,
+		Widget:        widget,
+		Expected:      []string{},
+		Abstain:       false,
+		Personal:      false,
+		HeldOut:       false,
+		ExpectedStage: eval.StageDeterministic,
+	}
+}
+
+func upsertFixturesManifest(manifestPath string, newEntry diagnosticManifestEntry) error {
+	type manifestDoc struct {
+		Version  int               `json:"version"`
+		Fixtures []json.RawMessage `json:"fixtures"`
+		Gates    []json.RawMessage `json:"gates,omitempty"`
+	}
+	doc := manifestDoc{Version: 1}
+	if existing, err := os.ReadFile(manifestPath); err == nil {
+		if err := json.Unmarshal(existing, &doc); err != nil {
+			return fmt.Errorf("parse %s: %w", manifestPath, err)
+		}
+		if doc.Version == 0 {
+			doc.Version = 1
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+
+	encodedEntry, err := json.Marshal(newEntry)
+	if err != nil {
+		return err
+	}
+	replaced := false
+	for i, raw := range doc.Fixtures {
+		var probe struct {
+			File string `json:"file"`
+		}
+		if json.Unmarshal(raw, &probe) == nil && probe.File == newEntry.File {
+			doc.Fixtures[i] = encodedEntry
+			replaced = true
+			break
+		}
+	}
+	if !replaced {
+		doc.Fixtures = append(doc.Fixtures, encodedEntry)
+	}
+	out, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return err
+	}
+	out = append(out, '\n')
+	return writeFixtureFileAtomic(manifestPath, out)
+}
+
+func (e *env) cmdSupportImportFixture(args []string) error {
+	fs := e.newFlags("support import-fixture")
+	slugFlag := fs.String("slug", "", "fixture slug (e.g. workday-acme-2026-12)")
+	fixturesDirFlag := fs.String("fixtures-dir", filepath.Join("extension", "test", "fixtures"), "destination fixtures directory")
+	portalFlag := fs.String("portal", "", "optional portal identifier override")
+	bankWordsFlag := fs.String("bank-words", "", "optional newline-delimited bank identifying words file for extra screening")
+	asJSON := e.jsonFlag(fs, "one JSON object on stdout")
+
+	bundleDir, err := parseImportFixtureArgs(fs, args)
+	if err != nil {
+		return err
+	}
+	slug := strings.TrimSpace(*slugFlag)
+	if !diagSlugRe.MatchString(slug) {
+		return usagef("support import-fixture: --slug must match %s", diagSlugRe.String())
+	}
+	fixturesDir := strings.TrimSpace(*fixturesDirFlag)
+	if fixturesDir == "" {
+		return usagef("support import-fixture: --fixtures-dir must not be empty")
+	}
+
+	var bankWords []string
+	if bwPath := strings.TrimSpace(*bankWordsFlag); bwPath != "" {
+		rawBW, err := readRegularFileBounded(bwPath, 1024*1024)
+		if err != nil {
+			return e.reply(*asJSON, nil, fmt.Errorf("support import-fixture: read --bank-words: %w", err), nil)
+		}
+		for _, line := range strings.Split(string(rawBW), "\n") {
+			if s := strings.TrimSpace(line); s != "" {
+				bankWords = append(bankWords, s)
+			}
+		}
+		if len(bankWords) > maxDiagnosticBankWords {
+			return e.reply(*asJSON, nil, fmt.Errorf("support import-fixture: bank words exceed %d entries", maxDiagnosticBankWords), nil)
+		}
+	}
+
+	var cfg config.Config
+	_, cfgLoaded := e.collectSupportConfig(&cfg)
+	screener, err := e.loadDiagnosticScreener(context.Background(), cfg, cfgLoaded, bankWords)
+	if err != nil {
+		return e.reply(*asJSON, nil, err, nil)
+	}
+
+	manifestBytes, err := readRegularFileBounded(filepath.Join(bundleDir, "manifest.json"), 512*1024)
+	if err != nil {
+		return e.reply(*asJSON, nil, fmt.Errorf("support import-fixture: read bundle manifest.json: %w", err), nil)
+	}
+	var bundleManifest diagnosticManifest
+	if err := json.Unmarshal(manifestBytes, &bundleManifest); err != nil {
+		return e.reply(*asJSON, nil, fmt.Errorf("support import-fixture: invalid bundle manifest.json: %w", err), nil)
+	}
+	if len(bundleManifest.Fixtures) == 0 {
+		return e.reply(*asJSON, nil, errors.New("support import-fixture: bundle manifest.json has no fixtures"), nil)
+	}
+	srcEntry := bundleManifest.Fixtures[0]
+	if !isSafeBundleFilename(srcEntry.File) || !strings.HasSuffix(strings.ToLower(srcEntry.File), ".html") {
+		return e.reply(*asJSON, nil, errors.New("support import-fixture: invalid fixture filename in bundle manifest"), nil)
+	}
+
+	portal := strings.ToLower(strings.TrimSpace(*portalFlag))
+	if portal == "" {
+		portal = strings.ToLower(strings.TrimSpace(srcEntry.Portal))
+	}
+	if portal == "" {
+		portal = "other"
+	}
+	if !diagPortalRe.MatchString(portal) {
+		return e.reply(*asJSON, nil, errors.New("support import-fixture: invalid portal identifier"), nil)
+	}
+	host := strings.ToLower(strings.TrimSpace(srcEntry.Host))
+	if !diagHostRe.MatchString(host) {
+		return e.reply(*asJSON, nil, errors.New("support import-fixture: invalid host in bundle manifest"), nil)
+	}
+	if screener.hasIdentifying(host) || screener.hasIdentifying(portal) {
+		return e.reply(*asJSON, nil, errors.New("diagnostic capture refused: bundle host or portal contains identifying word(s)"), nil)
+	}
+
+	topHTMLBytes, err := readRegularFileBounded(filepath.Join(bundleDir, srcEntry.File), maxDiagnosticHTMLBytes)
+	if err != nil {
+		return e.reply(*asJSON, nil, fmt.Errorf("support import-fixture: read %s: %w", srcEntry.File, err), nil)
+	}
+	topHTML := string(topHTMLBytes)
+	if violations := scanDiagnosticViolations(topHTML); len(violations) > 0 {
+		parts := make([]string, 0, len(violations))
+		for _, v := range violations {
+			parts = append(parts, fmt.Sprintf("[%s] %s", v.Kind, v.Detail))
+		}
+		return e.reply(*asJSON, nil, fmt.Errorf("diagnostic capture refused: %s failed validation (%d violation(s)): %s", srcEntry.File, len(violations), strings.Join(parts, "; ")), nil)
+	}
+	if screener.hasIdentifying(html.UnescapeString(topHTML)) {
+		return e.reply(*asJSON, nil, fmt.Errorf("diagnostic capture refused: %s contains identifying word(s)", srcEntry.File), nil)
+	}
+
+	if len(srcEntry.Frames) > maxDiagnosticFrames {
+		return e.reply(*asJSON, nil, fmt.Errorf("support import-fixture: bundle has more than %d frames", maxDiagnosticFrames), nil)
+	}
+	type checkedFrame struct {
+		meta diagnosticManifestFrame
+		html []byte
+		dest string
+	}
+	var framesToWrite []checkedFrame
+	seenFrames := map[int]bool{}
+	for idx, fr := range srcEntry.Frames {
+		if fr.FrameID <= 0 || seenFrames[fr.FrameID] {
+			return e.reply(*asJSON, nil, fmt.Errorf("support import-fixture: invalid or duplicate frameId in bundle manifest[%d]", idx), nil)
+		}
+		seenFrames[fr.FrameID] = true
+		if !isSafeBundleFilename(fr.File) || !strings.HasSuffix(strings.ToLower(fr.File), ".html") {
+			return e.reply(*asJSON, nil, fmt.Errorf("support import-fixture: invalid frame filename in bundle manifest[%d]", idx), nil)
+		}
+		fPortal := strings.ToLower(strings.TrimSpace(fr.Portal))
+		if fPortal == "" {
+			fPortal = "other"
+		}
+		fHost := strings.ToLower(strings.TrimSpace(fr.Host))
+		if !diagPortalRe.MatchString(fPortal) || !diagHostRe.MatchString(fHost) {
+			return e.reply(*asJSON, nil, fmt.Errorf("support import-fixture: invalid frame portal/host in bundle manifest[%d]", idx), nil)
+		}
+		if screener.hasIdentifying(fHost) || screener.hasIdentifying(fPortal) {
+			return e.reply(*asJSON, nil, fmt.Errorf("diagnostic capture refused: frame %d host or portal contains identifying word(s)", fr.FrameID), nil)
+		}
+		frBytes, err := readRegularFileBounded(filepath.Join(bundleDir, fr.File), maxDiagnosticHTMLBytes)
+		if err != nil {
+			return e.reply(*asJSON, nil, fmt.Errorf("support import-fixture: read %s: %w", fr.File, err), nil)
+		}
+		frHTML := string(frBytes)
+		if violations := scanDiagnosticViolations(frHTML); len(violations) > 0 {
+			parts := make([]string, 0, len(violations))
+			for _, v := range violations {
+				parts = append(parts, fmt.Sprintf("[%s] %s", v.Kind, v.Detail))
+			}
+			return e.reply(*asJSON, nil, fmt.Errorf("diagnostic capture refused: %s failed validation (%d violation(s)): %s", fr.File, len(violations), strings.Join(parts, "; ")), nil)
+		}
+		if screener.hasIdentifying(html.UnescapeString(frHTML)) {
+			return e.reply(*asJSON, nil, fmt.Errorf("diagnostic capture refused: %s contains identifying word(s)", fr.File), nil)
+		}
+		destName := fmt.Sprintf("%s-frame-%d.html", slug, fr.FrameID)
+		framesToWrite = append(framesToWrite, checkedFrame{
+			meta: diagnosticManifestFrame{
+				FrameID:        fr.FrameID,
+				Portal:         fPortal,
+				Host:           fHost,
+				File:           destName,
+				DOMFingerprint: computeDiagnosticDOMFingerprint(frHTML),
+			},
+			html: frBytes,
+			dest: destName,
+		})
+	}
+
+	invBytes, err := readRegularFileBounded(filepath.Join(bundleDir, "field-inventory.json"), 2*1024*1024)
+	if err != nil {
+		return e.reply(*asJSON, nil, fmt.Errorf("support import-fixture: read field-inventory.json: %w", err), nil)
+	}
+	var inv diagnosticInventoryFile
+	if err := json.Unmarshal(invBytes, &inv); err != nil {
+		return e.reply(*asJSON, nil, fmt.Errorf("support import-fixture: invalid field-inventory.json: %w", err), nil)
+	}
+	if len(inv.Fields) > maxDiagnosticInventoryRows {
+		return e.reply(*asJSON, nil, fmt.Errorf("support import-fixture: field inventory exceeds %d rows", maxDiagnosticInventoryRows), nil)
+	}
+
+	screenInvRows := func(prefix string, rows []diagnosticFieldRow) error {
+		for idx, row := range rows {
+			if row.Cls != "standard" && (row.Label != "" || row.Name != "" || row.AutomationID != "" || row.Autocomplete != "") {
+				return fmt.Errorf("diagnostic capture refused: %s[%d] withheld class carries text", prefix, idx)
+			}
+			for _, s := range []string{row.Kind, row.Widget, row.Cls, row.Label, row.Name, row.AutomationID, row.Autocomplete} {
+				if s == "" {
+					continue
+				}
+				if vs := scanTextSecretsAndPII(s); len(vs) > 0 {
+					return fmt.Errorf("diagnostic capture refused: %s[%d] contains [%s] %s", prefix, idx, vs[0].Kind, vs[0].Detail)
+				}
+				if screener.hasIdentifying(s) {
+					return fmt.Errorf("diagnostic capture refused: %s[%d] contains identifying word(s)", prefix, idx)
+				}
+			}
+		}
+		return nil
+	}
+	if err := screenInvRows("inventory", inv.Fields); err != nil {
+		return e.reply(*asJSON, nil, err, nil)
+	}
+	for i, fi := range inv.Frames {
+		if len(fi.Fields) > maxDiagnosticInventoryRows {
+			return e.reply(*asJSON, nil, fmt.Errorf("support import-fixture: frame[%d] inventory exceeds %d rows", i, maxDiagnosticInventoryRows), nil)
+		}
+		if err := screenInvRows(fmt.Sprintf("frames[%d].inventory", i), fi.Fields); err != nil {
+			return e.reply(*asJSON, nil, err, nil)
+		}
+	}
+
+	// All fail-closed checks passed. Write HTML files, upsert manifest.json, and scaffold .labels.json.
+	topFileName := slug + ".html"
+	topDest := filepath.Join(fixturesDir, topFileName)
+	if err := writeFixtureFileAtomic(topDest, topHTMLBytes); err != nil {
+		return e.reply(*asJSON, nil, fmt.Errorf("support import-fixture: write %s: %w", topDest, err), nil)
+	}
+	var (
+		writtenFrames []string
+		manifestFrs   []diagnosticManifestFrame
+	)
+	for _, fr := range framesToWrite {
+		frDest := filepath.Join(fixturesDir, fr.dest)
+		if err := writeFixtureFileAtomic(frDest, fr.html); err != nil {
+			return e.reply(*asJSON, nil, fmt.Errorf("support import-fixture: write %s: %w", frDest, err), nil)
+		}
+		writtenFrames = append(writtenFrames, fr.dest)
+		manifestFrs = append(manifestFrs, fr.meta)
+	}
+
+	domFP := computeDiagnosticDOMFingerprint(topHTML)
+	capturedDate := strings.TrimSpace(srcEntry.CapturedAt)
+	if len(capturedDate) >= 10 {
+		capturedDate = capturedDate[:10]
+	}
+	if capturedDate == "" {
+		capturedDate = now().UTC().Format("2006-01-02")
+	}
+
+	manifestPath := filepath.Join(fixturesDir, "manifest.json")
+	newManifestEntry := diagnosticManifestEntry{
+		Portal:         portal,
+		File:           topFileName,
+		Host:           host,
+		CapturedAt:     capturedDate,
+		SanitizedBy:    "vani support import-fixture",
+		SourceKind:     "real_capture",
+		DOMFingerprint: domFP,
+		Frames:         manifestFrs,
+	}
+	if err := upsertFixturesManifest(manifestPath, newManifestEntry); err != nil {
+		return e.reply(*asJSON, nil, fmt.Errorf("support import-fixture: update manifest: %w", err), nil)
+	}
+
+	labels := make([]eval.FieldLabel, 0, len(inv.Fields))
+	abstainCount := 0
+	for _, row := range inv.Fields {
+		lbl := scaffoldFieldLabel(row)
+		if lbl.Abstain {
+			abstainCount++
+		}
+		labels = append(labels, lbl)
+	}
+	for _, fi := range inv.Frames {
+		for _, row := range fi.Fields {
+			lbl := scaffoldFieldLabel(row)
+			if lbl.Abstain {
+				abstainCount++
+			}
+			labels = append(labels, lbl)
+		}
+	}
+	gt := eval.GroundTruthFile{
+		Version: 1,
+		Portal:  portal,
+		Fixture: topFileName,
+		Host:    host,
+		Fields:  labels,
+	}
+	gtJSON, err := json.MarshalIndent(gt, "", "  ")
+	if err != nil {
+		return e.reply(*asJSON, nil, fmt.Errorf("support import-fixture: encode labels: %w", err), nil)
+	}
+	gtJSON = append(gtJSON, '\n')
+	labelsFileName := slug + ".labels.json"
+	labelsPath := filepath.Join(fixturesDir, labelsFileName)
+	if err := writeFixtureFileAtomic(labelsPath, gtJSON); err != nil {
+		return e.reply(*asJSON, nil, fmt.Errorf("support import-fixture: write %s: %w", labelsPath, err), nil)
+	}
+
+	reminder := fmt.Sprintf("Review all imported HTML text by hand and populate expected values in %s before committing fixtures.", labelsPath)
+	reply := supportImportFixtureReply{
+		Version:        1,
+		Slug:           slug,
+		Portal:         portal,
+		Host:           host,
+		FixtureFile:    topDest,
+		FrameFiles:     writtenFrames,
+		LabelsFile:     labelsPath,
+		ManifestFile:   manifestPath,
+		DOMFingerprint: domFP,
+		FieldsCount:    len(labels),
+		AbstainCount:   abstainCount,
+		Reminder:       reminder,
+	}
+	return e.reply(*asJSON, reply, nil, func() {
+		fmt.Fprintf(e.stdout, "imported fixture: %s (portal=%s host=%s domFingerprint=%s)\n", topDest, portal, host, domFP)
+		if len(writtenFrames) > 0 {
+			fmt.Fprintf(e.stdout, "subframes: %s\n", strings.Join(writtenFrames, ", "))
+		}
+		fmt.Fprintf(e.stdout, "labels scaffold: %s (%d fields, %d abstain)\n", labelsPath, len(labels), abstainCount)
+		fmt.Fprintf(e.stdout, "manifest updated: %s\n", manifestPath)
+		fmt.Fprintf(e.stdout, "REMINDER: %s\n", reminder)
+	})
 }

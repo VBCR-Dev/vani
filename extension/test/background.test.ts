@@ -1726,6 +1726,83 @@ describe("exportDiagnosticBundle", () => {
     }
   });
 
+  test("captures registered subframes alongside frame 0 and refuses disabled subframe host before touching DOM", async () => {
+    const topUrl = "https://careers.acme-corp.example/jobs/123";
+    const subHost = "job-boards.greenhouse.io";
+    const subUrl = `https://${subHost}/embed/job_app?token=456`;
+    tabsById = [{ id: 45, url: topUrl }];
+    tabSent.length = 0;
+    nativeSent.length = 0;
+    const chunksSeen: string[] = [];
+    let disabledSub = true;
+    nativeReply = msg => {
+      const op = (msg as { op?: string }).op;
+      if (op === "ping") return { ok: true, protocol: 1, rev: disabledSub ? 1 : 2 };
+      if (op === "get") {
+        return {
+          rev: disabledSub ? 1 : 2,
+          bank: { version: 1, answers: {}, settings: { captureSelfId: false, disabledHosts: disabledSub ? [subHost] : [] } },
+        };
+      }
+      if (op === "diagnosticBundleChunk") {
+        chunksSeen.push(String((msg as { chunk?: string }).chunk ?? ""));
+        return { ok: true };
+      }
+      if (op === "diagnosticBundleFinish") {
+        return { ok: true, dir: "/tmp/support-bundle-multiframe", files: ["support-bundle.json", "fixture.html", "frame-7.html"] };
+      }
+      return { ok: true };
+    };
+    tabReply = (_tabId, frameId) => {
+      if (frameId === 7) {
+        return {
+          version: 1,
+          portal: "greenhouse",
+          host: subHost,
+          captured_at: "2026-12-19T00:00:00Z",
+          html: "<!DOCTYPE html><html><body><form><label>Email</label><input name=\"email\"></form></body></html>",
+          inventory: [{ kind: "email", widget: "native", cls: "standard", label: "Email", name: "email", automationId: "", autocomplete: "email", required: true, options: 0 }],
+          inventory_total: 1,
+        };
+      }
+      return {
+        version: 1,
+        portal: "other",
+        host: "careers.acme-corp.example",
+        captured_at: "2026-12-19T00:00:00Z",
+        html: "<!DOCTYPE html><html><body><h1>Apply</h1></body></html>",
+        inventory: [],
+        inventory_total: 0,
+      };
+    };
+    try {
+      local = {};
+      await ask({ type: "resetHome" });
+      await ask({ type: "frameReady" }, { tab: { id: 45, url: topUrl }, frameId: 0, url: topUrl });
+      await ask({ type: "frameReady" }, { tab: { id: 45, url: topUrl }, frameId: 7, url: subUrl });
+
+      // When subframe host is disabled, export refuses before messaging any frame.
+      const refused = await ask({ type: "exportDiagnosticBundle", tabId: 45 });
+      expect(refused.replies[0]).toMatchObject({ code: "disabled" });
+      expect(tabSent).toEqual([]);
+
+      // When enabled, both frame 0 and registered subframe 7 are captured.
+      disabledSub = false;
+      const ok = await ask({ type: "exportDiagnosticBundle", tabId: 45 });
+      expect(ok.replies[0]).toMatchObject({ ok: true, dir: "/tmp/support-bundle-multiframe" });
+      const parsed = JSON.parse(chunksSeen.join("")) as { portal: string; frames?: Array<{ frame_id: number; host: string; portal: string; html: string; inventory: unknown[] }> };
+      expect(parsed.frames?.length).toBe(1);
+      expect(parsed.frames?.[0]?.frame_id).toBe(7);
+      expect(parsed.frames?.[0]?.host).toBe(subHost);
+      expect(parsed.frames?.[0]?.portal).toBe("greenhouse");
+      expect(parsed.frames?.[0]?.html).toContain('name="email"');
+    } finally {
+      nativeReply = undefined;
+      tabReply = () => undefined;
+      tabsById = [];
+    }
+  });
+
   test("scrubs active portal passwords and non-email usernames from html, inventory, and trace before chunking", async () => {
     const origin = "https://acme-secret.wd5.myworkdayjobs.com";
     const tabUrl = `${origin}/en-US/Careers/apply`;

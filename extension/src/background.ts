@@ -1,7 +1,7 @@
 // Background service worker: the single writer to the answer bank, and the
 // keyboard shortcut. It makes no network requests.
 import { createLock } from "./guards";
-import { chunkDiagnosticPayload } from "./diagcapture";
+import { MAX_DIAG_FRAMES, MAX_DIAG_PAYLOAD_BYTES, chunkDiagnosticPayload } from "./diagcapture";
 import { type Answer, type Bank, emptyBank, ownAnswer } from "./types";
 import { BASICS_HOST, type CaptureResult, MAX_OPTIONS, MAX_VALUE_CHARS, hostDisabled, hostInDisabledList, mergeCapture, mergeCaptureDelta, parseBank } from "./bank";
 import {
@@ -229,6 +229,30 @@ function scrubDiagnosticInventory(inventory: unknown[], secrets: SecretRedaction
     }
     return rec;
   });
+}
+
+/** One frame's diagnostic capture with active credential secrets redacted from its HTML, inventory and trace. */
+function scrubDiagnosticCapture(capture: Record<string, unknown>, secrets: SecretRedactionList): Record<string, unknown> {
+  const out = { ...capture };
+  if (!hasActiveSecrets(secrets)) return out;
+  if (typeof out.html === "string") out.html = redactSecrets(out.html, secrets);
+  if (Array.isArray(out.inventory)) out.inventory = scrubDiagnosticInventory(out.inventory, secrets);
+  if (typeof out.trace !== "object" || out.trace === null || Array.isArray(out.trace)) return out;
+  const validTrace = validateFillReport(out.trace);
+  if (validTrace !== null) {
+    out.trace = scrubFillReportSecrets(validTrace, secrets);
+    return out;
+  }
+  const tr = { ...(out.trace as Record<string, unknown>) };
+  if (Array.isArray(tr.rows)) tr.rows = scrubDiagnosticInventory(tr.rows, secrets);
+  if (typeof tr.error === "object" && tr.error !== null && !Array.isArray(tr.error)) {
+    const er = { ...(tr.error as Record<string, unknown>) };
+    if (typeof er.message === "string") er.message = redactSecrets(er.message, secrets);
+    if (Array.isArray(er.at)) er.at = er.at.filter(a => typeof a !== "string" || !holdsSecret(a, secrets));
+    tr.error = er;
+  }
+  out.trace = tr;
+  return out;
 }
 
 /**
@@ -2319,39 +2343,47 @@ async function handle(msg: ToBackground, ctx: SenderContext): Promise<unknown> {
       for (const p of pages) { try { const h = new URL(p).hostname.toLowerCase(); if (h) hosts.add(h); } catch { /* ignore */ } }
       for (const h of hosts) if (hostDisabled(snap.bank, h)) return { error: `Diagnostic capture is disabled for ${h}.`, code: "disabled" };
 
-      const cap = await toFrames<Record<string, unknown>>(
-        { type: "captureDiagnostic" },
-        { registered: id => frameRegistry.list(id), tabId: tab.id, frameId: 0, timeoutMs: 10_000 },
+      const regIds = await frameRegistry.list(tab.id).catch(() => [] as number[]);
+      const frameIds = [...new Set([0, ...regIds])].sort((a, b) => a - b);
+      const cap = await fanOut<Record<string, unknown>>(
+        frameIds,
+        frameId => chrome.tabs.sendMessage(tab.id!, { type: "captureDiagnostic" }, { frameId }),
+        ACCEPT.captureDiagnostic as (r: unknown) => r is Record<string, unknown>,
+        10_000,
       );
-      const ans = cap.answered[0]?.reply;
+      const topEntry = cap.answered.find(a => a.frameId === 0);
+      const ans = topEntry?.reply;
       if (!ans || typeof ans.html !== "string" || !Array.isArray(ans.inventory)) {
-        return { error: (typeof ans?.error === "string" && ans.error) || cap.failed[0]?.error || "Could not capture page.", code: "capture" };
+        return { error: (typeof ans?.error === "string" && ans.error) || cap.failed.find(f => f.frameId === 0)?.error || cap.failed[0]?.error || "Could not capture page.", code: "capture" };
       }
+      for (const a of cap.answered) {
+        const fh = typeof a.reply.host === "string" ? a.reply.host.toLowerCase() : "";
+        if (fh && hostDisabled(snap.bank, fh)) return { error: `Diagnostic capture is disabled for ${fh}.`, code: "disabled" };
+      }
+      // A login can belong to an embedded frame's origin (a Workday frame in a careers page), so read each one's.
+      for (const p of pages.slice(0, MAX_DIAG_FRAMES)) await credentials.hydrateActiveSecrets(originOfUrl(p));
       const activeSecrets = credentialSecrets(await credentials.hydrateActiveSecrets(originOfUrl(tab.url)));
-      let payload: Record<string, unknown> = ans;
-      if (hasActiveSecrets(activeSecrets)) {
-        payload = {
-          ...ans,
-          html: redactSecrets(ans.html, activeSecrets),
-          inventory: scrubDiagnosticInventory(ans.inventory, activeSecrets),
-        };
-        if (typeof ans.trace === "object" && ans.trace !== null && !Array.isArray(ans.trace)) {
-          const validTrace = validateFillReport(ans.trace);
-          if (validTrace !== null) {
-            payload.trace = scrubFillReportSecrets(validTrace, activeSecrets);
-          } else {
-            const tr = { ...(ans.trace as Record<string, unknown>) };
-            if (Array.isArray(tr.rows)) tr.rows = scrubDiagnosticInventory(tr.rows, activeSecrets);
-            if (typeof tr.error === "object" && tr.error !== null && !Array.isArray(tr.error)) {
-              const er = { ...(tr.error as Record<string, unknown>) };
-              if (typeof er.message === "string") er.message = redactSecrets(er.message, activeSecrets);
-              if (Array.isArray(er.at)) er.at = er.at.filter(a => typeof a !== "string" || !holdsSecret(a, activeSecrets));
-              tr.error = er;
-            }
-            payload.trace = tr;
-          }
-        }
+      const payload = scrubDiagnosticCapture(ans, activeSecrets);
+      const enc = new TextEncoder();
+      const subframes: Array<Record<string, unknown>> = [];
+      for (const a of cap.answered) {
+        if (a.frameId === 0 || subframes.length >= MAX_DIAG_FRAMES) continue;
+        const r = a.reply;
+        if (typeof r.html !== "string" || !r.html.trim() || !Array.isArray(r.inventory)) continue;
+        const entry = scrubDiagnosticCapture({
+          frame_id: a.frameId,
+          host: typeof r.host === "string" ? r.host : "",
+          portal: typeof r.portal === "string" ? r.portal : "other",
+          html: r.html,
+          inventory: r.inventory,
+          ...(typeof r.inventory_total === "number" ? { inventory_total: r.inventory_total } : {}),
+          ...(r.inventory_truncated === true ? { inventory_truncated: true } : {}),
+          ...(r.trace ? { trace: r.trace } : {}),
+        }, activeSecrets);
+        const candidate = { ...payload, frames: [...subframes, entry] };
+        if (enc.encode(JSON.stringify(candidate)).byteLength <= MAX_DIAG_PAYLOAD_BYTES) subframes.push(entry);
       }
+      if (subframes.length > 0) payload.frames = subframes;
       let chunks: string[];
       try { chunks = chunkDiagnosticPayload(JSON.stringify(payload)); } catch (e) {
         return { error: e instanceof Error ? e.message : String(e), code: "too_large" };

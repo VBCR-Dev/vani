@@ -3,11 +3,14 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   DIAG_CHUNK_BYTES,
+  MAX_DIAG_INVENTORY_ROWS,
   MAX_DIAG_PAYLOAD_BYTES,
   buildFieldInventory,
   chunkDiagnosticPayload,
   prestripDocument,
 } from "../src/diagcapture";
+import { classify } from "../src/classify";
+import type { FieldInfo } from "../src/types";
 
 interface MockAttr { name: string; value: string }
 
@@ -62,6 +65,7 @@ class MockEl extends MockNode {
   defaultChecked = false;
   selected = false;
   defaultSelected = false;
+  shadowRoot: { mode: "open" | "closed"; childNodes: MockNode[] } | null = null;
   ownerDocument: { createTreeWalker(root: MockNode, what: number): { nextNode(): MockNode | null } } | null = null;
 
   constructor(tag: string, attrs: Record<string, string> = {}, children: MockNode[] = []) {
@@ -215,6 +219,71 @@ describe("prestripDocument", () => {
     expect(stripped).toContain('data-automation-id="selectedItemList"');
     expect(stripped).toContain("Master of Science");
   });
+
+  test("serializes open shadow DOM as declarative shadowrootmode=open, strips inside shadow roots, and skips closed shadow roots and non-shadow templates", () => {
+    const shadowInput = new MockEl("input", {
+      id: "sh-first",
+      name: "firstName",
+      value: "ShadowApplicant",
+      "aria-valuenow": "42",
+      "aria-valuetext": "FortyTwo",
+      onclick: "evilShadow()",
+    });
+    const shadowBtn = new MockEl("button", { "aria-haspopup": "listbox", "data-automation-id": "shCountry" }, [
+      new MockNode(3, "Selected Shadow Country"),
+    ]);
+    const shadowOpt = new MockEl("div", { role: "option", "aria-selected": "true" }, [
+      new MockNode(3, "Private Chosen Option"),
+    ]);
+    const shadowScript = new MockEl("script", {}, [new MockNode(3, "window.shadowLeak = 1;")]);
+    const shadowNonShadowTpl = new MockEl("template", { id: "unused-tpl" }, [new MockNode(3, "HIDDEN_TEMPLATE")]);
+    const shadowForm = new MockEl("form", {}, [
+      new MockEl("label", { for: "sh-first" }, [new MockNode(3, "Shadow First Name")]),
+      shadowInput,
+      shadowBtn,
+      shadowOpt,
+      shadowScript,
+      shadowNonShadowTpl,
+    ]);
+    const openHost = new MockEl("div", { id: "shadow-host" });
+    openHost.shadowRoot = { mode: "open", childNodes: [shadowForm] };
+
+    const closedHost = new MockEl("div", { id: "closed-host" });
+    closedHost.shadowRoot = {
+      mode: "closed",
+      childNodes: [new MockEl("input", { id: "closed-secret", value: "CLOSED_SECRET" })],
+    };
+
+    const nonShadowTpl = new MockEl("template", { id: "top-tpl" }, [new MockNode(3, "TOP_NON_SHADOW_TEMPLATE")]);
+    const doc = makeDoc(new MockEl("html", {}, [new MockEl("body", {}, [openHost, closedHost, nonShadowTpl])]));
+
+    const stripped = prestripDocument(doc);
+
+    // Open shadow root is emitted as declarative shadow DOM.
+    expect(stripped).toContain('<template shadowrootmode="open">');
+    expect(stripped).toContain("Shadow First Name");
+    expect(stripped).toContain('id="sh-first"');
+    expect(stripped).toContain('data-automation-id="shCountry"');
+
+    // Sensitive values, ARIA states, scripts, and choice text inside shadow DOM are stripped.
+    expect(stripped).not.toContain("ShadowApplicant");
+    expect(stripped).not.toContain("aria-valuenow");
+    expect(stripped).not.toContain("aria-valuetext");
+    expect(stripped).not.toContain("aria-selected");
+    expect(stripped).not.toContain("evilShadow");
+    expect(stripped).not.toContain("Selected Shadow Country");
+    expect(stripped).not.toContain("Private Chosen Option");
+    expect(stripped).not.toContain("shadowLeak");
+    expect(stripped).not.toContain("HIDDEN_TEMPLATE");
+    expect(stripped).not.toContain("TOP_NON_SHADOW_TEMPLATE");
+
+    // Closed shadow root is untouched and never serialized.
+    expect(stripped).not.toContain("closed-secret");
+    expect(stripped).not.toContain("CLOSED_SECRET");
+
+    // Live shadow DOM is untouched.
+    expect(shadowInput.value).toBe("ShadowApplicant");
+  });
 });
 
 describe("buildFieldInventory", () => {
@@ -273,6 +342,129 @@ describe("buildFieldInventory", () => {
         options: 2,
       },
     ]);
+  });
+
+  test("clears label, name, automationId, and autocomplete for self_id and secret rows while preserving metadata", () => {
+    const rows = buildFieldInventory(
+      [
+        {
+          info: {
+            kind: "select",
+            label: "Gender Identity (Voluntary EEO)",
+            name: "eeo_gender",
+            automationId: "genderSelect",
+            autocomplete: "sex",
+            options: ["Female", "Male", "Decline"],
+            required: false,
+          },
+          widget: "workday-listbox",
+        },
+        {
+          info: {
+            kind: "password",
+            label: "Create Account Password",
+            name: "new_password",
+            automationId: "passwordInput",
+            autocomplete: "new-password",
+            options: [],
+            required: true,
+          },
+          widget: "native",
+        },
+        {
+          info: {
+            kind: "text",
+            label: "Social Security Number",
+            name: "ssn_field",
+            automationId: "ssnBox",
+            autocomplete: "off",
+            options: [],
+            required: false,
+          },
+          widget: "native",
+        },
+        {
+          info: {
+            kind: "text",
+            label: "First Name",
+            name: "firstName",
+            automationId: "firstNameInput",
+            autocomplete: "given-name",
+            options: [],
+            required: true,
+          },
+          widget: "native",
+        },
+      ],
+      info => classify(info as FieldInfo),
+    );
+
+    expect(rows).toEqual([
+      {
+        kind: "select",
+        widget: "workday-listbox",
+        cls: "self_id",
+        label: "",
+        name: "",
+        automationId: "",
+        autocomplete: "",
+        required: false,
+        options: 3,
+      },
+      {
+        kind: "password",
+        widget: "native",
+        cls: "secret",
+        label: "",
+        name: "",
+        automationId: "",
+        autocomplete: "",
+        required: true,
+        options: 0,
+      },
+      {
+        kind: "text",
+        widget: "native",
+        cls: "secret",
+        label: "",
+        name: "",
+        automationId: "",
+        autocomplete: "",
+        required: false,
+        options: 0,
+      },
+      {
+        kind: "text",
+        widget: "native",
+        cls: "standard",
+        label: "First Name",
+        name: "firstName",
+        automationId: "firstNameInput",
+        autocomplete: "given-name",
+        required: true,
+        options: 0,
+      },
+    ]);
+  });
+
+  test("truncates inventories exceeding MAX_DIAG_INVENTORY_ROWS (200)", () => {
+    const refs = Array.from({ length: MAX_DIAG_INVENTORY_ROWS + 35 }, (_, idx) => ({
+      info: {
+        kind: "text",
+        label: `Field ${idx + 1}`,
+        name: `field_${idx + 1}`,
+        automationId: "",
+        autocomplete: "",
+        options: [],
+        required: false,
+      },
+      widget: "native",
+    }));
+    const rows = buildFieldInventory(refs, () => "standard");
+    expect(MAX_DIAG_INVENTORY_ROWS).toBe(200);
+    expect(rows.length).toBe(MAX_DIAG_INVENTORY_ROWS);
+    expect(rows[0]?.name).toBe("field_1");
+    expect(rows[MAX_DIAG_INVENTORY_ROWS - 1]?.name).toBe(`field_${MAX_DIAG_INVENTORY_ROWS}`);
   });
 });
 

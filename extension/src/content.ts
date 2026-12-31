@@ -40,7 +40,7 @@ import type { AttachResumeReply, CaptureReply, DraftResponse, FillReply, ScanRep
 import { DEFAULT_STEP_WAIT_MS, flowHaltMessage, type MultiStepFlowRecord } from "./multistep";
 import { createStepDomHintWatcher, evaluatePageStep, hasDeterministicAdvanceControl, scanAdvanceControls } from "./stepgate";
 import { FILL_BUSY, contentListener, fillClaimHeld, fillInvokedByHolder } from "./frames";
-import { type DiagnosticCapturePayload, buildFieldInventory, prestripDocument } from "./diagcapture";
+import { type DiagnosticCapturePayload, MAX_DIAG_INVENTORY_ROWS, buildFieldInventory, prestripDocument } from "./diagcapture";
 import { FILLING, NO_FIELDS_TEXT, type OwnFill, createFillPhase, createPanelFill, ownOf, replyOf, stillFilling, totalsOf, totalsText } from "./fillpanel";
 import { unreadSite } from "./jobsites";
 import { getLinkedInDetailReader, isLinkedInJobPage } from "./linkedin-host";
@@ -3901,13 +3901,16 @@ if (!window.__vaniApply && !coveredByParent()) {
     captureDiagnostic: (): DiagnosticCapturePayload => {
       const s = scanForm(document);
       const trace = lastFillReport && lastFillReport.href === location.href ? lastFillReport.report : undefined;
+      const inventory = buildFieldInventory(s.refs, info => classify(info as FieldInfo));
       return {
         version: 1,
         portal: portalId(),
         host: location.hostname.toLowerCase(),
         captured_at: new Date().toISOString(),
         html: prestripDocument(document),
-        inventory: buildFieldInventory(s.refs, info => classify(info as FieldInfo)),
+        inventory,
+        inventory_total: s.refs.length,
+        ...(s.refs.length > MAX_DIAG_INVENTORY_ROWS ? { inventory_truncated: true } : {}),
         ...(trace ? { trace } : {}),
       };
     },
