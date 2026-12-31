@@ -1,23 +1,31 @@
 //! The open Resume Studio windows, so quitting can ask once about edits that were not fitted. A window's own close
 //! button asks for itself (`Window::on_window_should_close`); quitting does not close windows one by one, so without
-//! this the edits would go without a word.
+//! this the edits would go without a word. Edits that are kept on disk (`ResumeDraftStore`) are not lost by quitting, so
+//! it asks only about the rest.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui_kit::{App, Global, Window, WindowId};
 use vani_kit::resume_versions::{ResumeQuitPrompt, quit_prompt};
 
-/// The job's name when its window holds unsaved edits; nothing when it holds none, or is gone.
+use crate::model_work::{Completion, run_app};
+
+/// The job's name when quitting would lose its window's edits; nothing when it holds none, or is gone.
 type Unsaved = Rc<dyn Fn(&App) -> Option<String>>;
 /// Whether the window may close now. When not, it asks for itself.
 type Guard = Rc<dyn Fn(&mut App) -> bool>;
+/// Has the window write its edits to disk, and ends once it did or could not.
+type Keep = Rc<dyn Fn(&mut App) -> Completion<()>>;
 
 #[derive(Default)]
 pub struct StudioWindows {
     editors: BTreeMap<String, Unsaved>,
     /// By the posting's key, for a Close command, which does not go through the window's close button.
     guards: BTreeMap<String, (WindowId, Guard)>,
+    keeps: BTreeMap<String, Keep>,
 }
 
 impl Global for StudioWindows {}
@@ -34,6 +42,45 @@ impl StudioWindows {
         let this = cx.default_global::<Self>();
         this.editors.remove(key);
         this.guards.remove(key);
+        this.keeps.remove(key);
+    }
+
+    /// Calls `keep` before the app quits.
+    pub fn keep(key: &str, keep: impl Fn(&mut App) -> Completion<()> + 'static, cx: &mut App) {
+        cx.default_global::<Self>()
+            .keeps
+            .insert(key.to_owned(), Rc::new(keep));
+    }
+
+    /// A window may still be writing or removing its draft.
+    pub fn keeps_any(cx: &mut App) -> bool {
+        !cx.default_global::<Self>().keeps.is_empty()
+    }
+
+    /// Has every window keep its edits, for at most `timeout`. What is not kept then is in `dirty_jobs`.
+    pub fn keep_all(timeout: Duration, cx: &mut App) -> Completion<()> {
+        let keeps: Vec<Keep> = cx
+            .default_global::<Self>()
+            .keeps
+            .values()
+            .cloned()
+            .collect();
+        let deadline = cx.background_executor().now() + timeout;
+        let left = Rc::new(Cell::new(keeps.len()));
+        for keep in keeps {
+            let (kept, left) = (keep(cx), Rc::clone(&left));
+            drop(run_app(cx, async move |_| {
+                kept.await;
+                left.update(|n| n - 1);
+            }));
+        }
+        run_app(cx, async move |cx| {
+            while left.get() > 0 && cx.background_executor().now() < deadline {
+                cx.background_executor()
+                    .timer(Duration::from_millis(10))
+                    .await;
+            }
+        })
     }
 
     /// Asks `may_close` before a Close command closes this window.
@@ -62,7 +109,7 @@ impl StudioWindows {
         guard.is_none_or(|may_close| may_close(cx))
     }
 
-    /// The jobs whose Studio windows hold unsaved edits, in a stable order.
+    /// The jobs whose Studio windows hold edits that quitting would lose, in a stable order.
     pub fn dirty_jobs(cx: &App) -> Vec<String> {
         let Some(this) = cx.try_global::<Self>() else {
             return Vec::new();

@@ -10,6 +10,7 @@ use gpui_kit::{AnyWindowHandle, App, AppContext as _, Context, Entity, TestAppCo
 use serde_json::{Value, json};
 use vani_kit::bank_store::BankStore;
 use vani_kit::jobs::Job;
+use vani_kit::resume_draft_store::ResumeDraftStore;
 use vani_kit::resume_edit::ResumeDraftPlace;
 use vani_kit::resume_studio::{ResumeFailure, ResumeStudioClient, ResumeStudioClientTimeouts};
 
@@ -27,7 +28,7 @@ for a in "$@"; do case "$a" in v[0-9]*) v="$a" ;; esac; done
 case "$3" in
 show)
     f="$d/show-$v.json"; [ -n "$v" ] && [ -f "$f" ] || f="$d/show.json"
-    cat "$f"; [ -f "$d/show.fail" ] && exit 1; exit 0 ;;
+    cat "$f"; [ -f "$d/show.fail" ] && exit 1; [ -f "$d/show-$v.fail" ] && exit 1; exit 0 ;;
 use) cat "$d/use.json"; exit 0 ;;
 revalidate) cat "$d/revalidate.json"; exit 0 ;;
 render)
@@ -295,6 +296,30 @@ impl Rig {
             "notes": ["layout not measured"], "keywords": ["kubernetes"],
             "bullets": [{"id": "j1", "text_hash": "111111111111"}]});
         self.f.write("preview.json", &reply);
+    }
+
+    /// Another window for the same job, the first gone without a word, as after a crash.
+    pub fn reopen(&mut self) {
+        let resume = self.resume.clone();
+        self.e = self
+            .cx
+            .new(|_| ResumeStudioEditor::new(A, resume, Some(job())));
+    }
+
+    pub fn drafts(&self) -> ResumeDraftStore {
+        ResumeDraftStore::beside(self._bank.path())
+    }
+
+    /// Has every write of a draft fail, until `path` is deleted.
+    pub fn block_drafts(&self) -> PathBuf {
+        let folder = self.drafts().path(A).parent().unwrap().to_owned();
+        std::fs::write(&folder, "in the way").unwrap();
+        folder
+    }
+
+    /// Until the draft file holds what the window does.
+    pub async fn kept(&mut self) {
+        self.until("the draft file", |e, _| e.is_kept()).await;
     }
 
     pub fn preview_file(&self, body: &str) -> PathBuf {

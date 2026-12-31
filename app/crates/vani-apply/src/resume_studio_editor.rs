@@ -6,7 +6,8 @@
 //! `ResumeStudioModel`, the one owner of those two steps (one step at a time app-wide, vani's build lock).
 //!
 //! The draft is never lost to a step: a failed Preview or Fit leaves it as it was, a reload that would
-//! replace it (a version switch, a reset, a close) asks first (`pending`).
+//! replace it (a version switch, a reset, a close) asks first (`pending`). Nor is it lost with the app: every change
+//! goes to the job's file (`ResumeDraftStore`) at once, and the next window for the job starts from it.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -18,6 +19,7 @@ use vani_kit::demo_mode;
 use vani_kit::jobs::Job;
 use vani_kit::resume_binding;
 use vani_kit::resume_card::{self, ResumeSummary, ResumeUseAction};
+use vani_kit::resume_draft_store::{ResumeDraftStore, ResumeSavedDraft};
 use vani_kit::resume_edit::{
     self, ResumeDraft, ResumeDraftIssue, ResumeDraftIssueTarget, ResumeDraftPlace,
     ResumeOverrideField, ResumePool, ResumePoolBullet, ResumePoolEntry,
@@ -38,7 +40,7 @@ use vani_kit::resume_versions::{
 use vani_kit::user_facing_error;
 use vani_kit::vani_process::CancelFlag;
 
-use crate::model_work::{Completion, blocking, run};
+use crate::model_work::{Completion, Ending, blocking, run};
 use crate::resume_studio_model::{
     ResumeStudioModel, ResumeStudioModelConfirmationHost as ConfirmationHost,
     ResumeStudioModelPhase as Phase,
@@ -182,6 +184,19 @@ pub struct ResumeStudioEditor {
     preview_error: Option<String>,
     pending: Option<ResumeStudioEditorPending>,
     close_approved: bool,
+    /// The draft file was looked for: before that it is not this window's to replace.
+    draft_read: bool,
+    /// The draft a fit saved as a version, until the window shows that version.
+    fitted: Option<ResumeDraft>,
+    /// What the draft file holds, as far as this window knows.
+    kept: Option<ResumeSavedDraft>,
+    /// Why the draft file does not hold the draft, after the last try.
+    keep_failure: Option<String>,
+    /// Why the edits of an earlier window could not be had back.
+    draft_lost: Option<String>,
+    /// A write of the draft file runs, and who waits for it to hold the draft.
+    keeping: bool,
+    keep_waiting: Vec<Ending<()>>,
 
     // The right pane's three views, the comparison, the coverage and the hand-off, and the redraft form.
     right_pane: ResumeStudioEditorRightPane,
@@ -231,6 +246,13 @@ impl ResumeStudioEditor {
             preview_error: None,
             pending: None,
             close_approved: false,
+            draft_read: false,
+            fitted: None,
+            kept: None,
+            keep_failure: None,
+            draft_lost: None,
+            keeping: false,
+            keep_waiting: Vec::new(),
             right_pane: ResumeStudioEditorRightPane::Page,
             comparison: None,
             versions_note: None,
@@ -426,9 +448,9 @@ impl ResumeStudioEditor {
         (!name.is_empty()).then(|| name.join(", "))
     }
 
-    /// The job's name when this window holds unsaved edits, for the question at quitting.
+    /// The job's name when quitting would lose this window's edits, for the question at quitting.
     pub fn unsaved_job(&self, cx: &App) -> Option<String> {
-        self.is_dirty().then(|| {
+        (self.is_unsaved() && !self.is_kept()).then(|| {
             let unlisted = || {
                 format!(
                     "a job that is not in the Jobs list ({})",
@@ -484,6 +506,16 @@ impl ResumeStudioEditor {
                 .map(|e| words::clipped(e, CLIP))
         };
         let mut out = Vec::new();
+        if let Some(e) = said(&self.keep_failure).filter(|_| self.is_unsaved()) {
+            out.push(format!(
+                "Your edits could not be kept on this computer ({e}). Fit them before you close the app."
+            ));
+        }
+        if let Some(e) = said(&self.draft_lost) {
+            out.push(format!(
+                "Your unsaved edits from last time could not be read ({e})."
+            ));
+        }
         if let Some(e) = said(&shown.versions_error) {
             out.push(format!(
                 "Not every saved version could be read ({e}). The list may be incomplete."
@@ -568,6 +600,12 @@ impl ResumeStudioEditor {
 
     pub fn is_dirty(&self) -> bool {
         self.draft.is_some() && self.draft != self.seed
+    }
+
+    /// The draft has edits that no version holds. After a fit the window could not reload, the draft still differs
+    /// from the version shown, but it is saved.
+    pub fn is_unsaved(&self) -> bool {
+        self.is_dirty() && self.draft != self.fitted
     }
 
     pub fn is_fitting(&self) -> bool {
@@ -687,7 +725,72 @@ impl ResumeStudioEditor {
         let refusal = body(draft, pool);
         self.remote_issues.clear();
         self.edit_note = refusal.clone();
+        drop(self.keep_draft(cx));
         refusal
+    }
+
+    // MARK: The draft file
+
+    /// What the draft file should hold: nothing without unsaved edits.
+    fn to_keep(&self) -> Option<ResumeSavedDraft> {
+        let draft = self.draft.as_ref().filter(|_| self.is_unsaved())?;
+        Some(ResumeSavedDraft {
+            from: self.shown_version,
+            draft: draft.clone(),
+        })
+    }
+
+    /// The draft file holds the draft (or is gone, with nothing unsaved).
+    pub fn is_kept(&self) -> bool {
+        self.keep_failure.is_none()
+            && match &self.kept {
+                Some(kept) => {
+                    self.is_unsaved()
+                        && kept.from == self.shown_version
+                        && Some(&kept.draft) == self.draft.as_ref()
+                }
+                None => !self.is_unsaved(),
+            }
+    }
+
+    /// Brings the draft file up to the draft, one write at a time: what changes during a write goes into the next.
+    /// Done when the file holds the draft or a try failed (`is_kept`).
+    pub fn keep_draft(&mut self, cx: &mut Context<Self>) -> Completion<()> {
+        let store = self.resume.read(cx).drafts(cx).filter(|_| self.draft_read);
+        let Some(store) = store.filter(|_| self.keeping || !self.is_kept()) else {
+            return Completion::ready(());
+        };
+        let (done, end) = Completion::pending();
+        self.keep_waiting.push(end);
+        if !std::mem::replace(&mut self.keeping, true) {
+            let key = self.key.clone();
+            drop(run(cx, async move |this, cx| {
+                write_drafts(&this, &store, &key, cx).await
+            }));
+        }
+        done
+    }
+
+    /// Goes on from the edits an earlier window left.
+    fn restore(&mut self, saved: ResumeSavedDraft) {
+        let mut draft = saved.draft.clone();
+        if let Some(pool) = &self.pool {
+            draft.offer_sections(pool);
+        }
+        let over = match (saved.from, self.shown_version) {
+            (from, shown) if from == shown => String::new(),
+            (Some(v), _) => format!(" v{v}, which they were made from, cannot be shown."),
+            (None, _) => {
+                " They were made from your base selection, not from the version shown.".into()
+            }
+        };
+        self.kept = Some(saved);
+        self.draft = Some(draft);
+        if self.is_dirty() {
+            self.notice = Some(format!(
+                "Your unsaved edits from last time are back.{over} Fit saves them as a version."
+            ));
+        }
     }
 
     pub fn set_included(
@@ -835,10 +938,31 @@ impl ResumeStudioEditor {
         };
         let (generation, cancel) = self.begin(ResumeStudioEditorStep::Loading, cx);
         let key = self.key.clone();
-        let work = blocking(cx, move || client.show(&key, version, check, Some(&cancel)));
+        let drafts = self.resume.read(cx).drafts(cx).filter(|_| !self.draft_read);
+        let work = blocking(cx, move || {
+            let saved = drafts.map_or(Ok(None), |store| store.load(&key));
+            // Edits are shown over the version they were made from, whichever was asked for, or over the current one
+            // when that cannot be shown.
+            let Ok(Some(edits)) = &saved else {
+                return (client.show(&key, version, check, Some(&cancel)), saved);
+            };
+            let unshowable = |code: &str| ["not_found", "damaged", "unsupported"].contains(&code);
+            let shown = match client.show(&key, edits.from, check, Some(&cancel)) {
+                ResumeOutcome::Failure(f) if edits.from.is_some() && unshowable(&f.code) => {
+                    client.show(&key, None, check, Some(&cancel))
+                }
+                shown => shown,
+            };
+            (shown, saved)
+        });
         run(cx, async move |this, cx| {
-            let result = work.await;
+            let (result, saved) = work.await;
             let pdf = this.update(cx, |e, cx| {
+                // Said whatever became of the rest: the file is set aside, so no later look finds it.
+                let saved = saved.unwrap_or_else(|why| {
+                    e.draft_lost = Some(said(&why));
+                    None
+                });
                 if generation != e.generation {
                     return None;
                 }
@@ -846,7 +970,13 @@ impl ResumeStudioEditor {
                 cx.notify();
                 match result {
                     ResumeOutcome::Success(shown) => {
-                        return e.apply(shown, check, keep_draft).then_some(());
+                        let replaced = e.apply(shown, check, keep_draft);
+                        e.draft_read = true;
+                        if let Some(saved) = saved {
+                            e.restore(saved);
+                        }
+                        drop(e.keep_draft(cx));
+                        return replaced.then_some(());
                     }
                     ResumeOutcome::Failure(f) if e.shown.is_none() => {
                         e.loading = ResumeStudioEditorLoading::Failed(f)
@@ -882,41 +1012,29 @@ impl ResumeStudioEditor {
                 }
             }
         }
+        let had_pool = self.pool.is_some();
         self.pool = ResumePool::new(s.pool.as_ref()).map(Rc::new);
         self.loading = ResumeStudioEditorLoading::Loaded;
         if keep_draft {
+            // Without the pool both lack its sections, and could never be equal to what is read with it.
+            if let Some(pool) = self
+                .pool
+                .clone()
+                .filter(|_| !had_pool && s.version == self.shown_version.unwrap_or(0))
+            {
+                (self.seed, self.selection_problem) = read_choice(&s, Some(&pool));
+                if let Some(draft) = &mut self.draft {
+                    draft.offer_sections(&pool);
+                }
+            }
             self.shown = Some(s);
             return false;
         }
-        let pool = self.pool.as_deref();
-        let meta = if s.version > 0 {
-            s.versions.iter().find(|v| v.version == s.version)
-        } else {
-            None
-        };
-        self.shown_version = meta.map(|v| v.version);
-        self.selection_problem = None;
-        let mut next = None;
-        if let Some(meta) = meta {
-            next = ResumeDraft::parse(meta.selection.as_ref(), pool);
-            if next.is_none() {
-                let why = format!(
-                    "v{}'s saved choice could not be read, so it cannot be edited here.",
-                    meta.version
-                );
-                self.selection_problem = Some(why);
-            }
-        } else if let Some(base) = pool.and_then(|p| p.base.as_ref()) {
-            next = ResumeDraft::parse(Some(base), pool);
-            if next.is_none() {
-                let why =
-                    "Your base selection could not be read, so there is nothing to start from.";
-                self.selection_problem = Some(why.into());
-            }
-        }
+        self.shown_version = shown_meta(&s).map(|v| v.version);
+        (self.seed, self.selection_problem) = read_choice(&s, self.pool.as_deref());
         self.shown = Some(s);
-        self.seed = next.clone();
-        self.draft = next;
+        self.draft = self.seed.clone();
+        self.fitted = None;
         self.remote_issues.clear();
         self.html = None;
         self.edit_note = None;
@@ -930,7 +1048,7 @@ impl ResumeStudioEditor {
         if Some(version) == self.shown_version || self.is_fitting() {
             return Completion::ready(());
         }
-        if self.is_dirty() {
+        if self.is_unsaved() {
             self.pending = Some(ResumeStudioEditorPending::SwitchTo(version));
             cx.notify();
             return Completion::ready(());
@@ -961,10 +1079,11 @@ impl ResumeStudioEditor {
         if self.pool.as_ref().is_none_or(|p| p.base.is_none()) {
             let why = "Your base selection is not known (the knowledge base could not be checked).";
             self.edit_note = Some(why.into());
-        } else if self.is_dirty() {
+        } else if self.is_unsaved() {
             self.pending = Some(ResumeStudioEditorPending::Reset);
         } else {
             self.perform_reset();
+            drop(self.keep_draft(cx));
         }
     }
 
@@ -982,9 +1101,14 @@ impl ResumeStudioEditor {
 
     /// The window's close button: true when it may close now. With unsaved edits it asks first.
     pub fn request_close(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.close_approved || !self.is_dirty() {
+        if self.close_approved || (!self.is_unsaved() && !self.keeping) {
             self.shutdown(cx);
             return true;
+        }
+        if !self.is_unsaved() {
+            // An edit just undone may still be on its way to the draft file: the window goes once it is out of it.
+            self.approve_close(cx);
+            return false;
         }
         self.pending = Some(ResumeStudioEditorPending::Close);
         cx.notify();
@@ -1001,10 +1125,48 @@ impl ResumeStudioEditor {
             ResumeStudioEditorPending::SwitchTo(v) => {
                 return self.reload(Some(v), false, false, cx);
             }
-            ResumeStudioEditorPending::Reset => self.perform_reset(),
-            ResumeStudioEditorPending::Close => self.close_approved = true,
+            ResumeStudioEditorPending::Reset => {
+                self.perform_reset();
+                drop(self.keep_draft(cx));
+            }
+            ResumeStudioEditorPending::Close => {
+                self.draft = self.seed.clone();
+                return self.approve_close(cx);
+            }
         }
         Completion::ready(())
+    }
+
+    /// Closes a window without unsaved edits once the draft file is gone, or could not be deleted: a draft that comes
+    /// back loses nothing.
+    fn approve_close(&mut self, cx: &mut Context<Self>) -> Completion<()> {
+        let gone = self.keep_draft(cx);
+        run(cx, async move |this, cx| {
+            gone.await;
+            let _ = this.update(cx, |e, cx| {
+                e.close_approved = true;
+                cx.notify();
+            });
+        })
+    }
+
+    /// Whether the window can close without losing the edits.
+    pub fn can_keep(&self, cx: &App) -> bool {
+        self.resume.read(cx).drafts(cx).is_some()
+    }
+
+    /// "Close and keep edits" was chosen. Edits that cannot be kept leave the window open, with the reason.
+    pub fn close_and_keep(&mut self, cx: &mut Context<Self>) -> Completion<()> {
+        self.pending = None;
+        cx.notify();
+        let kept = self.keep_draft(cx);
+        run(cx, async move |this, cx| {
+            kept.await;
+            let _ = this.update(cx, |e, cx| {
+                e.close_approved = e.is_kept();
+                cx.notify();
+            });
+        })
     }
 
     pub fn keep_editing(&mut self, cx: &mut Context<Self>) {
@@ -1145,6 +1307,7 @@ impl ResumeStudioEditor {
         };
         let (key, from, resume) = (self.key.clone(), self.shown_version, self.resume.clone());
         let asked = key.clone();
+        let (fitted, drafts) = (self.draft.clone(), resume.read(cx).drafts(cx));
         let work = blocking(cx, move || {
             client.render_fit(&asked, &edit, from, Some(&cancel))
         });
@@ -1153,6 +1316,23 @@ impl ResumeStudioEditor {
             cx.update(|cx| resume.update(cx, |m, cx| m.release_render(cx)));
             match result {
                 ResumeOutcome::Success(saved) => {
+                    // The draft file goes now, not with the reload, which can fail or be cut short.
+                    let kept = this.update(cx, |e, cx| {
+                        e.fitted = fitted.clone();
+                        e.keep_draft(cx)
+                    });
+                    match (kept, drafts, fitted) {
+                        (Ok(kept), ..) => kept.await,
+                        (Err(_), Some(drafts), Some(fitted)) => {
+                            let key = key.clone();
+                            // One that stays is offered again, which loses nothing.
+                            let gone = cx.update(|cx| {
+                                blocking(cx, move || drafts.remove_fitted(&key, &fitted).is_ok())
+                            });
+                            gone.await;
+                        }
+                        _ => {}
+                    }
                     // The version exists whether or not this window is still open: tell the card.
                     let noted =
                         cx.update(|cx| resume.update(cx, |m, cx| m.note_saved(&key, &saved, cx)));
@@ -1378,7 +1558,8 @@ impl ResumeStudioEditor {
             Phase::Built { saved, .. } => {
                 self.is_redraft_open = false;
                 let line = words::saved_line(saved);
-                let (reload, notice) = if self.is_dirty() {
+                let was_dirty = self.is_dirty();
+                let (reload, notice) = if was_dirty {
                     let kept = format!("{line} Your edits here are unchanged.");
                     (self.reload(self.shown_version, false, true, cx), kept)
                 } else {
@@ -1390,7 +1571,10 @@ impl ResumeStudioEditor {
                 return run(cx, async move |this, cx| {
                     reload.await;
                     let _ = this.update(cx, |e, cx| {
-                        e.notice = Some(notice);
+                        // The first look at the job may just have brought back edits.
+                        let back = e.notice.take().filter(|_| !was_dirty && e.is_unsaved());
+                        e.notice =
+                            Some(back.map_or(notice.clone(), |back| format!("{notice} {back}")));
                         cx.notify();
                     });
                 });
@@ -1912,6 +2096,78 @@ async fn load_pdf(this: &WeakEntity<ResumeStudioEditor>, generation: u64, cx: &m
         }
         cx.notify();
     });
+}
+
+/// The version `show` answered with, `None` for the base selection.
+fn shown_meta(s: &ResumeShown) -> Option<&ResumeVersion> {
+    s.versions
+        .iter()
+        .find(|v| s.version > 0 && v.version == s.version)
+}
+
+/// What the shown version (or the base) chose, or why that could not be read.
+fn read_choice(
+    s: &ResumeShown,
+    pool: Option<&ResumePool>,
+) -> (Option<ResumeDraft>, Option<String>) {
+    let (choice, why) = if let Some(meta) = shown_meta(s) {
+        let why = format!(
+            "v{}'s saved choice could not be read, so it cannot be edited here.",
+            meta.version
+        );
+        (meta.selection.as_ref(), why)
+    } else if let Some(base) = pool.and_then(|p| p.base.as_ref()) {
+        (
+            Some(base),
+            "Your base selection could not be read, so there is nothing to start from.".into(),
+        )
+    } else {
+        return (None, None);
+    };
+    let draft = ResumeDraft::parse(choice, pool);
+    let problem = draft.is_none().then_some(why);
+    (draft, problem)
+}
+
+async fn write_drafts(
+    this: &WeakEntity<ResumeStudioEditor>,
+    store: &ResumeDraftStore,
+    key: &str,
+    cx: &mut AsyncApp,
+) {
+    let mut tried = None;
+    loop {
+        let next = this.update(cx, |e, _| {
+            let next = e.to_keep();
+            if tried.as_ref() != Some(&next) {
+                return Some(next);
+            }
+            e.keeping = false;
+            std::mem::take(&mut e.keep_waiting)
+                .into_iter()
+                .for_each(|end| end.finish(()));
+            None
+        });
+        let Ok(Some(next)) = next else { return };
+        let (store, key, saved) = (store.clone(), key.to_owned(), next.clone());
+        let work = cx.update(|cx| {
+            blocking(cx, move || match &saved {
+                Some(saved) => store.save(&key, saved),
+                None => store.remove(&key),
+            })
+        });
+        let failure = work.await.err().map(|e| said(&e));
+        let _ = this.update(cx, |e, cx| {
+            if failure.is_none() {
+                e.kept = next.clone();
+            }
+            if e.keep_failure != failure {
+                e.keep_failure = failure;
+                cx.notify();
+            }
+        });
+        tried = Some(next);
+    }
 }
 
 /// The codes that mean the redraft itself was refused: the form opens again with the refusal on it.

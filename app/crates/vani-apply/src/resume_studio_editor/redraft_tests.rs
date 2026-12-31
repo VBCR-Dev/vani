@@ -975,12 +975,12 @@ fn register(e: &Entity<ResumeStudioEditor>, cx: &mut App) {
 }
 
 #[gpui_kit::test]
-async fn quitting_asks_once_for_all_dirty_windows_and_never_for_clean_ones(
-    cx: &mut TestAppContext,
-) {
+async fn quitting_asks_once_for_all_windows_whose_edits_cannot_be_kept(cx: &mut TestAppContext) {
     let mut a = Rig::new(cx);
     a.open().await;
     let b = Rig::new(cx);
+    a.block_drafts();
+    b.block_drafts();
     let mut works = job();
     works.company = "Beta Works".into();
     let shown = std::fs::read_to_string(b.f.path("show.json"))

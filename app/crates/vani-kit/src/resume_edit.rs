@@ -16,7 +16,7 @@
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use unicode_normalization::UnicodeNormalization;
 use unicode_properties::{GeneralCategory, GeneralCategoryGroup, UnicodeGeneralCategory};
 use unicode_segmentation::UnicodeSegmentation;
@@ -335,7 +335,7 @@ impl ResumeOverrideField {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResumeOverrides {
     pub title: String,
     pub org: String,
@@ -464,7 +464,7 @@ pub enum ResumeDraftPlace {
 
 /// A bullet in an entry or the summary. A row that is not `included` stays in its place, dimmed, so
 /// turning it back on keeps its position; it is not written into the edit.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResumeDraftBulletRow {
     pub id: String,
     pub included: bool,
@@ -480,7 +480,7 @@ impl ResumeDraftBulletRow {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResumeDraftEntryRow {
     pub id: String,
     pub bullets: Vec<ResumeDraftBulletRow>,
@@ -501,7 +501,8 @@ impl ResumeDraftEntryRow {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum ResumeDraftKind {
     /// The summary: bullets only.
     Bullets,
@@ -509,7 +510,7 @@ pub enum ResumeDraftKind {
     Entries,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResumeDraftSection {
     pub title: String,
     pub kind: ResumeDraftKind,
@@ -587,7 +588,7 @@ impl ResumeDraftIssue {
 }
 
 /// The owner's working copy of a version: what the outline shows and what Preview and Fit send.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResumeDraft {
     pub sections: Vec<ResumeDraftSection>,
     /// `jd_keywords` of the selection the draft was made from, passed through as they were (never invented).
@@ -778,18 +779,27 @@ impl ResumeDraft {
             }
             sections.push(section);
         }
-        if let Some(pool) = pool {
-            for title in pool.section_titles() {
-                if !sections.iter().any(|s| s.title == title) {
-                    let kind = pool.section_kind(&title);
-                    sections.push(ResumeDraftSection::new(title, kind, vec![], vec![], false));
-                }
-            }
-        }
-        Some(Self {
+        let mut draft = Self {
             sections,
             keywords: strings(selection.get("jd_keywords")),
-        })
+        };
+        if let Some(pool) = pool {
+            draft.offer_sections(pool);
+        }
+        Some(draft)
+    }
+
+    /// Has the sections the pool can fill and the draft leaves out, empty, and no other empty one that is not listed.
+    pub fn offer_sections(&mut self, pool: &ResumePool) {
+        self.sections
+            .retain(|s| s.listed || !s.bullets.is_empty() || !s.entries.is_empty());
+        for title in pool.section_titles() {
+            if self.section(&title).is_none() {
+                let kind = pool.section_kind(&title);
+                self.sections
+                    .push(ResumeDraftSection::new(title, kind, vec![], vec![], false));
+            }
+        }
     }
 
     // MARK: Lookup

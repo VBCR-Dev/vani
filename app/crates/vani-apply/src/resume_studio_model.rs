@@ -10,6 +10,7 @@ use vani_kit::demo_mode;
 use vani_kit::jobs::Job;
 use vani_kit::resume_binding::{self, ResumeBoundCenter};
 use vani_kit::resume_card::ResumeSummary;
+use vani_kit::resume_draft_store::ResumeDraftStore;
 use vani_kit::resume_store::ResumeStore;
 use vani_kit::resume_studio::{
     ResumeDryRun, ResumeFailure, ResumeOutcome, ResumeSaved, ResumeStudioClient, ResumeUsed,
@@ -178,6 +179,13 @@ impl ResumeStudioModel {
 
     pub fn phase(&self) -> &ResumeStudioModelPhase {
         &self.phase
+    }
+
+    /// Where the Studio windows keep edits that are not fitted yet: beside the answer bank. A demo keeps none, so
+    /// that each run starts alike.
+    pub fn drafts(&self, cx: &App) -> Option<ResumeDraftStore> {
+        let bank = (self.bank_store)(cx).filter(|_| demo_mode::root().is_none())?;
+        Some(ResumeDraftStore::beside(&bank.directory))
     }
 
     pub fn known_pdf(&self) -> &BTreeMap<String, ResumeStudioModelKnownPDF> {

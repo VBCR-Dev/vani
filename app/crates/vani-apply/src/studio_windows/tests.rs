@@ -31,3 +31,41 @@ fn quitting_asks_once_for_the_windows_with_unsaved_edits(cx: &mut TestAppContext
         );
     });
 }
+
+#[gpui_kit::test]
+async fn quitting_waits_for_every_window_to_keep_its_edits_and_not_for_ever(
+    cx: &mut TestAppContext,
+) {
+    let calls = Rc::new(Cell::new(0));
+    for key in ["fx:1", "fx:2"] {
+        let calls = Rc::clone(&calls);
+        let keep = move |cx: &mut App| {
+            calls.update(|n| n + 1);
+            run_app(cx, async |cx| {
+                cx.background_executor().timer(Duration::from_secs(1)).await
+            })
+        };
+        cx.update(|cx| StudioWindows::keep(key, keep, cx));
+    }
+    let started = cx.executor().now();
+    let took = |cx: &TestAppContext| cx.executor().now() - started;
+    cx.update(|cx| StudioWindows::keep_all(Duration::from_secs(5), cx))
+        .await;
+    assert_eq!(calls.get(), 2);
+    assert!(
+        (1..2).contains(&took(cx).as_secs()),
+        "{:?}: at once, not one after the other",
+        took(cx)
+    );
+    // One that never ends.
+    cx.update(|cx| StudioWindows::keep("fx:1", |_| Completion::pending().0, cx));
+    cx.update(|cx| StudioWindows::keep_all(Duration::from_secs(5), cx))
+        .await;
+    assert!((6..7).contains(&took(cx).as_secs()), "{:?}", took(cx));
+    for key in ["fx:1", "fx:2"] {
+        cx.update(|cx| StudioWindows::forget(key, cx));
+    }
+    cx.update(|cx| StudioWindows::keep_all(Duration::from_secs(5), cx))
+        .await;
+    assert!(took(cx).as_secs() < 7, "nothing to wait for");
+}
