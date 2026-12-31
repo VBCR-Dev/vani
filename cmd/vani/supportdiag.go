@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -10,6 +11,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -38,7 +40,32 @@ const (
 	maxDiagnosticBankWords      = 4000
 	maxDiagnosticHostRunes      = 253
 	maxDiagnosticPortalRunes    = 32
+	maxDiagnosticOmittedFrames  = 1000
 )
+
+// diagnosticFramesOmitted counts the subframes a capture left out, by why: no
+// usable answer, no host name, over the payload size, or over the frame limit.
+type diagnosticFramesOmitted struct {
+	Failed   int `json:"failed,omitempty"`
+	NoHost   int `json:"no_host,omitempty"`
+	TooLarge int `json:"too_large,omitempty"`
+	Limit    int `json:"limit,omitempty"`
+}
+
+// total is the number of frames left out, or -1 when a count is out of range.
+func (o *diagnosticFramesOmitted) total() int {
+	if o == nil {
+		return 0
+	}
+	sum := 0
+	for _, n := range []int{o.Failed, o.NoHost, o.TooLarge, o.Limit} {
+		if n < 0 || n > maxDiagnosticOmittedFrames {
+			return -1
+		}
+		sum += n
+	}
+	return sum
+}
 
 // diagnosticFrameInput is one captured subframe payload attached to diagnosticCaptureInput.
 type diagnosticFrameInput struct {
@@ -46,6 +73,7 @@ type diagnosticFrameInput struct {
 	Host               string               `json:"host"`
 	Portal             string               `json:"portal"`
 	HTML               string               `json:"html"`
+	HTMLTruncated      bool                 `json:"html_truncated,omitempty"`
 	Inventory          []diagnosticFieldRow `json:"inventory"`
 	InventoryTotal     int                  `json:"inventory_total,omitempty"`
 	InventoryTruncated bool                 `json:"inventory_truncated,omitempty"`
@@ -56,17 +84,19 @@ type diagnosticFrameInput struct {
 // `vani support bundle --diagnostic-stdin`. BankIdentifyingWords are used
 // strictly in memory for redaction screening and are never persisted or logged.
 type diagnosticCaptureInput struct {
-	Version              int                    `json:"version"`
-	Portal               string                 `json:"portal"`
-	Host                 string                 `json:"host"`
-	CapturedAt           string                 `json:"captured_at,omitempty"`
-	HTML                 string                 `json:"html"`
-	Inventory            []diagnosticFieldRow   `json:"inventory"`
-	InventoryTotal       int                    `json:"inventory_total,omitempty"`
-	InventoryTruncated   bool                   `json:"inventory_truncated,omitempty"`
-	Trace                json.RawMessage        `json:"trace,omitempty"`
-	Frames               []diagnosticFrameInput `json:"frames,omitempty"`
-	BankIdentifyingWords []string               `json:"bank_identifying_words,omitempty"`
+	Version              int                      `json:"version"`
+	Portal               string                   `json:"portal"`
+	Host                 string                   `json:"host"`
+	CapturedAt           string                   `json:"captured_at,omitempty"`
+	HTML                 string                   `json:"html"`
+	HTMLTruncated        bool                     `json:"html_truncated,omitempty"`
+	Inventory            []diagnosticFieldRow     `json:"inventory"`
+	InventoryTotal       int                      `json:"inventory_total,omitempty"`
+	InventoryTruncated   bool                     `json:"inventory_truncated,omitempty"`
+	Trace                json.RawMessage          `json:"trace,omitempty"`
+	Frames               []diagnosticFrameInput   `json:"frames,omitempty"`
+	FramesOmitted        *diagnosticFramesOmitted `json:"frames_omitted,omitempty"`
+	BankIdentifyingWords []string                 `json:"bank_identifying_words,omitempty"`
 }
 
 // diagnosticFieldRow is one redacted field entry in field-inventory.json.
@@ -146,6 +176,7 @@ type supportDiagnosticFrame struct {
 	InventoryTotal     int    `json:"inventory_total,omitempty"`
 	InventoryTruncated bool   `json:"inventory_truncated,omitempty"`
 	HasTrace           bool   `json:"has_trace"`
+	HTMLTruncated      bool   `json:"html_truncated,omitempty"`
 }
 
 type supportDiagnosticSection struct {
@@ -165,6 +196,10 @@ type supportDiagnosticSection struct {
 	Frames             []supportDiagnosticFrame `json:"frames,omitempty"`
 	JarvisScreened     bool                     `json:"jarvis_screened"`
 	BankWordsCount     int                      `json:"bank_words_count"`
+	HTMLTruncated      bool                     `json:"html_truncated,omitempty"`
+	// FramesTotal counts the subframes the page had for capture, FramesOmitted those of them not in the bundle.
+	FramesTotal   int                      `json:"frames_total,omitempty"`
+	FramesOmitted *diagnosticFramesOmitted `json:"frames_omitted,omitempty"`
 }
 
 type diagViolation struct {
@@ -994,71 +1029,60 @@ func scanTextSecretsAndPII(text string) []diagViolation {
 	return violations
 }
 
-// computeDiagnosticDOMFingerprint computes a deterministic 16-hex-char structural
-// DOM fingerprint matching extension/scripts/sanitize-fixture.ts.
+// diagFingerprintTagRe and trimJSSpace match sanitize-fixture.ts, as the whole fingerprint must.
+var diagFingerprintTagRe = regexp.MustCompile(`(?i)<(form|input|select|textarea|fieldset|legend|button|div|span|ul)\b[^>]*>`)
+
+// trimJSSpace is JavaScript's trim, which takes a byte order mark and leaves U+0085.
+func trimJSSpace(s string) string {
+	return strings.TrimFunc(s, func(r rune) bool { return r == '\uFEFF' || (r != '\u0085' && unicode.IsSpace(r)) })
+}
+
+// computeDiagnosticDOMFingerprint is computeDomFingerprint of
+// extension/scripts/sanitize-fixture.ts: both write domFingerprint into the fixture
+// manifest, so a page must get the same value from either. Change them together.
 func computeDiagnosticDOMFingerprint(rawHTML string) string {
 	withoutComments := diagHTMLCommentRe.ReplaceAllString(rawHTML, "")
 	var controls []string
-	i := 0
-	n := len(withoutComments)
-	for i < n {
-		lt := strings.IndexByte(withoutComments[i:], '<')
-		if lt < 0 {
-			break
+	for _, m := range diagFingerprintTagRe.FindAllStringSubmatch(withoutComments, -1) {
+		attrs := parseHTMLTagAttrs(m[0])
+		value := func(names ...string) string {
+			for _, name := range names {
+				if a, ok := findHTMLAttr(attrs, name); ok && a.hasValue {
+					return a.value
+				}
+			}
+			return ""
 		}
-		pos := i + lt
-		gt := findTagEnd(withoutComments, pos)
-		if gt < 0 {
-			break
-		}
-		tag := withoutComments[pos : gt+1]
-		tagName, closing := parseTagName(tag)
-		i = gt + 1
-		if closing {
-			continue
-		}
+		tagName := strings.ToLower(m[1])
+		role := trimJSSpace(strings.ToLower(value("role")))
+		interactive := value("contenteditable") == "true"
 		switch tagName {
-		case "form", "input", "select", "textarea", "fieldset", "legend", "button", "div", "span", "ul":
-		default:
+		case "form", "input", "select", "textarea", "fieldset":
+			interactive = true
+		}
+		switch role {
+		case "combobox", "listbox", "radiogroup", "radio", "checkbox", "switch":
+			interactive = true
+		}
+		if !interactive {
 			continue
 		}
-		attrs := parseHTMLTagAttrs(tag)
-		roleAttr, _ := findHTMLAttr(attrs, "role")
-		role := strings.ToLower(strings.TrimSpace(roleAttr.value))
-		isInteractive := tagName == "form" || tagName == "input" || tagName == "select" ||
-			tagName == "textarea" || tagName == "fieldset" || tagName == "legend" ||
-			tagName == "button" || role == "combobox" || role == "listbox" ||
-			role == "radiogroup" || role == "radio" || role == "checkbox" ||
-			role == "switch" || role == "textbox" || role == "group"
-		if !isInteractive {
+		typ := trimJSSpace(strings.ToLower(value("type")))
+		if tagName == "input" && typ == "hidden" {
 			continue
 		}
-		typeAttr, _ := findHTMLAttr(attrs, "type")
-		nameAttr, _ := findHTMLAttr(attrs, "name")
-		idAttr, _ := findHTMLAttr(attrs, "id")
-		ariaLabelAttr, _ := findHTMLAttr(attrs, "aria-label")
-		autoIDAttr, _ := findHTMLAttr(attrs, "data-automation-id")
-		qaAttr, _ := findHTMLAttr(attrs, "data-qa")
-		testIDAttr, _ := findHTMLAttr(attrs, "data-testid")
-		_, req := findHTMLAttr(attrs, "required")
-		ariaReqAttr, _ := findHTMLAttr(attrs, "aria-required")
-		reqStr := ""
-		if req || strings.EqualFold(strings.TrimSpace(ariaReqAttr.value), "true") {
-			reqStr = "req"
+		required := "0"
+		if _, ok := findHTMLAttr(attrs, "required"); ok || value("aria-required") == "true" {
+			required = "1"
 		}
-		parts := []string{
-			tagName,
-			strings.ToLower(strings.TrimSpace(typeAttr.value)),
-			role,
-			strings.ToLower(strings.TrimSpace(nameAttr.value)),
-			strings.ToLower(strings.TrimSpace(idAttr.value)),
-			strings.ToLower(strings.TrimSpace(ariaLabelAttr.value)),
-			strings.ToLower(strings.TrimSpace(autoIDAttr.value)),
-			strings.ToLower(strings.TrimSpace(qaAttr.value)),
-			strings.ToLower(strings.TrimSpace(testIDAttr.value)),
-			reqStr,
-		}
-		controls = append(controls, strings.Join(parts, "|"))
+		controls = append(controls, strings.Join([]string{
+			tagName, typ, role,
+			trimJSSpace(value("name")),
+			trimJSSpace(value("id")),
+			trimJSSpace(value("aria-label")),
+			trimJSSpace(value("data-automation-id", "data-qa", "data-testid", "data-ui")),
+			required,
+		}, "|"))
 	}
 	sum := sha256.Sum256([]byte(strings.Join(controls, "\n")))
 	return hex.EncodeToString(sum[:])[:16]
@@ -1209,6 +1233,13 @@ func (e *env) runDiagnosticSupportBundle(ctx context.Context, at time.Time, runs
 	}
 	if len(payload.Frames) > maxDiagnosticFrames {
 		return e.reply(asJSON, nil, fmt.Errorf("support bundle: diagnostic frames exceed %d entries", maxDiagnosticFrames), nil)
+	}
+	framesOmitted := payload.FramesOmitted.total()
+	if framesOmitted < 0 {
+		return e.reply(asJSON, nil, errors.New("support bundle: invalid diagnostic frames_omitted"), nil)
+	}
+	if framesOmitted == 0 {
+		payload.FramesOmitted = nil
 	}
 	if len(payload.BankIdentifyingWords) > maxDiagnosticBankWords {
 		return e.reply(asJSON, nil, fmt.Errorf("support bundle: bank identifying words exceed %d entries", maxDiagnosticBankWords), nil)
@@ -1405,6 +1436,7 @@ func (e *env) runDiagnosticSupportBundle(ctx context.Context, at time.Time, runs
 			InventoryTotal:     fInvTotal,
 			InventoryTruncated: fInvTrunc,
 			HasTrace:           fHasTrace,
+			HTMLTruncated:      f.HTMLTruncated,
 		})
 		invFrames = append(invFrames, diagnosticFrameInventory{
 			FrameID:            f.FrameID,
@@ -1449,6 +1481,9 @@ func (e *env) runDiagnosticSupportBundle(ctx context.Context, at time.Time, runs
 		InventoryTotal:     invTotal,
 		InventoryTruncated: invTrunc,
 		HasTrace:           hasTrace,
+		HTMLTruncated:      payload.HTMLTruncated,
+		FramesTotal:        len(payload.Frames) + framesOmitted,
+		FramesOmitted:      payload.FramesOmitted,
 		Frames:             sectionFrames,
 		JarvisScreened:     screener.jarvisScreened,
 		BankWordsCount:     screener.bankWordsCount,
@@ -1598,10 +1633,12 @@ type supportImportFixtureReply struct {
 	FixtureFile    string   `json:"fixture_file"`
 	FrameFiles     []string `json:"frame_files,omitempty"`
 	LabelsFile     string   `json:"labels_file"`
+	FrameLabels    []string `json:"frame_labels_files,omitempty"`
+	LabelsKept     []string `json:"labels_kept,omitempty"`
 	ManifestFile   string   `json:"manifest_file"`
 	DOMFingerprint string   `json:"dom_fingerprint"`
 	FieldsCount    int      `json:"fields_count"`
-	AbstainCount   int      `json:"abstain_count"`
+	UnlabeledCount int      `json:"unlabeled_count"`
 	Reminder       string   `json:"reminder"`
 }
 
@@ -1707,18 +1744,13 @@ func parseImportFixtureArgs(fs *flag.FlagSet, args []string) (string, error) {
 	return strings.TrimSpace(positional[0]), nil
 }
 
-func scaffoldFieldLabel(row diagnosticFieldRow) eval.FieldLabel {
-	if row.Cls != "standard" {
-		return eval.FieldLabel{
-			MatchName:     "",
-			MatchLabel:    "",
-			Category:      eval.CategoryAbstain,
-			Expected:      []string{},
-			Abstain:       true,
-			Personal:      false,
-			HeldOut:       false,
-			ExpectedStage: "abstain",
-		}
+// scaffoldFieldLabel is the label to complete by hand for one captured field. ok is
+// false for a field the capture carries no name or label for (every withheld one):
+// a label without a matcher matches nothing, and an abstain label that matches
+// nothing would count as a passed control.
+func scaffoldFieldLabel(row diagnosticFieldRow) (label eval.FieldLabel, ok bool) {
+	if row.Cls != "standard" || (strings.TrimSpace(row.Name) == "" && strings.TrimSpace(row.Label) == "") {
+		return eval.FieldLabel{}, false
 	}
 	cat := eval.CategoryStandard
 	if row.Kind == "file" {
@@ -1738,52 +1770,125 @@ func scaffoldFieldLabel(row diagnosticFieldRow) eval.FieldLabel {
 		Personal:      false,
 		HeldOut:       false,
 		ExpectedStage: eval.StageDeterministic,
-	}
+	}, true
 }
 
-func upsertFixturesManifest(manifestPath string, newEntry diagnosticManifestEntry) error {
-	type manifestDoc struct {
-		Version  int               `json:"version"`
-		Fixtures []json.RawMessage `json:"fixtures"`
-		Gates    []json.RawMessage `json:"gates,omitempty"`
-	}
-	doc := manifestDoc{Version: 1}
-	if existing, err := os.ReadFile(manifestPath); err == nil {
-		if err := json.Unmarshal(existing, &doc); err != nil {
-			return fmt.Errorf("parse %s: %w", manifestPath, err)
-		}
-		if doc.Version == 0 {
-			doc.Version = 1
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
+type fixturesManifestDoc struct {
+	Version  int               `json:"version"`
+	Fixtures []json.RawMessage `json:"fixtures"`
+	Gates    []json.RawMessage `json:"gates,omitempty"`
+}
 
-	encodedEntry, err := json.Marshal(newEntry)
-	if err != nil {
-		return err
+func readFixturesManifest(manifestPath string) (fixturesManifestDoc, error) {
+	doc := fixturesManifestDoc{Version: 1}
+	existing, err := os.ReadFile(manifestPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return doc, nil
 	}
-	replaced := false
-	for i, raw := range doc.Fixtures {
+	if err != nil {
+		return doc, err
+	}
+	if err := json.Unmarshal(existing, &doc); err != nil {
+		return doc, fmt.Errorf("parse %s: %w", manifestPath, err)
+	}
+	if doc.Version == 0 {
+		doc.Version = 1
+	}
+	return doc, nil
+}
+
+// indexOf is the position of the entry for file, or -1.
+func (d fixturesManifestDoc) indexOf(file string) int {
+	return slices.IndexFunc(d.Fixtures, func(raw json.RawMessage) bool {
 		var probe struct {
 			File string `json:"file"`
 		}
-		if json.Unmarshal(raw, &probe) == nil && probe.File == newEntry.File {
-			doc.Fixtures[i] = encodedEntry
-			replaced = true
-			break
+		return json.Unmarshal(raw, &probe) == nil && probe.File == file
+	})
+}
+
+// mergeManifestEntry encodes entry followed by the keys of old an import does not
+// write (steps, sourceUrl), which were added by hand or by sanitize-fixture.ts.
+func mergeManifestEntry(entry diagnosticManifestEntry, old json.RawMessage) (json.RawMessage, error) {
+	encoded, err := json.Marshal(entry)
+	if err != nil || old == nil {
+		return encoded, err
+	}
+	var kept map[string]json.RawMessage
+	if err := json.Unmarshal(old, &kept); err != nil {
+		return nil, err
+	}
+	for _, k := range []string{"portal", "file", "host", "capturedAt", "sanitizedBy", "sourceKind", "domFingerprint", "frames"} {
+		delete(kept, k)
+	}
+	encoded = encoded[:len(encoded)-1]
+	for _, k := range slices.Sorted(maps.Keys(kept)) {
+		name, err := json.Marshal(k)
+		if err != nil {
+			return nil, err
 		}
+		encoded = slices.Concat(encoded, []byte{','}, name, []byte{':'}, kept[k])
 	}
-	if !replaced {
-		doc.Fixtures = append(doc.Fixtures, encodedEntry)
-	}
-	out, err := json.MarshalIndent(doc, "", "  ")
+	return append(encoded, '}'), nil
+}
+
+// upsertFixturesManifest writes entry over the one for the same file, or adds it.
+// The caller holds the manifest lock.
+func upsertFixturesManifest(manifestPath string, newEntry diagnosticManifestEntry) error {
+	doc, err := readFixturesManifest(manifestPath)
 	if err != nil {
 		return err
 	}
-	out = append(out, '\n')
-	return writeFixtureFileAtomic(manifestPath, out)
+	i := doc.indexOf(newEntry.File)
+	var old json.RawMessage
+	if i >= 0 {
+		old = doc.Fixtures[i]
+	}
+	encoded, err := mergeManifestEntry(newEntry, old)
+	if err != nil {
+		return err
+	}
+	if i >= 0 {
+		doc.Fixtures[i] = encoded
+	} else {
+		doc.Fixtures = append(doc.Fixtures, encoded)
+	}
+	// Other entries are written back as they were: "&" in a step name stays "&".
+	var out bytes.Buffer
+	enc := json.NewEncoder(&out)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(doc); err != nil {
+		return err
+	}
+	return writeFixtureFileAtomic(manifestPath, out.Bytes())
 }
+
+// lockFixturesManifest takes the lock file sanitize-fixture.ts takes, waiting up to
+// fixturesLockWait for another tool to finish. unlock removes it.
+func lockFixturesManifest(manifestPath string) (unlock func(), err error) {
+	if err := os.MkdirAll(filepath.Dir(manifestPath), 0o755); err != nil {
+		return nil, err
+	}
+	lockPath := manifestPath + ".lock"
+	deadline := time.Now().Add(fixturesLockWait)
+	for {
+		f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+		if err == nil {
+			_ = f.Close()
+			return func() { _ = os.Remove(lockPath) }, nil
+		}
+		if !errors.Is(err, os.ErrExist) {
+			return nil, err
+		}
+		if time.Now().After(deadline) {
+			return nil, fmt.Errorf("%s is held by another tool; remove it if none is running", lockPath)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+var fixturesLockWait = 5 * time.Second
 
 func (e *env) cmdSupportImportFixture(args []string) error {
 	fs := e.newFlags("support import-fixture")
@@ -1791,6 +1896,7 @@ func (e *env) cmdSupportImportFixture(args []string) error {
 	fixturesDirFlag := fs.String("fixtures-dir", filepath.Join("extension", "test", "fixtures"), "destination fixtures directory")
 	portalFlag := fs.String("portal", "", "optional portal identifier override")
 	bankWordsFlag := fs.String("bank-words", "", "optional newline-delimited bank identifying words file for extra screening")
+	force := fs.Bool("force", false, "replace an existing fixture's HTML and manifest entry (its labels files, steps and other hand-written keys are kept)")
 	asJSON := e.jsonFlag(fs, "one JSON object on stdout")
 
 	bundleDir, err := parseImportFixtureArgs(fs, args)
@@ -1980,8 +2086,83 @@ func (e *env) cmdSupportImportFixture(args []string) error {
 		}
 	}
 
-	// All fail-closed checks passed. Write HTML files, upsert manifest.json, and scaffold .labels.json.
+	// One labels file per HTML file: the eval harness serves a fixture's own HTML only, so
+	// a frame's field under the top fixture would score as missing.
 	topFileName := slug + ".html"
+	labelsName := func(htmlName string) string { return strings.TrimSuffix(htmlName, ".html") + ".labels.json" }
+	labelsFileName := labelsName(topFileName)
+	labelFiles := map[string][]byte{}
+	fieldsCount, unlabeled := 0, 0
+	addLabels := func(htmlName, portal, host string, rows []diagnosticFieldRow) error {
+		labels := make([]eval.FieldLabel, 0, len(rows))
+		for _, row := range rows {
+			if lbl, ok := scaffoldFieldLabel(row); ok {
+				labels = append(labels, lbl)
+			} else {
+				unlabeled++
+			}
+		}
+		fieldsCount += len(labels)
+		encoded, err := json.MarshalIndent(eval.GroundTruthFile{Version: 1, Portal: portal, Fixture: htmlName, Host: host, Fields: labels}, "", "  ")
+		labelFiles[labelsName(htmlName)] = append(encoded, '\n')
+		return err
+	}
+	if err := addLabels(topFileName, portal, host, inv.Fields); err != nil {
+		return e.reply(*asJSON, nil, fmt.Errorf("support import-fixture: encode labels: %w", err), nil)
+	}
+	var frameLabels []string
+	for _, fr := range framesToWrite {
+		var rows []diagnosticFieldRow
+		if at := slices.IndexFunc(inv.Frames, func(fi diagnosticFrameInventory) bool { return fi.FrameID == fr.meta.FrameID }); at >= 0 {
+			rows = inv.Frames[at].Fields
+		}
+		if len(rows) == 0 {
+			continue
+		}
+		if err := addLabels(fr.dest, fr.meta.Portal, fr.meta.Host, rows); err != nil {
+			return e.reply(*asJSON, nil, fmt.Errorf("support import-fixture: encode labels: %w", err), nil)
+		}
+		frameLabels = append(frameLabels, labelsName(fr.dest))
+	}
+
+	// All fail-closed checks passed. Under the manifest lock, refuse to replace a fixture
+	// without --force, then write HTML files, manifest.json and the labels to complete.
+	manifestPath := filepath.Join(fixturesDir, "manifest.json")
+	unlock, err := lockFixturesManifest(manifestPath)
+	if err != nil {
+		return e.reply(*asJSON, nil, fmt.Errorf("support import-fixture: lock manifest: %w", err), nil)
+	}
+	defer unlock()
+	exists := func(name string) (bool, error) {
+		_, err := os.Lstat(filepath.Join(fixturesDir, name))
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		return err == nil, err
+	}
+	if !*force {
+		current, err := readFixturesManifest(manifestPath)
+		if err != nil {
+			return e.reply(*asJSON, nil, fmt.Errorf("support import-fixture: read manifest: %w", err), nil)
+		}
+		if current.indexOf(topFileName) >= 0 {
+			return e.reply(*asJSON, nil, fmt.Errorf("support import-fixture: manifest.json already has %s; pick another --slug, or pass --force to replace its HTML", topFileName), nil)
+		}
+		names := []string{topFileName, labelsFileName}
+		for _, fr := range framesToWrite {
+			names = append(names, fr.dest, labelsName(fr.dest))
+		}
+		for _, name := range names {
+			found, err := exists(name)
+			if err != nil {
+				return e.reply(*asJSON, nil, fmt.Errorf("support import-fixture: check %s: %w", name, err), nil)
+			}
+			if found {
+				return e.reply(*asJSON, nil, fmt.Errorf("support import-fixture: %s already exists; pick another --slug, or pass --force to replace its HTML", name), nil)
+			}
+		}
+	}
+
 	topDest := filepath.Join(fixturesDir, topFileName)
 	if err := writeFixtureFileAtomic(topDest, topHTMLBytes); err != nil {
 		return e.reply(*asJSON, nil, fmt.Errorf("support import-fixture: write %s: %w", topDest, err), nil)
@@ -2008,7 +2189,6 @@ func (e *env) cmdSupportImportFixture(args []string) error {
 		capturedDate = now().UTC().Format("2006-01-02")
 	}
 
-	manifestPath := filepath.Join(fixturesDir, "manifest.json")
 	newManifestEntry := diagnosticManifestEntry{
 		Portal:         portal,
 		File:           topFileName,
@@ -2023,43 +2203,33 @@ func (e *env) cmdSupportImportFixture(args []string) error {
 		return e.reply(*asJSON, nil, fmt.Errorf("support import-fixture: update manifest: %w", err), nil)
 	}
 
-	labels := make([]eval.FieldLabel, 0, len(inv.Fields))
-	abstainCount := 0
-	for _, row := range inv.Fields {
-		lbl := scaffoldFieldLabel(row)
-		if lbl.Abstain {
-			abstainCount++
+	// An existing labels file holds expected values written by hand: it is never replaced.
+	var labelsKept []string
+	for _, name := range append([]string{labelsFileName}, frameLabels...) {
+		found, err := exists(name)
+		if err != nil {
+			return e.reply(*asJSON, nil, fmt.Errorf("support import-fixture: check %s: %w", name, err), nil)
 		}
-		labels = append(labels, lbl)
-	}
-	for _, fi := range inv.Frames {
-		for _, row := range fi.Fields {
-			lbl := scaffoldFieldLabel(row)
-			if lbl.Abstain {
-				abstainCount++
-			}
-			labels = append(labels, lbl)
+		if found {
+			labelsKept = append(labelsKept, name)
+			continue
+		}
+		if err := writeFixtureFileAtomic(filepath.Join(fixturesDir, name), labelFiles[name]); err != nil {
+			return e.reply(*asJSON, nil, fmt.Errorf("support import-fixture: write %s: %w", name, err), nil)
 		}
 	}
-	gt := eval.GroundTruthFile{
-		Version: 1,
-		Portal:  portal,
-		Fixture: topFileName,
-		Host:    host,
-		Fields:  labels,
-	}
-	gtJSON, err := json.MarshalIndent(gt, "", "  ")
-	if err != nil {
-		return e.reply(*asJSON, nil, fmt.Errorf("support import-fixture: encode labels: %w", err), nil)
-	}
-	gtJSON = append(gtJSON, '\n')
-	labelsFileName := slug + ".labels.json"
 	labelsPath := filepath.Join(fixturesDir, labelsFileName)
-	if err := writeFixtureFileAtomic(labelsPath, gtJSON); err != nil {
-		return e.reply(*asJSON, nil, fmt.Errorf("support import-fixture: write %s: %w", labelsPath, err), nil)
-	}
 
-	reminder := fmt.Sprintf("Review all imported HTML text by hand and populate expected values in %s before committing fixtures.", labelsPath)
+	reminder := fmt.Sprintf("Review all imported HTML text by hand and populate expected values in %s before committing fixtures.", strings.Join(append([]string{labelsPath}, frameLabels...), ", "))
+	if unlabeled > 0 {
+		reminder += fmt.Sprintf(" %d field(s) have no label row because the capture withholds their names (self-ID, passwords) or they have none: add each by hand with a match_name or match_label from the HTML, and abstain: true where Vani must not fill it.", unlabeled)
+	}
+	if len(frameLabels) > 0 {
+		reminder += " The eval harness does not load frame files yet, so frame labels are not scored."
+	}
+	if len(labelsKept) > 0 {
+		reminder += " Existing labels were kept, not regenerated: check them against the new HTML."
+	}
 	reply := supportImportFixtureReply{
 		Version:        1,
 		Slug:           slug,
@@ -2068,10 +2238,12 @@ func (e *env) cmdSupportImportFixture(args []string) error {
 		FixtureFile:    topDest,
 		FrameFiles:     writtenFrames,
 		LabelsFile:     labelsPath,
+		FrameLabels:    frameLabels,
+		LabelsKept:     labelsKept,
 		ManifestFile:   manifestPath,
 		DOMFingerprint: domFP,
-		FieldsCount:    len(labels),
-		AbstainCount:   abstainCount,
+		FieldsCount:    fieldsCount,
+		UnlabeledCount: unlabeled,
 		Reminder:       reminder,
 	}
 	return e.reply(*asJSON, reply, nil, func() {
@@ -2079,7 +2251,10 @@ func (e *env) cmdSupportImportFixture(args []string) error {
 		if len(writtenFrames) > 0 {
 			fmt.Fprintf(e.stdout, "subframes: %s\n", strings.Join(writtenFrames, ", "))
 		}
-		fmt.Fprintf(e.stdout, "labels scaffold: %s (%d fields, %d abstain)\n", labelsPath, len(labels), abstainCount)
+		if len(labelsKept) > 0 {
+			fmt.Fprintf(e.stdout, "labels kept: %s\n", strings.Join(labelsKept, ", "))
+		}
+		fmt.Fprintf(e.stdout, "labels scaffold: %s (%d fields, %d need a hand-written matcher)\n", labelsPath, fieldsCount, unlabeled)
 		fmt.Fprintf(e.stdout, "manifest updated: %s\n", manifestPath)
 		fmt.Fprintf(e.stdout, "REMINDER: %s\n", reminder)
 	})

@@ -1266,6 +1266,9 @@ describe("submit telemetry in background", () => {
     const elapsed = performance.now() - t0;
     expect(res).toMatchObject({ sent: false, code: "off" });
     expect(elapsed).toBeLessThan(150);
+    // The report reads the bank, then is written: let both answers arrive before the next test drops pending ones.
+    await until(() => fillReports().length === 1);
+    expect(fillReports()).toHaveLength(1);
     await new Promise(r => setTimeout(r, 350));
   });
 

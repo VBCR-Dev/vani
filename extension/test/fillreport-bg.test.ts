@@ -181,6 +181,31 @@ describe("fillReport message", () => {
     expect(session["vaniFillReportsDropped"]).toBeUndefined();
   });
 
+  test("a site just turned off in the Mac app is not reported from the memoised bank, and a burst shares one read", async () => {
+    disabledHosts = [];
+    await ask({ type: "getBank", fresh: true }, {});
+    nativeSent = [];
+    expect(await Promise.all([1, 2, 3, 4, 5].map(() => ask({ type: "fillReport", report }, top)))).toHaveLength(5);
+    await until(() => reports().length === 5);
+    expect(reports()).toHaveLength(5);
+    expect(nativeSent.filter(m => m.op === "get").length).toBeLessThan(5);
+    disabledHosts = ["jobs.example"];
+    nativeSent = [];
+    expect(await ask({ type: "fillReport", report }, top)).toEqual({ ok: true });
+    await settle();
+    expect(reports()).toHaveLength(0);
+  });
+
+  test("a login saved for an embedded frame's own origin is redacted from that frame's report", async () => {
+    const login = ["plum", "portal", "handle"].join("_");
+    credReply = m => m.origin === "https://ats-login.example" ? { found: true, username: login, password: "plum-plum" } : { found: false };
+    const frame = { tab: { id: 31, url: "https://careers-page.example/jobs" }, frameId: 4, url: "https://ats-login.example/form" };
+    const leaky = { ...report, rows: [{ ...report.rows[0]!, label: `Signed in as ${login}` }] };
+    expect(await ask({ type: "fillReport", report: leaky }, frame)).toEqual({ ok: true });
+    await until(() => reports().length === 1);
+    expect(reports()[0]!.report.rows[0].label).toBe("Signed in as [redacted]");
+  });
+
   test("sendFillReport buffers allowed reports while hostGone is true and replays them in FIFO order on reconnect", async () => {
     // Establish Mac-app home and populate the local disabledHosts mirror.
     await ask({ type: "getBank", fresh: true }, {});

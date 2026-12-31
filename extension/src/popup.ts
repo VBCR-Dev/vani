@@ -6,6 +6,7 @@ import type { CaptureReply, ExtensionToBackground, FillReply, ScanReply, ToConte
 import { type FanOut, aggregateTabAudit, sumCaptures, mergeFill, notAnswered, toFrames } from "./frames";
 import { type Coverage, type FrameAnswer, type PageQuestion, type TabCoverage, coverageLine, noteLines, questionRows, tabCoverage } from "./coverage";
 import { type Offer, offerSubject } from "./applied";
+import { type OmittedFrames, captureGapsNote } from "./diagcapture";
 import { BASICS, BASICS_HOST, basicsFields, basicsSaveOutcome, basicsValues } from "./basics";
 import { intentOf } from "./intents";
 import { boardTotalText, exportJobsAsCSV, exportJobsAsJSON, scrubPageUrl, type ScrapedJob, type ScrapeResult, skippedText, unreadText } from "./scraper";
@@ -3140,9 +3141,9 @@ if (supportExportBundleBtn) {
     supportExportBundleBtn.disabled = true;
     if (label) label.textContent = "Exporting...";
     try {
-      const r = await bg<{ dir?: string; path?: string; error?: string }>({ type: "exportDiagnosticBundle" });
+      const r = await bg<{ dir?: string; path?: string; error?: string; frames_omitted?: OmittedFrames; html_truncated?: boolean }>({ type: "exportDiagnosticBundle" });
       const dest = !r?.error ? (r?.dir || r?.path) : undefined;
-      showSupportExportStatus(dest ? `Saved locally: ${dest}` : (r?.error || "Could not export diagnostic bundle."));
+      showSupportExportStatus(dest ? `Saved locally: ${dest}${r ? captureGapsNote(r) : ""}` : (r?.error || "Could not export diagnostic bundle."));
     } catch (e) {
       showSupportExportStatus(e instanceof Error ? e.message : String(e));
     } finally {
