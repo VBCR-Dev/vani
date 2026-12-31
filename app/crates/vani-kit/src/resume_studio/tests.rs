@@ -1173,6 +1173,7 @@ fn a_build_forwards_jarvis_and_fails_closed_when_it_is_broken_while_show_still_r
         )
     };
     let jarvis = JarvisLocation {
+        socket: String::new(),
         binary: "/opt/jarvis/bin/jarvis".into(),
         root: "/opt/jarvis".into(),
         bank: "/opt/jarvis/build/jarvis-bank".into(),

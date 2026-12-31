@@ -18,9 +18,11 @@ use crate::draft_settings::read_up_to;
 use crate::drafting::{DraftRunner, is_executable_file, json_object};
 
 /// Where `jarvis serve` lives. The Chrome host reads `jarvis.json` beside the
-/// bank. There is no network listener: vani talks to the binary on stdin.
+/// bank. There is no network listener: vani talks to the Unix socket of a running
+/// one, or to the binary on stdin. `binary` and `root` may be empty beside a `socket`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JarvisLocation {
+    pub socket: String,
     pub binary: String,
     pub root: String,
     pub bank: String,
@@ -59,16 +61,22 @@ impl JarvisLocationState {
 impl JarvisLocation {
     pub const FILE_NAME: &'static str = "jarvis.json";
     pub(crate) const MAX_FILE_BYTES: usize = 8192;
-    /// How the binary, the root and the bank are named in an environment.
-    const VARIABLES: [&'static str; 3] =
-        ["VANI_JARVIS_BINARY", "VANI_JARVIS_ROOT", "VANI_JARVIS_BANK"];
+    /// How the socket, the binary, the root and the bank are named in an environment.
+    const VARIABLES: [&'static str; 4] = [
+        "VANI_JARVIS_SOCKET",
+        "VANI_JARVIS_BINARY",
+        "VANI_JARVIS_ROOT",
+        "VANI_JARVIS_BANK",
+    ];
 
+    /// A Jarvis with no socket. Set `socket` for one that listens.
     pub fn new(
         binary: impl Into<String>,
         root: impl Into<String>,
         bank: impl Into<String>,
     ) -> Self {
         Self {
+            socket: String::new(),
             binary: binary.into(),
             root: root.into(),
             bank: bank.into(),
@@ -93,9 +101,15 @@ impl JarvisLocation {
             None => JarvisLocationState::Configured(location),
         };
         let set = |name: &str| environment.get(name).cloned().unwrap_or_default();
-        let [binary, root, bank] = Self::VARIABLES.map(set);
-        if !binary.is_empty() || !root.is_empty() || !bank.is_empty() {
-            return state(Self { binary, root, bank });
+        let named = Self::VARIABLES.map(set);
+        if named.iter().any(|value| !value.is_empty()) {
+            let [socket, binary, root, bank] = named;
+            return state(Self {
+                socket,
+                binary,
+                root,
+                bank,
+            });
         }
         let name = Self::FILE_NAME;
         let broken = |why: &str| JarvisLocationState::Broken(format!("{name} {why}"));
@@ -122,13 +136,24 @@ impl JarvisLocation {
                 return broken("is not a valid JSON object");
             };
             let text = |key: &str| object.get(key).and_then(Value::as_str);
-            let (Some(binary), Some(root)) = (text("binary"), text("root")) else {
+            if object.get("socket").is_some_and(|s| !s.is_string()) {
+                return broken("has an invalid socket field");
+            }
+            let socket = text("socket").unwrap_or_default();
+            // Only a socket stands in for them, and only when they are left out.
+            let part = |key: &str| {
+                let left_out = !socket.is_empty() && !object.contains_key(key);
+                text(key).or(left_out.then_some(""))
+            };
+            let (Some(binary), Some(root)) = (part("binary"), part("root")) else {
                 return broken("is missing binary or root");
             };
             if object.get("bank").is_some_and(|b| !b.is_string()) {
                 return broken("has an invalid bank field");
             }
-            return state(Self::new(binary, root, text("bank").unwrap_or_default()));
+            let mut location = Self::new(binary, root, text("bank").unwrap_or_default());
+            location.socket = socket.to_owned();
+            return state(location);
         }
         if exists(directory) {
             return JarvisLocationState::Broken(format!(
@@ -138,7 +163,17 @@ impl JarvisLocation {
         JarvisLocationState::Absent
     }
 
+    /// Whether the socket is there is not checked: a jarvis that is not running now may be
+    /// later, and vani refuses when it cannot reach it.
     pub(crate) fn validation_error(&self) -> Option<String> {
+        if !self.socket.is_empty() {
+            if !Path::new(&self.socket).is_absolute() {
+                return Some("jarvis socket path must be absolute".to_owned());
+            }
+            if self.binary.is_empty() && self.root.is_empty() && self.bank.is_empty() {
+                return None;
+            }
+        }
         let (binary, root, bank) = (
             Path::new(&self.binary),
             Path::new(&self.root),
@@ -165,15 +200,13 @@ impl JarvisLocation {
 
     /// What a vani that is to use this Jarvis is given.
     pub(crate) fn environment(&self) -> BTreeMap<String, String> {
-        let mut out: BTreeMap<_, _> = Self::VARIABLES
-            .map(str::to_owned)
+        let values = [&self.socket, &self.binary, &self.root, &self.bank];
+        Self::VARIABLES
             .into_iter()
-            .zip([&self.binary, &self.root, &self.bank].map(String::clone))
-            .collect();
-        if self.bank.is_empty() {
-            out.remove(Self::VARIABLES[2]);
-        }
-        out
+            .zip(values)
+            .filter(|(_, value)| !value.is_empty())
+            .map(|(name, value)| (name.to_owned(), value.clone()))
+            .collect()
     }
 
     pub(crate) fn checked(&self) -> Option<&JarvisLocation> {

@@ -91,6 +91,7 @@ impl Host {
             "VANI_JARVIS_BINARY",
             "VANI_JARVIS_ROOT",
             "VANI_JARVIS_BANK",
+            "VANI_JARVIS_SOCKET",
             "VANI_CONFIG",
             "VANI_STATE_DIR",
         ] {

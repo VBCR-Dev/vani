@@ -240,6 +240,7 @@ final class HostProcessTests: XCTestCase {
         env.removeValue(forKey: "VANI_JARVIS_BINARY")
         env.removeValue(forKey: "VANI_JARVIS_ROOT")
         env.removeValue(forKey: "VANI_JARVIS_BANK")
+        env.removeValue(forKey: "VANI_JARVIS_SOCKET")
         let input = try frames([
             ["op": "contacts", "request": ["op": "get", "key": "email"]],
             ["op": "contacts", "request": ["op": "list"]],

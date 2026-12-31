@@ -45,11 +45,7 @@ public struct DiagnosticBundleClient: DiagnosticBundleBackend {
         case .absent:
             break
         case .configured(let loc):
-            env["VANI_JARVIS_BINARY"] = loc.binary
-            env["VANI_JARVIS_ROOT"] = loc.root
-            if !loc.bank.isEmpty {
-                env["VANI_JARVIS_BANK"] = loc.bank
-            }
+            env.merge(loc.environment) { _, new in new }
         case .broken(let reason):
             throw BankError("Jarvis is configured but unusable: \(reason)", code: "E_DIAGNOSTIC_SCREEN")
         }

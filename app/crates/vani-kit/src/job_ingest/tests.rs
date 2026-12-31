@@ -373,10 +373,11 @@ fn the_client_refuses_what_is_not_a_json_object_and_reports_failures() {
 /// A vani that records the Jarvis variables it was given, and a Jarvis it can be pointed at.
 fn with_jarvis() -> (FakeVani, JarvisLocation, String) {
     let fake = FakeVani::script(&format!(
-        "printf 'BIN=%s\\nROOT=%s\\nBANK=%s\\n' \"$VANI_JARVIS_BINARY\" \"$VANI_JARVIS_ROOT\" \"$VANI_JARVIS_BANK\" > \"$DIR/env\"\necho '{INGEST_REPLY}'"
+        "printf 'BIN=%s\\nROOT=%s\\nBANK=%s\\nSOCKET=%s\\n' \"$VANI_JARVIS_BINARY\" \"$VANI_JARVIS_ROOT\" \"$VANI_JARVIS_BANK\" \"$VANI_JARVIS_SOCKET\" > \"$DIR/env\"\necho '{INGEST_REPLY}'"
     ));
     let at = |name: &str| fake.dir.path().join(name).to_str().unwrap().to_owned();
     let jarvis = JarvisLocation {
+        socket: at("jarvis.sock"),
         binary: at("jarvis"),
         root: at("jarvis-root"),
         bank: at("jarvis-bank.json"),
@@ -385,8 +386,8 @@ fn with_jarvis() -> (FakeVani, JarvisLocation, String) {
     std::fs::create_dir(&jarvis.root).unwrap();
     std::fs::write(&jarvis.bank, "{}").unwrap();
     let want = format!(
-        "BIN={}\nROOT={}\nBANK={}\n",
-        jarvis.binary, jarvis.root, jarvis.bank
+        "BIN={}\nROOT={}\nBANK={}\nSOCKET={}\n",
+        jarvis.binary, jarvis.root, jarvis.bank, jarvis.socket
     );
     (fake, jarvis, want)
 }
@@ -445,7 +446,7 @@ fn the_saved_jarvis_reaches_ingest() {
         DraftSettings::jobs_backend(settings.path(), &fake.binary, timeout, false, false)
             .ingest(&valid_payload())
     };
-    let saved = json!({"binary": jarvis.binary, "root": jarvis.root, "bank": jarvis.bank});
+    let saved = json!({"socket": jarvis.socket, "binary": jarvis.binary, "root": jarvis.root, "bank": jarvis.bank});
     let file = settings.path().join(JarvisLocation::FILE_NAME);
     std::fs::write(&file, saved.to_string()).unwrap();
     ingest().unwrap();

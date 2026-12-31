@@ -345,6 +345,96 @@ fn a_jarvis_is_absent_configured_or_broken_and_never_silently_dropped() {
 }
 
 #[test]
+fn a_socket_is_a_jarvis_with_or_without_a_binary() {
+    let dir = temp_dir();
+    let (binary, root) = (dir.path().join("jarvis"), dir.path().join("root"));
+    script(&binary, "#!/bin/sh\nexit 0\n");
+    std::fs::create_dir(&root).unwrap();
+    let (binary, root) = (binary.display().to_string(), root.display().to_string());
+    let store = dir.path().join("store");
+    std::fs::create_dir(&store).unwrap();
+    let sock = "/nonexistent/jarvis.sock";
+    let load = |environment: &[(&str, &str)]| {
+        let environment = environment
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect();
+        JarvisLocation::load(&store, &environment, None)
+    };
+    let at = |binary: &str, root: &str| {
+        let mut at = JarvisLocation::new(binary, root, "");
+        at.socket = sock.to_owned();
+        at
+    };
+    let broken = |state: JarvisLocationState| match state {
+        JarvisLocationState::Broken(reason) => reason,
+        state => panic!("{state:?}"),
+    };
+
+    // The variables. A socket nobody listens on yet is still a Jarvis: vani refuses per call.
+    let alone = JarvisLocationState::Configured(at("", ""));
+    assert_eq!(load(&[("VANI_JARVIS_SOCKET", sock)]), alone);
+    let named = [
+        ("VANI_JARVIS_BINARY", &*binary),
+        ("VANI_JARVIS_ROOT", &root),
+    ];
+    let both = JarvisLocationState::Configured(at(&binary, &root));
+    assert_eq!(
+        load(&[("VANI_JARVIS_SOCKET", sock), named[0], named[1]]),
+        both
+    );
+    assert_eq!(
+        broken(load(&[("VANI_JARVIS_SOCKET", "run/jarvis.sock")])),
+        "jarvis socket path must be absolute"
+    );
+    // Half a fallback is a mistake, not a socket alone.
+    broken(load(&[("VANI_JARVIS_SOCKET", sock), named[0]]));
+    broken(load(&[
+        ("VANI_JARVIS_SOCKET", sock),
+        ("VANI_JARVIS_BINARY", "/nonexistent/jarvis"),
+        named[1],
+    ]));
+
+    // What vani is given: nothing for what is not set.
+    assert_eq!(
+        at("", "").environment(),
+        [("VANI_JARVIS_SOCKET".to_owned(), sock.to_owned())].into()
+    );
+    assert_eq!(at(&binary, &root).environment().len(), 3);
+
+    // jarvis.json.
+    let holding = |body: Value| {
+        std::fs::write(store.join(JarvisLocation::FILE_NAME), body.to_string()).unwrap();
+        load(&[])
+    };
+    assert_eq!(holding(json!({ "socket": sock })), alone);
+    assert_eq!(
+        holding(json!({ "socket": sock, "binary": binary, "root": root })),
+        both
+    );
+    for (body, why) in [
+        (json!({ "socket": 7 }), "invalid socket field"),
+        (json!({ "socket": null }), "invalid socket field"),
+        (json!({ "socket": "" }), "missing binary or root"),
+        (json!({ "socket": "jarvis.sock" }), "must be absolute"),
+        (
+            json!({ "socket": sock, "binary": 7, "root": root }),
+            "missing binary or root",
+        ),
+        (
+            json!({ "socket": sock, "binary": binary }),
+            "binary and root must be set",
+        ),
+    ] {
+        let reason = broken(holding(body));
+        assert!(reason.contains(why), "{reason}");
+    }
+    // A variable that is set counts over the file, also when it is only the socket.
+    holding(json!({ "binary": binary, "root": root }));
+    assert_eq!(load(&[("VANI_JARVIS_SOCKET", sock)]), alone);
+}
+
+#[test]
 fn the_marker_is_private_and_written_once() {
     let dir = temp_dir();
     assert!(!exists(dir.path()));

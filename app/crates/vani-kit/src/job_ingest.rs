@@ -282,11 +282,7 @@ impl JobsClient {
         match &self.jarvis {
             JarvisLocationState::Absent => {}
             JarvisLocationState::Configured(at) => {
-                extra.insert("VANI_JARVIS_BINARY".to_owned(), at.binary.clone());
-                extra.insert("VANI_JARVIS_ROOT".to_owned(), at.root.clone());
-                if !at.bank.is_empty() {
-                    extra.insert("VANI_JARVIS_BANK".to_owned(), at.bank.clone());
-                }
+                extra = at.environment();
             }
             JarvisLocationState::Broken(reason) => bail!(BankError::new(
                 format!(

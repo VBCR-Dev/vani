@@ -1009,6 +1009,13 @@ fn jarvis_reaches_the_daemon_and_a_broken_one_refuses_without_leaking_its_file()
             "{name}"
         );
     }
+    let sock = "/run/jarvis.sock";
+    let named = serde_json::json!({"socket": sock, "binary": binary, "root": root, "bank": bank});
+    std::fs::write(&file, named.to_string()).expect("write");
+    let listening = print();
+    let (l, _) = launched(attempted(dir.path(), found(Some(SENTINEL))));
+    let told = l.environment.get("VANI_JARVIS_SOCKET");
+    assert_eq!(told.map(String::as_str), Some(sock));
     contacts::write(dir.path());
     let copied = print();
 
@@ -1025,7 +1032,14 @@ fn jarvis_reaches_the_daemon_and_a_broken_one_refuses_without_leaking_its_file()
     let (why, log) = refusal(attempted(dir.path(), found(Some(SENTINEL))));
     assert!(why.contains("Jarvis") && log.is_some(), "{why}");
 
-    let all = [&absent, &configured, &copied, &broken, &marker_only];
+    let all = [
+        &absent,
+        &configured,
+        &listening,
+        &copied,
+        &broken,
+        &marker_only,
+    ];
     assert_eq!(
         std::collections::HashSet::from(all).len(),
         all.len(),

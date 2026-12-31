@@ -186,9 +186,7 @@ extension JobsClient {
         case .absent:
             break
         case let .configured(loc):
-            extra["VANI_JARVIS_BINARY"] = loc.binary
-            extra["VANI_JARVIS_ROOT"] = loc.root
-            if !loc.bank.isEmpty { extra["VANI_JARVIS_BANK"] = loc.bank }
+            extra = loc.environment
         case let .broken(reason):
             throw BankError("Jarvis is configured but unusable (\(reason)); refusing to ingest jobs without PII protection", code: "unavailable")
         }

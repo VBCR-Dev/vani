@@ -8,14 +8,16 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 )
 
 // scripted serves a socket whose every request goes to answer, which returns
-// the bytes to send and whether to close the connection afterwards.
-func scripted(t *testing.T, answer func(conn int32, req request) (reply string, hangup bool)) string {
+// the bytes to send and whether to close the connection afterwards. A client that
+// hangs up closes ended, once.
+func scripted(t *testing.T, answer func(conn int32, req request) (reply string, hangup bool), ended ...chan struct{}) string {
 	t.Helper()
 	dir, err := os.MkdirTemp("", "vj-")
 	if err != nil {
@@ -32,6 +34,7 @@ func scripted(t *testing.T, answer func(conn int32, req request) (reply string, 
 		_ = os.RemoveAll(dir)
 	})
 	var conns atomic.Int32
+	var once sync.Once
 	go func() {
 		for {
 			c, err := ln.Accept()
@@ -45,6 +48,11 @@ func scripted(t *testing.T, answer func(conn int32, req request) (reply string, 
 				for {
 					var req request
 					if dec.Decode(&req) != nil {
+						once.Do(func() {
+							for _, ch := range ended {
+								close(ch)
+							}
+						})
 						return
 					}
 					reply, hangup := answer(n, req)
@@ -107,6 +115,48 @@ func TestBusySocketIsAskedAgain(t *testing.T) {
 	keys, err := c.List(context.Background())
 	if err != nil || len(keys) != 1 {
 		t.Fatalf("List = %v, %v", keys, err)
+	}
+}
+
+// Another controller holding jarvis is no refusal: the child is asked, and
+// without one the call did not run.
+func TestASocketThatStaysBusyIsUnavailable(t *testing.T) {
+	sock := scripted(t, func(_ int32, req request) (string, bool) { return errReply(req, codeBusy), true })
+	c := client(t, "ok")
+	c.Socket = sock
+	if _, err := c.List(context.Background()); err != nil {
+		t.Fatalf("the child was not asked: %v", err)
+	}
+	_, err := Client{Socket: sock, Timeout: 5 * time.Second}.List(context.Background())
+	if !Unavailable(err) {
+		t.Fatalf("err = %v, want unavailable", err)
+	}
+}
+
+// An idle process must not keep jarvis from the next one.
+func TestAnIdleConnectionIsClosed(t *testing.T) {
+	ended := make(chan struct{})
+	sock := scripted(t, func(_ int32, req request) (string, bool) {
+		if req.Op == opGet { // slower than the idle time: a call in progress is not idle
+			time.Sleep(idleClose + 200*time.Millisecond)
+			return okReply(req, `{"value":{"type":"string","text":"x"}}`), false
+		}
+		return okReply(req, `{"keys":[]}`), false
+	}, ended)
+	c := Client{Socket: sock, Timeout: 5 * time.Second}
+	if _, err := c.List(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Get(context.Background(), "email"); err != nil {
+		t.Fatalf("a call longer than the idle time: %v", err)
+	}
+	select {
+	case <-ended:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the idle connection stayed open")
+	}
+	if _, err := c.List(context.Background()); err != nil {
+		t.Fatalf("a call after the idle close: %v", err)
 	}
 }
 

@@ -28,8 +28,9 @@ const (
 	opGet         = "jarvis.inputs.get"
 	opInsertInput = "jarvis.inputs.insert-input"
 
-	// CodeJarvis is a refused input. CodeBadRequest is a request jarvis could
-	// not decode. CodeUnavailable means serve was not asked or did not answer.
+	// CodeJarvis is an input jarvis refused or could not store or read.
+	// CodeBadRequest is a request jarvis could not decode. CodeUnavailable means
+	// serve was not asked, did not answer, or was busy with another controller.
 	CodeJarvis      = "E_JARVIS"
 	CodeBadRequest  = "E_BAD_REQUEST"
 	CodeUnavailable = "unavailable"
@@ -73,8 +74,8 @@ func Unavailable(err error) bool {
 // set, it runs one `jarvis serve` process per call instead.
 type Client struct {
 	// Socket is the absolute path of a running `jarvis serve --listen` Unix
-	// domain socket. Calls to it share one connection per process, which is
-	// made again when the server has dropped it.
+	// domain socket. Calls close together share one connection per process,
+	// which is closed when idle and made again when needed.
 	Socket string
 	// Binary is the jarvis executable for stdio fallback. Root is the product
 	// root that holds profiles/vani.json. Bank is optional: see BankPath.
@@ -116,6 +117,11 @@ func (c Client) Close() error {
 	return closePooledSocket(filepath.Clean(c.Socket))
 }
 
+// idleClose is how long an unused connection is kept. Jarvis serves one
+// controller at a time, so holding it longer would lock other vani processes
+// out. It is shorter than the time a busy caller waits (maxBusyTries, busyWait).
+const idleClose = 500 * time.Millisecond
+
 // persistentConn is the one connection this process holds to a socket path.
 type persistentConn struct {
 	// turn holds one token: the holder owns the fields below. A channel, not a
@@ -127,6 +133,26 @@ type persistentConn struct {
 	// room bounds the bytes one reply may take, as the stdio path does.
 	room *io.LimitedReader
 	seq  uint64
+	idle *time.Timer
+}
+
+// release gives the turn back and closes the connection if no call uses it soon.
+func (p *persistentConn) release() {
+	if p.conn != nil {
+		p.idle = time.AfterFunc(idleClose, p.closeIdle)
+	}
+	<-p.turn
+}
+
+// closeIdle drops the connection unless a call holds it: that call's release
+// sets the timer again.
+func (p *persistentConn) closeIdle() {
+	select {
+	case p.turn <- struct{}{}:
+		_ = p.drop()
+		<-p.turn
+	default:
+	}
 }
 
 func (p *persistentConn) drop() error {
@@ -299,7 +325,10 @@ func (c Client) callSocket(ctx context.Context, op string, rawParams json.RawMes
 	pc := pooledSocket(path)
 	select {
 	case pc.turn <- struct{}{}:
-		defer func() { <-pc.turn }()
+		if pc.idle != nil {
+			pc.idle.Stop()
+		}
+		defer pc.release()
 	case <-ctx.Done():
 		return false, noAnswer
 	}
@@ -526,6 +555,10 @@ func jarvisError(r response, secret string) error {
 	}
 	if secret != "" {
 		msg = strings.ReplaceAll(msg, secret, "[redacted]")
+	}
+	if code == codeBusy {
+		// Jarvis did not look at the request, so this is no refusal.
+		return &Error{Code: CodeUnavailable, Message: "jarvis is busy with another controller"}
 	}
 	if code != CodeJarvis && code != CodeBadRequest {
 		code = CodeJarvis
