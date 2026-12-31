@@ -165,6 +165,7 @@ var jsonLeaves = []jsonLeaf{
 	{"mcp call", jsonAlways, ""},
 	{"launchd plist", jsonNone, "its output is a launchd plist (XML) to install"},
 	{"support bundle", jsonFlag, ""},
+	{"support import-fixture", jsonFlag, ""},
 	{"data export", jsonFlag, ""},
 	{"data wipe", jsonFlag, ""},
 }
