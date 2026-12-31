@@ -267,6 +267,18 @@ export function aggregateStepEvaluations(
   return { action: "advance", frameId: target.frameId, label: target.label, signature };
 }
 
+/** Gates that can appear after a click on an unchanged step and explain why the page did not advance. */
+const POST_CLICK_GATES: readonly FlowHaltReason[] = ["mfa_or_captcha", "file_missing", "missed_fields", "validation_error"];
+
+/** The gate that holds an unchanged step after its advance click, or null when none is visible. Never an advance. */
+export function postClickGate(
+  evals: readonly FrameStepEvaluation[],
+  flow: Pick<MultiStepFlowRecord, "stepCount" | "maxSteps">,
+): { reason: FlowHaltReason; detail: string } | null {
+  const d = aggregateStepEvaluations(evals, { stepCount: flow.stepCount, maxSteps: flow.maxSteps });
+  return d.action === "halt" && POST_CLICK_GATES.includes(d.reason) ? { reason: d.reason, detail: d.detail } : null;
+}
+
 export function createFlowStore(d: FlowStoreDeps = {}): FlowStore {
   const now = d.now ?? Date.now;
   const ttlMs = d.ttlMs ?? FLOW_TTL_MS;

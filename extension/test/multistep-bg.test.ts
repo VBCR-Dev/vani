@@ -80,6 +80,7 @@ beforeEach(async () => {
   bgModule.multiStepConfig.resumeDelayMs = 20;
   bgModule.multiStepConfig.probeDebounceMs = 15;
   bgModule.multiStepConfig.evaluateTimeoutMs = 5_000;
+  bgModule.multiStepConfig.gateHoldMs = 2_000;
   await bgModule.flowStore.clearAll();
 });
 
@@ -602,5 +603,195 @@ describe("background multi-step flow orchestration", () => {
 
     expect(advanceClicks).toBe(1);
     expect(await bgModule.flowStore.get(20)).toBeNull();
+  });
+
+  const stepReply = (sig: string, over: Record<string, unknown> = {}) => ({
+    missedCount: 0, fileMissing: false, validationError: null, authGate: null,
+    hasFinalSubmit: false, advanceCount: 1, advanceLabel: "Next",
+    stepSignature: sig, hasFields: true, ...over,
+  });
+  const finalReply = (sig: string) => stepReply(sig, { hasFinalSubmit: true, advanceCount: 0 });
+  const FILLED = { outcomes: [], exit: "done", fields: 1 };
+  const PORT_CLOSED_MSG = "The message port closed before a response was received.";
+  const haltReasons = () => sentToTab
+    .filter(s => s.msg.type === "flowSync" && s.msg.active === false)
+    .map(s => s.msg.reason);
+  const settle = (ms: number) => new Promise(r => setTimeout(r, ms));
+
+  test("a probe that hits a navigating frame is inconclusive, and frameReady resumes the flow", async () => {
+    const sender = workdaySender(21);
+    await sendBg({ type: "frameReady" }, sender);
+    bgModule.multiStepConfig.stepWaitMs = 2_000;
+
+    let page: "one" | "leaving" | "two" = "one";
+    let closedProbes = 0;
+    let clicks = 0;
+    let flowId = "";
+    tabResponder = async (_tabId, msg) => {
+      if (msg.type === "fill") return FILLED;
+      if (msg.type === "flowEvaluate") {
+        if (page === "leaving") { closedProbes++; throw new Error(PORT_CLOSED_MSG); }
+        return page === "one" ? stepReply("reload-1") : finalReply("reload-2");
+      }
+      if (msg.type === "flowAdvance") {
+        clicks++;
+        flowId = String(msg.flowId);
+        page = "leaving";
+        setTimeout(() => { void sendBg({ type: "flowStepChanged", flowId }, sender); }, 5);
+        return { clicked: true, label: "Next" };
+      }
+      return { ok: true };
+    };
+
+    await sendBg({ type: "flowStart", portalId: "taleo" }, sender);
+    await waitFor(() => closedProbes > 0);
+    await settle(30);
+    expect(haltReasons()).toEqual([]);
+    expect((await bgModule.flowStore.get(21))?.state).toBe("waiting_transition");
+
+    page = "two";
+    await sendBg({ type: "frameReady" }, sender);
+    await waitFor(() => haltReasons().length > 0);
+    expect(haltReasons()).toEqual(["final_submit"]);
+    expect(clicks).toBe(1);
+  });
+
+  test("a stale timeout evaluation does not halt a flow that frameReady already moved on", async () => {
+    const sender = workdaySender(22);
+    await sendBg({ type: "frameReady" }, sender);
+    bgModule.multiStepConfig.stepWaitMs = 40;
+
+    let clicks = 0;
+    let evals = 0;
+    let rejectStale: ((e: Error) => void) | undefined;
+    let releaseFill: ((r: unknown) => void) | undefined;
+    tabResponder = async (_tabId, msg) => {
+      if (msg.type === "fill") return clicks === 0 ? FILLED : new Promise(r => { releaseFill = r; });
+      if (msg.type === "flowEvaluate") {
+        evals++;
+        if (evals === 1) return stepReply("stale-1");
+        if (evals === 2) return new Promise((_r, rej) => { rejectStale = rej; });
+        return finalReply("stale-2");
+      }
+      if (msg.type === "flowAdvance") { clicks++; return { clicked: true, label: "Next" }; }
+      return { ok: true };
+    };
+
+    await sendBg({ type: "flowStart", portalId: "taleo" }, sender);
+    await waitFor(() => rejectStale !== undefined);
+    await sendBg({ type: "frameReady" }, sender);
+    await waitFor(() => releaseFill !== undefined);
+    rejectStale!(new Error(PORT_CLOSED_MSG));
+    await settle(40);
+    expect(haltReasons()).toEqual([]);
+
+    releaseFill!(FILLED);
+    await waitFor(() => haltReasons().length > 0);
+    expect(haltReasons()).toEqual(["final_submit"]);
+  });
+
+  const gates: Array<[string, Record<string, unknown>, string]> = [
+    ["validation_error", { validationError: "Enter a valid phone number" }, "Enter a valid phone number"],
+    ["mfa_or_captcha", { authGate: "captcha" }, "CAPTCHA"],
+    ["file_missing", { fileMissing: true }, "file upload"],
+    ["missed_fields", { missedCount: 2 }, "2 required fields"],
+  ];
+  for (const [i, [reason, over, detail]] of gates.entries()) {
+    test(`transition timeout reports ${reason} that appeared after the click, not stagnation`, async () => {
+      const tab = 23 + i;
+      const sender = workdaySender(tab);
+      await sendBg({ type: "frameReady" }, sender);
+      let clicks = 0;
+      tabResponder = async (_tabId, msg) => {
+        if (msg.type === "fill") return FILLED;
+        if (msg.type === "flowEvaluate") return clicks === 0 ? stepReply("held") : stepReply("held", over);
+        if (msg.type === "flowAdvance") { clicks++; return { clicked: true, label: "Next" }; }
+        return { ok: true };
+      };
+      await sendBg({ type: "flowStart", portalId: "workday" }, sender);
+      await waitFor(() => haltReasons().length > 0);
+      expect(haltReasons()).toEqual([reason]);
+      expect(String(sentToTab.find(s => s.msg.active === false)!.msg.detail)).toContain(detail);
+      expect(clicks).toBe(1);
+    });
+  }
+
+  test("a probe halts on a gate that holds, but not on one that passes", async () => {
+    const sender = workdaySender(27);
+    await sendBg({ type: "frameReady" }, sender);
+    bgModule.multiStepConfig.stepWaitMs = 5_000;
+    bgModule.multiStepConfig.gateHoldMs = 100;
+
+    let clicks = 0;
+    let evals = 0;
+    let alert: string | null = null;
+    let flowId = "";
+    tabResponder = async (_tabId, msg) => {
+      if (msg.type === "fill") return FILLED;
+      if (msg.type === "flowEvaluate") { evals++; return stepReply("hold", { validationError: alert }); }
+      if (msg.type === "flowAdvance") { clicks++; flowId = String(msg.flowId); return { clicked: true, label: "Next" }; }
+      return { ok: true };
+    };
+    const probe = async () => {
+      const before = evals;
+      await sendBg({ type: "flowStepChanged", flowId }, sender);
+      await waitFor(() => evals > before);
+      await settle(20);
+    };
+
+    await sendBg({ type: "flowStart", portalId: "workday" }, sender);
+    await waitFor(() => clicks === 1);
+    alert = "Saving...";
+    await probe();
+    alert = null;
+    await settle(110);
+    await probe();
+    alert = "Enter a valid phone number";
+    await probe();
+    expect(haltReasons()).toEqual([]);
+    await settle(110);
+    await probe();
+    expect(haltReasons()).toEqual(["validation_error"]);
+    expect(clicks).toBe(1);
+  });
+
+  test("a hint that arrives while a probe is in flight is probed again", async () => {
+    const top = workdaySender(28);
+    const child = { ...workdaySender(28), frameId: 1 };
+    await sendBg({ type: "frameReady" }, top);
+    await sendBg({ type: "frameReady" }, child);
+    bgModule.multiStepConfig.stepWaitMs = 5_000;
+
+    let step = 1;
+    let clicks = 0;
+    let flowId = "";
+    let releaseChild: ((r: unknown) => void) | undefined;
+    const childReply = stepReply("child", { advanceCount: 0 });
+    tabResponder = async (_tabId, msg, frameId) => {
+      if (msg.type === "fill") return FILLED;
+      if (msg.type === "flowEvaluate") {
+        if (frameId === 1) {
+          return clicks === 1 && !releaseChild ? new Promise(r => { releaseChild = r; }) : childReply;
+        }
+        return step === 1 ? stepReply("top-1") : finalReply("top-2");
+      }
+      if (msg.type === "flowAdvance") { clicks++; flowId = String(msg.flowId); return { clicked: true, label: "Next" }; }
+      return { ok: true };
+    };
+
+    await sendBg({ type: "flowStart", portalId: "workday" }, top);
+    await waitFor(() => clicks === 1);
+    await sendBg({ type: "flowStepChanged", flowId }, top);
+    await waitFor(() => releaseChild !== undefined);
+    // Frame 0 has answered with step 1; it now renders step 2 and sends its last hint.
+    step = 2;
+    await sendBg({ type: "flowStepChanged", flowId }, top);
+    await settle(40);
+    releaseChild!(childReply);
+
+    await waitFor(() => haltReasons().length > 1);
+    // Each of the two frames is told once.
+    expect(haltReasons()).toEqual(["final_submit", "final_submit"]);
+    expect(clicks).toBe(1);
   });
 });
