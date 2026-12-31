@@ -38,6 +38,11 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
+// bankMissing is the read failure of a jarvis whose bank path is not a file.
+func bankMissing(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "bank executable is missing")
+}
+
 func client(t *testing.T, mode string) Client {
 	t.Helper()
 	if fakePath == "" {
@@ -57,7 +62,7 @@ func TestPutThenListKeysFailsWhenTheBankIsMissing(t *testing.T) {
 		t.Fatal(err)
 	}
 	keys, err := c.List(context.Background())
-	if !BankMissing(err) {
+	if !bankMissing(err) {
 		t.Fatalf("list = %v, %v; a missing bank must not look like an empty catalog", keys, err)
 	}
 	if keys != nil {
@@ -67,7 +72,7 @@ func TestPutThenListKeysFailsWhenTheBankIsMissing(t *testing.T) {
 		t.Fatal("list error contains the stored value")
 	}
 	text, err := c.Get(context.Background(), "email")
-	if !BankMissing(err) || text != "" {
+	if !bankMissing(err) || text != "" {
 		t.Fatalf("get = %q, %v", text, err)
 	}
 }
@@ -146,7 +151,7 @@ func TestTimeoutDoesNotLookLikeAnEmptyList(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	keys, err := c.List(ctx)
-	if err == nil || keys != nil || BankMissing(err) {
+	if err == nil || keys != nil || bankMissing(err) {
 		t.Fatalf("silent serve list = %v, %v", keys, err)
 	}
 }

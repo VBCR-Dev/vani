@@ -40,6 +40,7 @@ import type { AttachResumeReply, CaptureReply, DraftResponse, FillReply, ScanRep
 import { DEFAULT_STEP_WAIT_MS, flowHaltMessage, type MultiStepFlowRecord } from "./multistep";
 import { createStepDomHintWatcher, evaluatePageStep, hasDeterministicAdvanceControl, scanAdvanceControls } from "./stepgate";
 import { FILL_BUSY, contentListener, currentFillId, fillClaimHeld, fillInvokedByHolder } from "./frames";
+import { type DiagnosticCapturePayload, MAX_DIAG_INVENTORY_ROWS, buildFieldInventory, prestripDocument } from "./diagcapture";
 import { FILLING, NO_FIELDS_TEXT, type OwnFill, createFillPhase, createPanelFill, ownOf, replyOf, stillFilling, totalsOf, totalsText } from "./fillpanel";
 import { unreadSite } from "./jobsites";
 import { getLinkedInDetailReader, isLinkedInJobPage } from "./linkedin-host";

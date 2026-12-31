@@ -70,7 +70,7 @@ func afSetup(t *testing.T, provider string, p *afProvider, mut func(*config.Conf
 	setup(t)
 	// Keep the developer's own Jarvis configuration out of these runs: autofillJarvisStore reads these, and a
 	// configured host would make every autofill test depend on the local Jarvis store.
-	for _, k := range []string{"VANI_JARVIS_BINARY", "VANI_JARVIS_ROOT", "VANI_JARVIS_BANK"} {
+	for _, k := range []string{"VANI_JARVIS_BINARY", "VANI_JARVIS_ROOT", "VANI_JARVIS_BANK", "VANI_JARVIS_SOCKET"} {
 		t.Setenv(k, "")
 	}
 	mustCode(t, 0, "init")
@@ -425,6 +425,7 @@ func TestAutofillJarvisAbsentUsesBankOnly(t *testing.T) {
 	t.Setenv("VANI_JARVIS_BINARY", "")
 	t.Setenv("VANI_JARVIS_ROOT", "")
 	t.Setenv("VANI_JARVIS_BANK", "")
+	t.Setenv("VANI_JARVIS_SOCKET", "")
 	p := &afProvider{text: `{"fields":[]}`}
 	afSetup(t, "claude-code", p, nil)
 	stdout, _ := mustCode(t, 0, "autofill")

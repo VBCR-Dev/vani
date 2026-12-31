@@ -89,10 +89,10 @@ func TestBankMissingIsNotAnEmptyCatalog(t *testing.T) {
 	route := &ask{rd: answered("website")}
 	got := Choose(context.Background(), field(), store, route, &ask{})
 	if got.Status != NotRun || got.Status == Empty || got.Status == Filled {
-		t.Fatalf("bank missing looked like empty or filled: %+v", got)
+		t.Fatalf("store error looked like empty or filled: %+v", got)
 	}
-	if !strings.Contains(got.Note, "bank executable is missing") || got.Note == NotRunNote && !strings.Contains(got.Note, "bank") {
-		t.Fatalf("note %q", got.Note)
+	if got.Detail != "jarvis" || got.Note != NotRunNote || got.FailureScope != FailureStore {
+		t.Fatalf("got %+v, want NotRun/jarvis/store", got)
 	}
 	if route.hits != 0 || strings.Contains(got.Note, secret) || got.Text != "" {
 		t.Fatalf("asked or leaked: %+v hits %d", got, route.hits)
@@ -191,11 +191,11 @@ func TestGetFailureAfterAKeyIsNotAFill(t *testing.T) {
 	if got.Status != Missing || got.Text != "" || got.Status == Filled {
 		t.Fatalf("%+v", got)
 	}
-	store.err = &jarvisio.Error{Code: jarvisio.CodeJarvis, Message: "inputs read failed: bank executable is missing"}
+	store.err = &jarvisio.Error{Code: jarvisio.CodeJarvis, Message: "inputs read failed"}
 	store.gets = 0
 	got = Choose(context.Background(), field(), store, route, &ask{})
-	if got.Status != NotRun || !strings.Contains(got.Note, "bank executable is missing") || got.Text != "" {
-		t.Fatalf("get bank-missing = %+v", got)
+	if got.Status != NotRun || got.Detail != "jarvis" || got.Note != NotRunNote || got.Text != "" {
+		t.Fatalf("get store failure = %+v", got)
 	}
 }
 
@@ -326,11 +326,11 @@ func TestChooseFailureScope(t *testing.T) {
 			t.Fatalf("got %+v, want NotRun/jarvis/store", got)
 		}
 	})
-	t.Run("store_bank_missing", func(t *testing.T) {
-		store := &mem{err: &jarvisio.Error{Code: jarvisio.CodeJarvis, Message: "inputs read failed: bank executable is missing"}}
+	t.Run("store_jarvis_error", func(t *testing.T) {
+		store := &mem{err: &jarvisio.Error{Code: jarvisio.CodeJarvis, Message: "inputs read failed"}}
 		got := Choose(context.Background(), field(), store, &ask{}, &ask{})
-		if got.Status != NotRun || got.Detail != "bank_missing" || got.FailureScope != FailureStore {
-			t.Fatalf("got %+v, want NotRun/bank_missing/store", got)
+		if got.Status != NotRun || got.Detail != "jarvis" || got.FailureScope != FailureStore {
+			t.Fatalf("got %+v, want NotRun/jarvis/store", got)
 		}
 	})
 	t.Run("store_deadline_pre_store", func(t *testing.T) {

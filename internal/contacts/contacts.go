@@ -280,11 +280,6 @@ func fetch(ctx context.Context, store Store, key string) Result {
 }
 
 func storeFailure(err error) Result {
-	if jarvisio.BankMissing(err) {
-		r := notRun("bank_missing", FailureStore)
-		r.Note = NotRunNote + ": bank executable is missing"
-		return r
-	}
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 		return notRun("deadline", FailureStore)
 	}

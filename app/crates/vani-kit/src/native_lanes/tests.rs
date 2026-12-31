@@ -412,10 +412,17 @@ fn a_request_that_waited_past_its_deadline_is_answered_busy_and_never_runs() {
     std::thread::sleep(Duration::from_millis(400));
     h.release();
     eventually("both answered", || replies.total() == 2);
-    assert_eq!(
-        replies.get(1),
-        json!({ "error": "Vani Apply was busy: this lookup request waited 0 s and did not run; try again", "code": "busy" })
-    );
+    // The wait is the real one, in whole seconds: 0 here, or more on a machine that was slow to run this thread.
+    let refused = replies.get(1);
+    let waited = refused["error"]
+        .as_str()
+        .and_then(|e| {
+            e.strip_prefix("Vani Apply was busy: this lookup request waited ")?
+                .strip_suffix(" s and did not run; try again")
+        })
+        .and_then(|s| s.parse::<u64>().ok());
+    assert!(waited.is_some(), "{refused}");
+    assert_eq!(refused["code"], "busy");
     assert_eq!(
         h.started("jobMark"),
         0,

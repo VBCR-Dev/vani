@@ -29,7 +29,7 @@ var autofillJarvisTimeout = 15 * time.Second
 
 // jarvisClientConfigured reports whether a jarvisio.Client has any path set.
 func jarvisClientConfigured(c jarvisio.Client) bool {
-	return c.Binary != "" || c.Root != "" || c.Bank != "" || c.Socket != ""
+	return c.Socket != "" || c.Binary != "" || c.Root != "" || c.Bank != ""
 }
 
 // jarvisStoreConfigured reports whether cat represents a configured Jarvis
