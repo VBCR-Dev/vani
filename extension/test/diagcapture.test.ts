@@ -5,11 +5,15 @@ import {
   DIAG_CHUNK_BYTES,
   MAX_DIAG_INVENTORY_ROWS,
   MAX_DIAG_PAYLOAD_BYTES,
+  MAX_DOM_DEPTH,
   buildFieldInventory,
+  captureGapsNote,
   chunkDiagnosticPayload,
+  htmlSecrets,
   prestripDocument,
 } from "../src/diagcapture";
 import { classify } from "../src/classify";
+import { redactSecrets } from "../src/privacy";
 import type { FieldInfo } from "../src/types";
 
 interface MockAttr { name: string; value: string }
@@ -191,7 +195,8 @@ describe("prestripDocument", () => {
     const htmlEl = new MockEl("html", {}, [head, body]);
     const doc = makeDoc(htmlEl);
 
-    const stripped = prestripDocument(doc);
+    const { html: stripped, truncated } = prestripDocument(doc);
+    expect(truncated).toBe(false);
 
     // Live DOM is untouched.
     expect(input.value).toBe("Alex");
@@ -257,7 +262,8 @@ describe("prestripDocument", () => {
     const nonShadowTpl = new MockEl("template", { id: "top-tpl" }, [new MockNode(3, "TOP_NON_SHADOW_TEMPLATE")]);
     const doc = makeDoc(new MockEl("html", {}, [new MockEl("body", {}, [openHost, closedHost, nonShadowTpl])]));
 
-    const stripped = prestripDocument(doc);
+    const { html: stripped, truncated } = prestripDocument(doc);
+    expect(truncated).toBe(false);
 
     // Open shadow root is emitted as declarative shadow DOM.
     expect(stripped).toContain('<template shadowrootmode="open">');
@@ -283,6 +289,47 @@ describe("prestripDocument", () => {
 
     // Live shadow DOM is untouched.
     expect(shadowInput.value).toBe("ShadowApplicant");
+  });
+});
+
+describe("prestripDocument limits", () => {
+  const nested = (levels: number): Document => {
+    let el = new MockEl("input", { id: "deep" });
+    for (let i = 0; i < levels; i++) el = new MockEl("div", {}, [el]);
+    return makeDoc(new MockEl("html", {}, [el]));
+  };
+
+  test("a form under a few hundred wrappers is kept, and content past the depth limit is reported", () => {
+    const kept = prestripDocument(nested(400));
+    expect(kept.html).toContain('id="deep"');
+    expect(kept.truncated).toBe(false);
+    const cut = prestripDocument(nested(MAX_DOM_DEPTH + 1));
+    expect(cut.html).not.toContain('id="deep"');
+    expect(cut.truncated).toBe(true);
+  });
+
+  test("a secret holding &, <, > or a quote is redacted from text and attributes as the serializer writes them", () => {
+    const password = 'Pa&ss<9>"x';
+    const login = "ann&co";
+    const { html } = prestripDocument(makeDoc(new MockEl("html", {}, [
+      new MockEl("p", { title: password }, [new MockNode(3, `Your password is ${password}, ${login}`)]),
+    ])));
+    expect(redactSecrets(html, htmlSecrets({ passwords: [password], logins: [login] })))
+      .toBe('<!DOCTYPE html>\n<html><p title="[redacted]">Your password is [redacted], [redacted]</p></html>');
+  });
+});
+
+describe("captureGapsNote", () => {
+  test("says how many frames were left out and why, and nothing for a complete capture", () => {
+    expect(captureGapsNote({})).toBe("");
+    expect(captureGapsNote({ frames_omitted: { failed: 1 } })).toBe(" Incomplete: 1 embedded frame left out (1 did not answer).");
+    expect(captureGapsNote({ frames_omitted: { failed: 1, no_host: 1, too_large: 2, limit: 3 }, html_truncated: true }))
+      .toBe(" Incomplete: 7 embedded frames left out (1 did not answer, 1 without a usable host name, 2 too large, 3 over the 8-frame limit); deeply nested page content was cut.");
+  });
+
+  test("the popup adds it to the saved line", () => {
+    const popup = readFileSync(join(import.meta.dir, "../src/popup.ts"), "utf8");
+    expect(popup).toMatch(/Saved locally: \$\{dest\}\$\{r \? captureGapsNote\(r\) : ""\}/);
   });
 });
 

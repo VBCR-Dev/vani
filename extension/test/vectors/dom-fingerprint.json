@@ -1,0 +1,42 @@
+[
+  {
+    "name": "no controls",
+    "html": "<html><body><p>Hi</p></body></html>",
+    "fingerprint": "e3b0c44298fc1c14"
+  },
+  {
+    "name": "values are trimmed but keep their case",
+    "html": "<input NAME=\" First Name﻿ \" id='Fn' Type=\" TEXT \" aria-label=\"Ünï\">",
+    "fingerprint": "60c282a62b382cc6"
+  },
+  {
+    "name": "hidden inputs and buttons do not count",
+    "html": "<form id=f><input type=hidden name=t><button type=submit>Go</button><legend>L</legend><input name=a></form>",
+    "fingerprint": "bd64c5e77bd46c62"
+  },
+  {
+    "name": "a > inside a quoted value ends the tag",
+    "html": "<input name=\"a>b\" id=\"x\"><select data-qa=\"p>q\" id=\"y\">",
+    "fingerprint": "d3bacf0e106cdf36"
+  },
+  {
+    "name": "the first automation id present wins, even empty",
+    "html": "<input data-automation-id=\"\" data-qa=\"q\"><input data-automation-id data-testid=\"t\" data-ui=\"u\"><input data-ui=\"only\">",
+    "fingerprint": "b5fde30c34ac7abf"
+  },
+  {
+    "name": "roles and editable regions",
+    "html": "<div role=\" ComboBox \"></div><div role=\"group\"></div><span contenteditable=\"true\"></span><ul role=listbox></ul><div contenteditable></div><p role=\"textbox\"></p>",
+    "fingerprint": "d67a4f4ba0dacd2f"
+  },
+  {
+    "name": "required forms",
+    "html": "<input name=a required><input name=b aria-required=\"true\"><input name=c aria-required=\"TRUE\">",
+    "fingerprint": "23aed4b3f3d173d6"
+  },
+  {
+    "name": "comments and unclosed tags",
+    "html": "<!-- <input name=no> --><textarea name=yes></textarea><input-x name=dash><input name=\"cut\"",
+    "fingerprint": "cbe1352c5d809efe"
+  }
+]

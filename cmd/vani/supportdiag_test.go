@@ -8,7 +8,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/bharathvbcr/Vani/internal/autofill/eval"
 	"github.com/bharathvbcr/Vani/internal/config"
 	"github.com/bharathvbcr/Vani/internal/contacts"
 	"github.com/bharathvbcr/Vani/internal/track"
@@ -599,40 +601,39 @@ func TestSupportDiagnosticMultiFrameShadowDOMAndLargeInventory(t *testing.T) {
 		t.Fatalf("unexpected imported manifest entry: %+v", imported)
 	}
 
-	// Verify scaffolded .labels.json has abstain:true on self_id/secret rows and empty expected on standard rows.
-	labelsBytes, err := os.ReadFile(filepath.Join(fixturesDir, "workday-real-2026-12.labels.json"))
-	if err != nil {
-		t.Fatal(err)
+	// One labels file per HTML file. Fields the capture withholds (self-ID, secret) get no row: a label with no matcher
+	// matches nothing, and would count as an abstain control that passed.
+	readLabels := func(name string) eval.GroundTruthFile {
+		t.Helper()
+		b, err := os.ReadFile(filepath.Join(fixturesDir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc eval.GroundTruthFile
+		if err := json.Unmarshal(b, &doc); err != nil {
+			t.Fatal(err)
+		}
+		for i, f := range doc.Fields {
+			if f.MatchName == "" && f.MatchLabel == "" {
+				t.Errorf("%s field %d has no matcher: %+v", name, i, f)
+			}
+		}
+		return doc
 	}
-	var labelsDoc struct {
-		Version int    `json:"version"`
-		Portal  string `json:"portal"`
-		Fixture string `json:"fixture"`
-		Host    string `json:"host"`
-		Fields  []struct {
-			MatchName     string   `json:"match_name"`
-			MatchLabel    string   `json:"match_label"`
-			Category      string   `json:"category"`
-			Expected      []string `json:"expected"`
-			Abstain       bool     `json:"abstain"`
-			ExpectedStage string   `json:"expected_stage"`
-		} `json:"fields"`
+	topLabels := readLabels("workday-real-2026-12.labels.json")
+	if topLabels.Fixture != "workday-real-2026-12.html" || len(topLabels.Fields) != 118 {
+		t.Fatalf("unexpected labels doc: fixture=%q fields=%d", topLabels.Fixture, len(topLabels.Fields))
 	}
-	if err := json.Unmarshal(labelsBytes, &labelsDoc); err != nil {
-		t.Fatal(err)
+	if f := topLabels.Fields[0]; f.Abstain || len(f.Expected) != 0 || f.MatchName != "firstName" {
+		t.Fatalf("unexpected standard label row[0]: %+v", f)
 	}
-	if labelsDoc.Fixture != "workday-real-2026-12.html" || len(labelsDoc.Fields) != 122 {
-		t.Fatalf("unexpected labels doc: fixture=%q fields=%d", labelsDoc.Fixture, len(labelsDoc.Fields))
+	frameLabels := readLabels("workday-real-2026-12-frame-7.labels.json")
+	if frameLabels.Fixture != "workday-real-2026-12-frame-7.html" || frameLabels.Host != "job-boards.greenhouse.io" || frameLabels.Portal != "greenhouse" ||
+		len(frameLabels.Fields) != 1 || frameLabels.Fields[0].MatchName != "email" {
+		t.Fatalf("unexpected frame labels doc: %+v", frameLabels)
 	}
-	// Row 0 is standard First Name, row 1 is self_id (abstain), row 2 is secret (abstain), row 121 is subframe secret (abstain).
-	if labelsDoc.Fields[0].Abstain || len(labelsDoc.Fields[0].Expected) != 0 || labelsDoc.Fields[0].MatchName != "firstName" {
-		t.Fatalf("unexpected standard label row[0]: %+v", labelsDoc.Fields[0])
-	}
-	if !labelsDoc.Fields[1].Abstain || labelsDoc.Fields[1].Category != "abstain" || labelsDoc.Fields[1].ExpectedStage != "abstain" {
-		t.Fatalf("expected self_id row[1] to abstain: %+v", labelsDoc.Fields[1])
-	}
-	if !labelsDoc.Fields[2].Abstain || !labelsDoc.Fields[121].Abstain {
-		t.Fatalf("expected secret rows to abstain: row2=%+v row121=%+v", labelsDoc.Fields[2], labelsDoc.Fields[121])
+	if out := stdout.String(); !strings.Contains(out, "3 field(s) have no label row") || !strings.Contains(out, "not scored") {
+		t.Errorf("the reminder does not say what is left to do by hand: %s", out)
 	}
 
 	// Verify import-fixture refuses a tampered bundle containing an identifying word and writes nothing.
@@ -647,5 +648,228 @@ func TestSupportDiagnosticMultiFrameShadowDOMAndLargeInventory(t *testing.T) {
 	}
 	if _, statErr := os.Stat(filepath.Join(tamperedFixturesDir, "bad-import.html")); !errors.Is(statErr, os.ErrNotExist) {
 		t.Fatalf("import-fixture should write no files on failure")
+	}
+}
+
+// diagBundleForImport exports a small bundle with a form-bearing subframe.
+func diagBundleForImport(t *testing.T, e *env, edit func(*diagnosticCaptureInput)) (string, error) {
+	t.Helper()
+	payload := diagnosticCaptureInput{
+		Version: 1, Portal: "workday", Host: "wd5.myworkdayjobs.com", CapturedAt: "2026-12-20T10:00:00Z",
+		HTML:      `<!doctype html><html><body><input name="q1"></body></html>`,
+		Inventory: []diagnosticFieldRow{{Kind: "text", Widget: "native", Cls: "standard", Label: "Question", Name: "q1"}},
+		Frames: []diagnosticFrameInput{{
+			FrameID: 7, Portal: "greenhouse", Host: "job-boards.greenhouse.io",
+			HTML:      `<!doctype html><html><body><input name="q2"></body></html>`,
+			Inventory: []diagnosticFieldRow{{Kind: "text", Widget: "native", Cls: "standard", Label: "Other", Name: "q2"}},
+		}},
+	}
+	if edit != nil {
+		edit(&payload)
+	}
+	in, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(t.TempDir(), "bundle")
+	e.stdin, e.stdout, e.stderr = strings.NewReader(string(in)), &strings.Builder{}, &strings.Builder{}
+	return dir, e.cmdSupport([]string{"bundle", "--diagnostic-stdin", "--json", "--out-dir", dir})
+}
+
+func TestSupportDiagnosticBundleRecordsWhatWasLeftOut(t *testing.T) {
+	e, _ := setupDiagEnv(t, "AcmeSecretEmployer\n", nil, false)
+	section := func(edit func(*diagnosticCaptureInput)) *supportDiagnosticSection {
+		t.Helper()
+		dir, err := diagBundleForImport(t, e, edit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := os.ReadFile(filepath.Join(dir, "support-bundle.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var sb supportBundle
+		if err := json.Unmarshal(b, &sb); err != nil {
+			t.Fatal(err)
+		}
+		return sb.DiagnosticCapture
+	}
+
+	d := section(func(p *diagnosticCaptureInput) {
+		p.HTMLTruncated = true
+		p.Frames[0].HTMLTruncated = true
+		p.FramesOmitted = &diagnosticFramesOmitted{Failed: 1, NoHost: 2, TooLarge: 3, Limit: 4}
+	})
+	if !d.HTMLTruncated || !d.Frames[0].HTMLTruncated || d.FramesTotal != 11 || d.FramesOmitted == nil || *d.FramesOmitted != (diagnosticFramesOmitted{Failed: 1, NoHost: 2, TooLarge: 3, Limit: 4}) {
+		t.Fatalf("the bundle does not record what was left out: %+v", d)
+	}
+	if d := section(nil); d.HTMLTruncated || d.FramesTotal != 1 || d.FramesOmitted != nil {
+		t.Fatalf("a complete capture is marked incomplete: %+v", d)
+	}
+	for _, bad := range []diagnosticFramesOmitted{{Failed: -1}, {Limit: maxDiagnosticOmittedFrames + 1}} {
+		if _, err := diagBundleForImport(t, e, func(p *diagnosticCaptureInput) { p.FramesOmitted = &bad }); err == nil {
+			t.Errorf("frames_omitted %+v was accepted", bad)
+		}
+	}
+}
+
+func TestSupportImportFixtureKeepsHandWork(t *testing.T) {
+	e, _ := setupDiagEnv(t, "AcmeSecretEmployer\n", nil, false)
+	bundle, err := diagBundleForImport(t, e, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const slug = "workday-real-2026-12"
+	dir := t.TempDir()
+	path := func(name string) string { return filepath.Join(dir, name) }
+	run := func(args ...string) error {
+		e.stdout, e.stderr = &strings.Builder{}, &strings.Builder{}
+		return e.cmdSupport(append([]string{"import-fixture", bundle, "--slug", slug, "--fixtures-dir", dir}, args...))
+	}
+	read := func(name string) string {
+		t.Helper()
+		b, err := os.ReadFile(path(name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	write := func(name, s string) {
+		t.Helper()
+		if err := os.WriteFile(path(name), []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := run(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path("manifest.json.lock")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the manifest lock was left behind: %v", err)
+	}
+
+	// The owner completes the labels and adds a second step.
+	const labels, frameLabels = `{"by":"hand"}`, `{"by":"hand too"}`
+	write(slug+".labels.json", labels)
+	write(slug+"-frame-7.labels.json", frameLabels)
+	write(slug+".html", "old page")
+	manifest := `{"version":1,"fixtures":[{"portal":"workday","file":"` + slug + `.html","host":"old.example","capturedAt":"2026-01-01","sanitizedBy":"x","domFingerprint":"old","sourceUrl":"https://wd5.example/a","steps":[{"step":2,"name":"Questions & Legal","file":"` + slug + `-step2.html"}]}]}`
+	write("manifest.json", manifest)
+
+	if err := run(); err == nil || !strings.Contains(err.Error(), "--force") {
+		t.Fatalf("a second import of the slug was not refused: %v", err)
+	}
+	if read(slug+".html") != "old page" || read("manifest.json") != manifest || read(slug+".labels.json") != labels {
+		t.Fatal("a refused import changed a file")
+	}
+
+	if err := run("--force"); err != nil {
+		t.Fatal(err)
+	}
+	if read(slug+".labels.json") != labels || read(slug+"-frame-7.labels.json") != frameLabels {
+		t.Error("--force replaced labels written by hand")
+	}
+	if !strings.Contains(read(slug+".html"), `name="q1"`) {
+		t.Error("--force did not replace the HTML")
+	}
+	var doc struct {
+		Fixtures []struct {
+			diagnosticManifestEntry
+			SourceURL string            `json:"sourceUrl"`
+			Steps     []json.RawMessage `json:"steps"`
+		} `json:"fixtures"`
+	}
+	got := read("manifest.json")
+	if err := json.Unmarshal([]byte(got), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.Fixtures) != 1 || len(doc.Fixtures[0].Steps) != 1 || doc.Fixtures[0].SourceURL == "" || !strings.Contains(got, "Questions & Legal") {
+		t.Errorf("--force lost hand-written manifest keys: %s", got)
+	}
+	if f := doc.Fixtures[0]; f.Host != "wd5.myworkdayjobs.com" || f.DOMFingerprint == "old" || len(f.Frames) != 1 {
+		t.Errorf("--force did not update the manifest entry: %+v", f)
+	}
+
+	// Any one of the slug's files is enough to refuse, the manifest entry included.
+	for _, only := range []string{slug + ".html", slug + ".labels.json", slug + "-frame-7.html", slug + "-frame-7.labels.json", "manifest.json"} {
+		dir = t.TempDir()
+		content := "hand"
+		if only == "manifest.json" {
+			content = manifest
+		}
+		write(only, content)
+		if err := run(); err == nil {
+			t.Errorf("import over an existing %s was not refused", only)
+		}
+		if read(only) != content {
+			t.Errorf("a refused import changed %s", only)
+		}
+	}
+}
+
+func TestSupportImportFixtureWaitsForTheManifestLock(t *testing.T) {
+	old := fixturesLockWait
+	fixturesLockWait = 50 * time.Millisecond
+	defer func() { fixturesLockWait = old }()
+	e, _ := setupDiagEnv(t, "AcmeSecretEmployer\n", nil, false)
+	bundle, err := diagBundleForImport(t, e, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	lock := filepath.Join(dir, "manifest.json.lock")
+	if err := os.WriteFile(lock, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e.stdout, e.stderr = &strings.Builder{}, &strings.Builder{}
+	if err := e.cmdSupport([]string{"import-fixture", bundle, "--slug", "a", "--fixtures-dir", dir}); err == nil || !strings.Contains(err.Error(), "manifest.json.lock") {
+		t.Fatalf("a held manifest lock was ignored: %v", err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("files were written, or another tool's lock removed: %v %v", entries, err)
+	}
+}
+
+// sanitize-fixture.ts wrote (or, for the edge cases, computes in sanitize-fixture.test.ts) these values.
+func TestDiagnosticDOMFingerprintMatchesTheTypeScriptTool(t *testing.T) {
+	dir := filepath.Join("..", "..", "extension", "test", "fixtures")
+	doc, err := readFixturesManifest(filepath.Join(dir, "manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	checked := 0
+	for _, raw := range append(doc.Fixtures, doc.Gates...) {
+		var entry diagnosticManifestEntry
+		if err := json.Unmarshal(raw, &entry); err != nil {
+			t.Fatal(err)
+		}
+		if entry.DOMFingerprint == "" {
+			continue
+		}
+		page, err := os.ReadFile(filepath.Join(dir, entry.File))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := computeDiagnosticDOMFingerprint(string(page)); got != entry.DOMFingerprint {
+			t.Errorf("%s: fingerprint %s, manifest has %s", entry.File, got, entry.DOMFingerprint)
+		}
+		checked++
+	}
+	if checked < 10 {
+		t.Fatalf("only %d fixtures carry a fingerprint", checked)
+	}
+
+	b, err := os.ReadFile(filepath.Join("..", "..", "extension", "test", "vectors", "dom-fingerprint.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var vectors []struct{ Name, HTML, Fingerprint string }
+	if err := json.Unmarshal(b, &vectors); err != nil || len(vectors) == 0 {
+		t.Fatalf("vectors: %d, %v", len(vectors), err)
+	}
+	for _, v := range vectors {
+		if got := computeDiagnosticDOMFingerprint(v.HTML); got != v.Fingerprint {
+			t.Errorf("%s: fingerprint %s, want %s", v.Name, got, v.Fingerprint)
+		}
 	}
 }

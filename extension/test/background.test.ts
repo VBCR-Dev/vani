@@ -1803,6 +1803,87 @@ describe("exportDiagnosticBundle", () => {
     }
   });
 
+  /** Exports tab `id` with frames answering as `reply` says; `logins` maps an origin to its saved username. */
+  async function exportFrames(id: number, frames: Record<number, string>, reply: (frameId: number) => unknown, logins: Record<string, string> = {}) {
+    const topUrl = "https://careers.many-frames.example/jobs/1";
+    tabsById = [{ id, url: topUrl }];
+    let sent = "";
+    const asked: string[] = [];
+    nativeReply = msg => {
+      const m = msg as { op?: string; origin?: string; chunk?: string };
+      if (m.op === "ping") return { ok: true, protocol: 1, rev: 1 };
+      if (m.op === "get") return { rev: 1, bank: { version: 1, answers: {}, settings: { captureSelfId: false, disabledHosts: [] } } };
+      if (m.op === "credGet") {
+        asked.push(m.origin ?? "");
+        const username = logins[m.origin ?? ""];
+        return username ? { found: true, username, password: `pw-${username}` } : { found: false };
+      }
+      if (m.op === "diagnosticBundleChunk") sent += m.chunk ?? "";
+      return { ok: true, dir: "/tmp/b" };
+    };
+    tabReply = (_tab, frameId) => frameId === 0
+      ? { version: 1, portal: "other", host: "careers.many-frames.example", captured_at: "2026-12-19T00:00:00Z", html: "<html><body>Apply</body></html>", inventory: [] }
+      : reply(frameId);
+    try {
+      local = {};
+      await ask({ type: "resetHome" });
+      await ask({ type: "frameReady" }, { tab: { id, url: topUrl }, frameId: 0, url: topUrl });
+      for (const [f, url] of Object.entries(frames)) {
+        await ask({ type: "frameReady" }, { tab: { id, url: topUrl }, frameId: Number(f), url });
+      }
+      const r = await ask({ type: "exportDiagnosticBundle", tabId: id });
+      const payload = JSON.parse(sent || "null") as { frames?: Array<{ frame_id: number; host: string; html: string }>; frames_omitted?: Record<string, number> } | null;
+      return { reply: r.replies[0] as Record<string, unknown>, payload, asked };
+    } finally {
+      nativeReply = undefined;
+      tabReply = () => undefined;
+      tabsById = [];
+    }
+  }
+  const FIELD = { kind: "text", widget: "native", cls: "standard", label: "Name", name: "n", automationId: "", autocomplete: "", required: false, options: 0 };
+
+  test("a form frame registered ninth or later is captured ahead of adverts, with its own origin's login redacted", async () => {
+    const frames: Record<number, string> = {};
+    for (let f = 1; f <= 11; f++) frames[f] = `https://ad${f}.many-frames.example/x`;
+    frames[12] = "https://ats.many-frames.example/form";
+    const r = await exportFrames(146, frames, f => ({
+      host: f === 12 ? "ats.many-frames.example" : `ad${f}.many-frames.example`, portal: "other",
+      html: f === 12 ? "<p>Signed in as kiwi_portal_handle</p>" : "<p>Ad</p>", inventory: f === 12 ? [FIELD] : [],
+    }), { "https://ats.many-frames.example": "kiwi_portal_handle" });
+    expect(r.payload?.frames?.map(f => f.frame_id)).toEqual([12, 1, 2, 3, 4, 5, 6, 7]);
+    expect(r.payload?.frames?.[0]?.html).toBe("<p>Signed in as [redacted]</p>");
+    expect(r.payload?.frames_omitted).toEqual({ limit: 4 });
+    expect(r.reply).toMatchObject({ ok: true, dir: "/tmp/b", frames_omitted: { limit: 4 } });
+    // Only the captured origins and the top page are looked up.
+    expect(r.asked).not.toContain("https://ad9.many-frames.example");
+  });
+
+  test("frames that failed, have no host or are too large are counted, and the rest is still exported", async () => {
+    const r = await exportFrames(147, {
+      1: "https://dead.many-frames.example/", 2: "https://srcdoc.many-frames.example/", 3: "https://big.many-frames.example/", 4: "https://ok.many-frames.example/",
+    }, f => f === 1 ? { error: "no" }
+      : f === 2 ? { host: "", portal: "other", html: "<p>x</p>", inventory: [] }
+        : f === 3 ? { host: "big.many-frames.example", portal: "other", html: "x".repeat(2 * 1024 * 1024), inventory: [FIELD] }
+          : { host: "ok.many-frames.example", portal: "other", html: "<p>ok</p>", html_truncated: true, inventory: [FIELD] });
+    expect(r.payload?.frames).toEqual([expect.objectContaining({ frame_id: 4, html_truncated: true })]);
+    expect(r.payload?.frames_omitted).toEqual({ failed: 1, no_host: 1, too_large: 1 });
+    expect(r.reply).toMatchObject({ ok: true, frames_omitted: { failed: 1, no_host: 1, too_large: 1 }, html_truncated: true });
+  });
+
+  test("a complete capture carries no omission marker", async () => {
+    const r = await exportFrames(148, { 1: "https://ok.many-frames.example/" }, () => ({ host: "ok.many-frames.example", portal: "other", html: "<p>ok</p>", inventory: [] }));
+    expect(r.payload?.frames).toHaveLength(1);
+    expect(r.payload).not.toHaveProperty("frames_omitted");
+    expect(r.reply).not.toHaveProperty("frames_omitted");
+  });
+
+  test("a password holding & and < is redacted from the captured HTML", async () => {
+    const r = await exportFrames(149, { 1: "https://esc.many-frames.example/" }, () => ({
+      host: "esc.many-frames.example", portal: "other", html: "<p>pw-lime&amp;&lt;handle</p>", inventory: [],
+    }), { "https://esc.many-frames.example": "lime&<handle" });
+    expect(r.payload?.frames?.[0]?.html).toBe("<p>[redacted]</p>");
+  });
+
   test("scrubs active portal passwords and non-email usernames from html, inventory, and trace before chunking", async () => {
     const origin = "https://acme-secret.wd5.myworkdayjobs.com";
     const tabUrl = `${origin}/en-US/Careers/apply`;

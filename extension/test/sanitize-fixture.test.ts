@@ -415,6 +415,16 @@ describe("sanitize-fixture SPA state, cookies, and structural fingerprint", () =
     expect(computeDomFingerprint(htmlA)).toBe(computeDomFingerprint(htmlB));
     expect(computeDomFingerprint(htmlA)).not.toBe(computeDomFingerprint(htmlC));
   });
+
+  test("computeDomFingerprint matches the vectors and the manifest vani's Go port is checked against", async () => {
+    const vectors = JSON.parse(await readFile(join(import.meta.dir, "vectors/dom-fingerprint.json"), "utf8")) as Array<{ name: string; html: string; fingerprint: string }>;
+    for (const v of vectors) expect(`${v.name}: ${computeDomFingerprint(v.html)}`).toBe(`${v.name}: ${v.fingerprint}`);
+    const dir = join(import.meta.dir, "fixtures");
+    const manifest = JSON.parse(await readFile(join(dir, "manifest.json"), "utf8")) as { fixtures: Array<{ file: string; domFingerprint?: string }> };
+    for (const f of manifest.fixtures) {
+      if (f.domFingerprint) expect(`${f.file}: ${computeDomFingerprint(await readFile(join(dir, f.file), "utf8"))}`).toBe(`${f.file}: ${f.domFingerprint}`);
+    }
+  });
 });
 
 describe("sanitize-fixture prefilled user values", () => {

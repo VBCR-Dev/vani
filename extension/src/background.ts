@@ -1,7 +1,7 @@
 // Background service worker: the single writer to the answer bank, and the
 // keyboard shortcut. It makes no network requests.
 import { createLock } from "./guards";
-import { MAX_DIAG_FRAMES, MAX_DIAG_PAYLOAD_BYTES, chunkDiagnosticPayload } from "./diagcapture";
+import { MAX_DIAG_FRAMES, MAX_DIAG_PAYLOAD_BYTES, type OmittedFrames, chunkDiagnosticPayload, diagnosticHostOk, htmlSecrets } from "./diagcapture";
 import { type Answer, type Bank, emptyBank, ownAnswer } from "./types";
 import { BASICS_HOST, type CaptureResult, MAX_OPTIONS, MAX_VALUE_CHARS, hostDisabled, hostInDisabledList, mergeCapture, mergeCaptureDelta, parseBank } from "./bank";
 import {
@@ -96,6 +96,9 @@ const draft = createDrafter();
 /** The build id build.ts injected; "" when the script was not bundled (tests, live checks). */
 const BUILD = typeof VANI_BUILD_ID === "string" ? VANI_BUILD_ID : "";
 
+/** Room kept in a diagnostic payload for the `frames` and `frames_omitted` members around the frames themselves. */
+const DIAG_FRAMES_OVERHEAD_BYTES = 512;
+
 /** Frames per fill that get a "did not answer" report: a page with many broken frames must not flood the log. */
 const MAX_FRAME_REPORTS = 10;
 
@@ -185,14 +188,21 @@ async function clearTabAttemptIdIfOriginMismatch(tabId: number, nextOrigin: stri
   });
 }
 
+let disabledHostsRead: Promise<readonly string[] | null> | undefined;
+
 /**
- * Resolve disabledHosts for fill-report gating: reads the memoized bank when online, falling back to the
+ * Resolve disabledHosts for fill-report gating: reads the bank fresh when online, so a site just turned off in the Mac
+ * app sends nothing (a page's frames report together, and share the read in flight), falling back to the
  * local chrome.storage.local mirror only on BankUnreachableError (including TransportError) or VaultLockedError.
  * Returns null (fail closed) on any other error or when no mirror has ever been written on this install.
  */
-async function resolveDisabledHostsForReport(): Promise<readonly string[] | null> {
+function resolveDisabledHostsForReport(): Promise<readonly string[] | null> {
+  return disabledHostsRead ??= readDisabledHostsForReport().finally(() => { disabledHostsRead = undefined; });
+}
+
+async function readDisabledHostsForReport(): Promise<readonly string[] | null> {
   try {
-    return (await loadBank()).settings.disabledHosts;
+    return (await loadBank({ fresh: true })).settings.disabledHosts;
   } catch (e) {
     if (e instanceof BankUnreachableError || e instanceof VaultLockedError) {
       return await loadCachedDisabledHosts();
@@ -247,7 +257,7 @@ function scrubDiagnosticInventory(inventory: unknown[], secrets: SecretRedaction
 function scrubDiagnosticCapture(capture: Record<string, unknown>, secrets: SecretRedactionList): Record<string, unknown> {
   const out = { ...capture };
   if (!hasActiveSecrets(secrets)) return out;
-  if (typeof out.html === "string") out.html = redactSecrets(out.html, secrets);
+  if (typeof out.html === "string") out.html = redactSecrets(out.html, htmlSecrets(secrets));
   if (Array.isArray(out.inventory)) out.inventory = scrubDiagnosticInventory(out.inventory, secrets);
   if (typeof out.trace !== "object" || out.trace === null || Array.isArray(out.trace)) return out;
   const validTrace = validateFillReport(out.trace);
@@ -2401,30 +2411,69 @@ async function handle(msg: ToBackground, ctx: SenderContext): Promise<unknown> {
         const fh = typeof a.reply.host === "string" ? a.reply.host.toLowerCase() : "";
         if (fh && hostDisabled(snap.bank, fh)) return { error: `Diagnostic capture is disabled for ${fh}.`, code: "disabled" };
       }
-      // A login can belong to an embedded frame's origin (a Workday frame in a careers page), so read each one's.
-      for (const p of pages.slice(0, MAX_DIAG_FRAMES)) await credentials.hydrateActiveSecrets(originOfUrl(p));
+      const enc = new TextEncoder();
+      const bytes = (v: unknown): number => enc.encode(JSON.stringify(v)).byteLength + 1;
+      const omitted = { failed: cap.failed.filter(f => f.frameId !== 0).length, no_host: 0, too_large: 0, limit: 0 };
+      const usable: Array<{ frameId: number; host: string; capture: Record<string, unknown>; fields: number }> = [];
+      for (const { frameId, reply: r } of cap.answered) {
+        if (frameId === 0) continue;
+        if (typeof r.html !== "string" || !r.html.trim() || !Array.isArray(r.inventory)) { omitted.failed++; continue; }
+        const fh = typeof r.host === "string" ? r.host.toLowerCase() : "";
+        // An opaque frame (a sandboxed srcdoc) has no host, and the receiver refuses a whole capture over one.
+        if (!diagnosticHostOk(fh)) { omitted.no_host++; continue; }
+        usable.push({
+          frameId,
+          host: fh,
+          fields: r.inventory.length,
+          capture: {
+            frame_id: frameId,
+            host: fh,
+            portal: typeof r.portal === "string" ? r.portal : "other",
+            html: r.html,
+            ...(r.html_truncated === true ? { html_truncated: true } : {}),
+            inventory: r.inventory,
+            ...(typeof r.inventory_total === "number" ? { inventory_total: r.inventory_total } : {}),
+            ...(r.inventory_truncated === true ? { inventory_truncated: true } : {}),
+            ...(r.trace ? { trace: r.trace } : {}),
+          },
+        });
+      }
+      // Frames holding fields come first, so an advert never takes the application form's place.
+      usable.sort((a, b) => Number(b.fields > 0) - Number(a.fields > 0) || a.frameId - b.frameId);
+      const chosen: typeof usable = [];
+      let room = MAX_DIAG_PAYLOAD_BYTES - DIAG_FRAMES_OVERHEAD_BYTES - bytes(ans);
+      for (const f of usable) {
+        if (chosen.length >= MAX_DIAG_FRAMES) { omitted.limit++; continue; }
+        const size = bytes(f.capture);
+        if (size > room) { omitted.too_large++; continue; }
+        room -= size;
+        chosen.push(f);
+      }
+      // A login can belong to an embedded frame's origin (a Workday frame in a careers page), so read each captured one's
+      // before anything is redacted. A frame registered without a matching origin is looked up by the host it answered with.
+      const entries = new Map((await frameRegistry.entries(tab.id).catch(() => [])).map(e => [e.frameId, e.origin]));
+      const origins = new Set<string>();
+      for (const f of chosen) {
+        const o = entries.get(f.frameId);
+        origins.add(o && hostOfURL(o) === f.host ? o : `https://${f.host}`);
+      }
+      for (const o of origins) await credentials.hydrateActiveSecrets(o);
       const activeSecrets = credentialSecrets(await credentials.hydrateActiveSecrets(originOfUrl(tab.url)));
       const payload = scrubDiagnosticCapture(ans, activeSecrets);
-      const enc = new TextEncoder();
+      // Redacting can lengthen a capture, so the size is checked again.
+      room = MAX_DIAG_PAYLOAD_BYTES - DIAG_FRAMES_OVERHEAD_BYTES - bytes(payload);
       const subframes: Array<Record<string, unknown>> = [];
-      for (const a of cap.answered) {
-        if (a.frameId === 0 || subframes.length >= MAX_DIAG_FRAMES) continue;
-        const r = a.reply;
-        if (typeof r.html !== "string" || !r.html.trim() || !Array.isArray(r.inventory)) continue;
-        const entry = scrubDiagnosticCapture({
-          frame_id: a.frameId,
-          host: typeof r.host === "string" ? r.host : "",
-          portal: typeof r.portal === "string" ? r.portal : "other",
-          html: r.html,
-          inventory: r.inventory,
-          ...(typeof r.inventory_total === "number" ? { inventory_total: r.inventory_total } : {}),
-          ...(r.inventory_truncated === true ? { inventory_truncated: true } : {}),
-          ...(r.trace ? { trace: r.trace } : {}),
-        }, activeSecrets);
-        const candidate = { ...payload, frames: [...subframes, entry] };
-        if (enc.encode(JSON.stringify(candidate)).byteLength <= MAX_DIAG_PAYLOAD_BYTES) subframes.push(entry);
+      for (const f of chosen) {
+        const entry = scrubDiagnosticCapture(f.capture, activeSecrets);
+        const size = bytes(entry);
+        if (size > room) { omitted.too_large++; continue; }
+        room -= size;
+        subframes.push(entry);
       }
       if (subframes.length > 0) payload.frames = subframes;
+      const framesOmitted: OmittedFrames = Object.fromEntries(Object.entries(omitted).filter(([, n]) => n > 0));
+      const incomplete = Object.keys(framesOmitted).length > 0;
+      if (incomplete) payload.frames_omitted = framesOmitted;
       let chunks: string[];
       try { chunks = chunkDiagnosticPayload(JSON.stringify(payload)); } catch (e) {
         return { error: e instanceof Error ? e.message : String(e), code: "too_large" };
@@ -2437,8 +2486,11 @@ async function handle(msg: ToBackground, ctx: SenderContext): Promise<unknown> {
           return { error: typeof rec?.error === "string" ? rec.error : "Chunk upload failed.", code: typeof rec?.code === "string" ? rec.code : "native" };
         }
       }
-      return native({ op: "diagnosticBundleFinish", uploadId, chunkCount: chunks.length }, NATIVE_OP_BUDGET_MS.diagnosticBundle);
-
+      const done = await native({ op: "diagnosticBundleFinish", uploadId, chunkCount: chunks.length }, NATIVE_OP_BUDGET_MS.diagnosticBundle);
+      const saved = replyRecord(done);
+      if (saved === null || isHostError(done)) return done;
+      const cut = payload.html_truncated === true || subframes.some(f => f.html_truncated === true);
+      return { ...saved, ...(incomplete ? { frames_omitted: framesOmitted } : {}), ...(cut ? { html_truncated: true } : {}) };
     }
     case "bootContent": {
       if (ctx.tabId === undefined || ctx.frameId === undefined) return { error: "not from a frame", code: "bad_request" };
@@ -2651,7 +2703,9 @@ async function handle(msg: ToBackground, ctx: SenderContext): Promise<unknown> {
         const enriched = validateFillReport({ ...restReport, ...(attemptId ? { attemptId } : {}), ...(frameTopology ? { frameTopology } : {}) });
         if (enriched !== null) report = enriched;
       }
+      // A login can be saved under an embedded frame's own origin as well as the tab's.
       const pageOrigin = originOfUrl(ctx.tabURL) ?? ctx.origin;
+      if (ctx.origin !== pageOrigin) await credentials.hydrateActiveSecrets(ctx.origin);
       const activeSecrets = credentialSecrets(await credentials.hydrateActiveSecrets(pageOrigin));
       await sendFillReport(report, own, tabHost ?? own, undefined, activeSecrets);
       return { ok: true };

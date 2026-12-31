@@ -2,6 +2,7 @@
 // and chunking helper. Invoked only on explicit popup export; never on Fill.
 import { scrubContactTokens } from "./legal";
 import type { FillReport } from "./fillreportwire";
+import type { SecretRedactionList } from "./privacy";
 
 export const DIAG_CHUNK_BYTES = 256 * 1024;
 export const MAX_DIAG_CHUNKS = 16;
@@ -21,11 +22,23 @@ export interface DiagnosticFieldRow {
   options: number;
 }
 
+/**
+ * Registered subframes left out of a capture, counted by why: no usable answer (`failed`), no host name the receiver
+ * accepts (`no_host`), over the payload size (`too_large`), or over MAX_DIAG_FRAMES (`limit`).
+ */
+export interface OmittedFrames {
+  failed?: number;
+  no_host?: number;
+  too_large?: number;
+  limit?: number;
+}
+
 export interface DiagnosticFrameCapture {
   frame_id: number;
   host: string;
   portal: string;
   html: string;
+  html_truncated?: boolean;
   inventory: DiagnosticFieldRow[];
   inventory_total?: number;
   inventory_truncated?: boolean;
@@ -38,11 +51,14 @@ export interface DiagnosticCapturePayload {
   host: string;
   captured_at: string;
   html: string;
+  html_truncated?: boolean;
   inventory: DiagnosticFieldRow[];
   inventory_total?: number;
   inventory_truncated?: boolean;
   trace?: FillReport;
   frames?: DiagnosticFrameCapture[];
+  /** Present only when a subframe was left out. */
+  frames_omitted?: OmittedFrames;
 }
 
 export interface DiagnosticFieldSource {
@@ -65,7 +81,14 @@ const STRIP_ATTRS = new Set([
 ]);
 const DROP_TAGS = new Set(["script", "noscript", "iframe", "object", "embed"]);
 const VOID_TAGS = new Set(["area", "base", "br", "col", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"]);
-const MAX_DOM_DEPTH = 128;
+/** The depth at which Chrome's HTML parser flattens nesting; only a script builds a deeper page. */
+export const MAX_DOM_DEPTH = 512;
+/** Hosts the receiver accepts (vani: diagHostRe). */
+const DIAG_HOST_RE = /^[a-z0-9.-]{1,253}$/;
+
+export function diagnosticHostOk(host: string): boolean {
+  return DIAG_HOST_RE.test(host);
+}
 
 function escText(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -73,6 +96,12 @@ function escText(s: string): string {
 
 function escAttr(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+}
+
+/** The secrets as given and as this serializer writes them in text and in attributes, to redact from its HTML. */
+export function htmlSecrets(s: SecretRedactionList): SecretRedactionList {
+  const forms = (list: readonly string[]): string[] => [...new Set(list.flatMap(v => [v, escText(v), escAttr(v)]))];
+  return { passwords: forms(s.passwords), logins: forms(s.logins) };
 }
 
 function isChoiceEl(el: Element): boolean {
@@ -85,8 +114,11 @@ function isChoiceEl(el: Element): boolean {
   return role === "combobox" || (role === "option" && el.getAttribute("aria-selected") === "true");
 }
 
-function serializeNode(node: Node, clearChoice: boolean, rawText: boolean, depth: number): string {
-  if (depth > MAX_DOM_DEPTH) return "";
+function serializeNode(node: Node, clearChoice: boolean, rawText: boolean, depth: number, state: { truncated: boolean }): string {
+  if (depth > MAX_DOM_DEPTH) {
+    if (node.nodeType === 1 || (node.nodeType === 3 && (node.textContent ?? "").trim() !== "")) state.truncated = true;
+    return "";
+  }
   if (node.nodeType === 8) return "";
   if (node.nodeType === 3) {
     if (clearChoice) return "";
@@ -116,18 +148,38 @@ function serializeNode(node: Node, clearChoice: boolean, rawText: boolean, depth
   const sr = (el as HTMLElement).shadowRoot;
   if (sr && sr.mode !== "closed") {
     out += '<template shadowrootmode="open">';
-    for (const c of Array.from(sr.childNodes)) out += serializeNode(c, clearHere, false, depth + 1);
+    for (const c of Array.from(sr.childNodes)) out += serializeNode(c, clearHere, false, depth + 1, state);
     out += "</template>";
   }
   const childRaw = tag === "style";
-  for (const c of Array.from(el.childNodes)) out += serializeNode(c, clearHere, childRaw, depth + 1);
+  for (const c of Array.from(el.childNodes)) out += serializeNode(c, clearHere, childRaw, depth + 1, state);
   return `${out}</${tag}>`;
 }
 
-export function prestripDocument(doc: Document): string {
+/** The page as value-free HTML; `truncated` when content nested deeper than MAX_DOM_DEPTH was left out. */
+export function prestripDocument(doc: Document): { html: string; truncated: boolean } {
   const root = doc.documentElement;
-  if (!root) return "<!DOCTYPE html><html><body></body></html>";
-  return `<!DOCTYPE html>\n${serializeNode(root, false, false, 0)}`;
+  if (!root) return { html: "<!DOCTYPE html><html><body></body></html>", truncated: false };
+  const state = { truncated: false };
+  const html = `<!DOCTYPE html>\n${serializeNode(root, false, false, 0, state)}`;
+  return { html, truncated: state.truncated };
+}
+
+/** What a finished export left out, for the popup's result line, or "" when nothing was. */
+export function captureGapsNote(r: { frames_omitted?: OmittedFrames; html_truncated?: boolean }): string {
+  const o = r.frames_omitted ?? {};
+  const why = [
+    o.failed ? `${o.failed} did not answer` : "",
+    o.no_host ? `${o.no_host} without a usable host name` : "",
+    o.too_large ? `${o.too_large} too large` : "",
+    o.limit ? `${o.limit} over the ${MAX_DIAG_FRAMES}-frame limit` : "",
+  ].filter(Boolean);
+  const n = (o.failed ?? 0) + (o.no_host ?? 0) + (o.too_large ?? 0) + (o.limit ?? 0);
+  const notes = [
+    n > 0 ? `${n} embedded ${n === 1 ? "frame" : "frames"} left out (${why.join(", ")})` : "",
+    r.html_truncated ? "deeply nested page content was cut" : "",
+  ].filter(Boolean);
+  return notes.length > 0 ? ` Incomplete: ${notes.join("; ")}.` : "";
 }
 
 export function buildFieldInventory(

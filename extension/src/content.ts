@@ -3975,12 +3975,14 @@ if (!window.__vaniApply && !coveredByParent()) {
       const s = scanForm(document);
       const trace = lastFillReport && lastFillReport.href === location.href ? lastFillReport.report : undefined;
       const inventory = buildFieldInventory(s.refs, info => classify(info as FieldInfo));
+      const page = prestripDocument(document);
       return {
         version: 1,
         portal: portalId(),
         host: location.hostname.toLowerCase(),
         captured_at: new Date().toISOString(),
-        html: prestripDocument(document),
+        html: page.html,
+        ...(page.truncated ? { html_truncated: true } : {}),
         inventory,
         inventory_total: s.refs.length,
         ...(s.refs.length > MAX_DIAG_INVENTORY_ROWS ? { inventory_truncated: true } : {}),
