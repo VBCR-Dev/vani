@@ -365,6 +365,42 @@ describe("shared ScanCoordinator caching, invalidation, shadow-host tracking, an
     coord.dispose();
   });
 
+  test("finds a shadow root attached after its host was scanned, though no mutation record says so", () => {
+    const doc = new FDocument();
+    makeLabeledInput(doc, "first", "First Name");
+    const host = doc.el("x-verify", {});
+    doc.body.append(host);
+    const coord = createScanCoordinator(doc as unknown as Document);
+    expect(coord.scan().roots.length).toBe(1);
+
+    const code = doc.el("input", { id: "late", type: "text", name: "late", "aria-label": "Late Field" }) as FInput;
+    attachOpenShadow(host, code);
+    const after = coord.scan(); // the cached scan is not served
+    expect(after.roots.length).toBe(2);
+    expect(after.refs.map(r => r.info.label)).toEqual(["First Name", "Late Field"]);
+    coord.dispose();
+  });
+
+  test("keeps a closed shadow root on every later scan", () => {
+    const doc = new FDocument();
+    const host = doc.el("x-closed", {});
+    doc.body.append(host);
+    const inp = doc.el("input", { id: "c", type: "text", name: "c", "aria-label": "Closed Field" }) as FInput;
+    const sr = attachOpenShadow(host, inp);
+    (host as unknown as { shadowRoot: unknown }).shadowRoot = null;
+    const g = globalThis as Record<string, unknown>;
+    const saved = g.chrome;
+    g.chrome = { dom: { openOrClosedShadowRoot: (el: unknown) => (el === host ? sr : null) } };
+    try {
+      const coord = createScanCoordinator(doc as unknown as Document);
+      for (let i = 0; i < 3; i++) {
+        expect(coord.scan().refs.map(r => r.info.label)).toEqual(["Closed Field"]);
+        coord.invalidate();
+      }
+      coord.dispose();
+    } finally { g.chrome = saved; }
+  });
+
   test("shares a single MutationObserver per root between tracker and ScanCoordinator", () => {
     TestMO.reset();
     const doc = new FDocument();

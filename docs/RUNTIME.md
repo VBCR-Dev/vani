@@ -611,7 +611,10 @@ without the other) stops those runs instead of counting as "no Jarvis". Whether 
 
 Every Fill, page step (Next, Enter, route change), Submit, Review, Apply, correction (you changed
 what Fill wrote), undo, Fill frame that did not answer, and save (Submit, Next, Save answers) that stored
-one or more of your own answers sends one report. The save's report (trigger `capture`) holds one
+one or more of your own answers sends one report. For about 4 s after a Fill the page is watched for
+fields it wipes or reveals late; when there were any, a second report (trigger `reconcile`, same attempt
+id) says which were put back (`wiped_recovered`), lost (`wiped_lost`) or filled late (`late_filled`), and
+why a late field was not filled. The save's report (trigger `capture`) holds one
 "learned" row per answer newly saved or changed (labels and ids only, never the answer; none for a
 secret, a self-ID field you keep out of the bank, a draft or a provider's value). The extension builds it
 (`extension/src/fillreport.ts`), checks it against the contract (`extension/src/fillreportwire.ts`),
@@ -623,7 +626,9 @@ the privacy terms are in `extension/README.md` ("Fill reports").
 
 `vani autofill issues [--host H] [--portal P] [--timing] [--all] [--limit N] [--json]` groups the reports by
 portal, then host, then issue (trigger, reason, kind, widget, label, name, automation id). Each issue
-carries counts, first and last seen, and the release it was last seen on. A row is "possibly fixed"
+carries counts, first and last seen, and the release it was last seen on. Rows of fields that ended up filled
+(`filled`, `has_value`, `late_filled`, `wiped_recovered`) are not issues; `--inventory` and `--attempt`
+still list them, and `wiped_lost` is an issue. A row is "possibly fixed"
 when its host has a later release's report of the same trigger without it.
 
 A no_match, not_run or manual issue is "answered since <time>" when a later `capture` report on the same

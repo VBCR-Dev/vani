@@ -17,7 +17,7 @@ import { DRAFT_VALUE_ATTR, clearDraftUserEdit, evaluateCoverGate, evaluateWrites
 import { FIELD_DESC_ID, type ChooseBudget, type FillOutcome, beginFill, clearMarks, createEmptyListCollector, fillAll, fillRef, insertDraft, filledElements, newFillDeadline, newPromptBudget, onFillTeardown, peekLazyOptions, realClick, recentGuardedWrites, stripFieldDescToken, undoCount, undoFill, unmarkField } from "./fill";
 import { type EntryOps, type Swept, entriesCount, entriesLine, runEntries, sweepEmptyEntries, undoEntries } from "./entries";
 import { MAX_CONTACT_ASKS, NOT_RUN_NOTE, createFillContacts, jarvisKeyOf, loadReviewContacts, readGet } from "./contacts";
-import { type RowExtra, bankAnswerValues, buildFillReport, createFillTelemetry, errorOf, initialIfFresh, learnableSubmit, mergeContactTexts, personalValues, reconcileFillReport, rowOf, rowsFromAudit } from "./fillreport";
+import { type RowExtra, bankAnswerValues, buildFillReport, createFillTelemetry, createReconcileIndex, errorOf, initialIfFresh, learnableSubmit, mergeContactTexts, personalValues, reconcileFillReport, rowOf, rowsFromAudit } from "./fillreport";
 import { MAX_ROWS, type Exit, type FillReport, type FillReportRow, type RowReason, type SubmitGateCode, type SubmitReport, type Trigger } from "./fillreportwire";
 import { type Coverage, type PageQuestion, bucketOf, coverageLine, coverageOf, noteLines } from "./coverage";
 import { type FlushResult, MIN_FORM_FIELDS, type Tracker, createTracker, flushNotice } from "./tracker";
@@ -63,7 +63,7 @@ import {
   setButtonHandler, stableElementKey, type OverflowTabindexController,
 } from "./reconcile";
 import { auditForm, jumpToField, onStepUploadTransition, pruneUploadedFields, resetUploadedFields, setUploadStep, watchUploads, type FormAuditReport } from "./formaudit";
-import { challengeHandoffText, createChallengeHandoff, detectChallengeGate } from "./gates";
+import { challengeHandoffText, createChallengeHandoff, detectChallengeGate, liveChallengeRoots } from "./gates";
 import { templateTailoring, openAnswerFill, OPEN_ANSWER_HOLD } from "./tailor";
 import { heldReview, matchField, whyNoMatch } from "./match";
 import { parseCoverGet, type CoverFetch } from "./cover";
@@ -82,7 +82,7 @@ import {
 import { createBankMemo } from "./bankcache";
 import { DEFAULT_OBSERVE_INIT, QUIET_MS, carryMatches, createPausableClock, observeRoots, runRounds, waitForQuiet } from "./rounds";
 import { type PostFillGuard, createPostFillGuard } from "./postfillguard";
-import { type SimilarRequest, awaitsMeaning, emptyReport, matchAll, optionPicker, settleBySimilarity, similarLine } from "./similar";
+import { SIMILAR_PHASE_MS, type SimilarRequest, awaitsMeaning, emptyReport, matchAll, optionPicker, settleBySimilarity, similarLine } from "./similar";
 
 const PANEL_LIST = 8;
 const MAX_APPLY_FAIL_REPORTS = 10;
@@ -272,8 +272,9 @@ async function scanRead(cached: boolean, opts?: { liveInput?: boolean }): Promis
   lastUnknown = b
     ? s.refs.filter(r => matches.has(r) && matches.get(r) === null && !r.manual)
     : s.refs.filter(r => bucketOf(r.info, r.manual, b, location.hostname).bucket === "unknown");
-  const gate = detectChallengeGate(document, { roots: s.roots });
-  challengeHandoff.sync(gate, s.roots);
+  const gateRoots = liveChallengeRoots(document, s.roots);
+  const gate = detectChallengeGate(document, { roots: gateRoots });
+  challengeHandoff.sync(gate, gateRoots);
   const audit = auditForm(s.refs, s.roots, gate);
   lastAudit = audit;
   const portal = detectPortal(document, location.href);
@@ -292,7 +293,7 @@ async function scanRead(cached: boolean, opts?: { liveInput?: boolean }): Promis
 
   return {
     bankUnreadable: b === null,
-    scanContext: { roots: s.roots, challengeGate: gate },
+    scanContext: { roots: gateRoots, challengeGate: gate },
     reply: {
       fields: coverage.found,
       matched: coverage.known,
@@ -325,6 +326,31 @@ function stopPostFillGuard(): void {
 }
 
 onFillTeardown(stopPostFillGuard);
+
+/** The most a new Fill, an Undo or a Submit waits for a follow-up fill it has just stopped to finish the field it is on. */
+const GUARD_IDLE_MS = 2_000;
+/** Kept back from the guard's window for a follow-up fill to write in, after its meaning check. */
+const FOLLOW_UP_WRITE_MS = 1_000;
+
+/** Stop the guard and wait, bounded, until it writes nothing more. */
+async function quietPostFillGuard(): Promise<void> {
+  const g = activeGuard;
+  stopPostFillGuard();
+  if (!g) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([g.idle(), new Promise<void>(resolve => { timer = setTimeout(resolve, GUARD_IDLE_MS); })]);
+  clearTimeout(timer);
+}
+
+/** Wait for `p`, or until `signal` is aborted. */
+function untilAborted(p: Promise<unknown>, signal: AbortSignal): Promise<void> {
+  return new Promise(resolve => {
+    if (signal.aborted) { resolve(); return; }
+    const done = (): void => { signal.removeEventListener("abort", done); resolve(); };
+    signal.addEventListener("abort", done);
+    p.then(done, done);
+  });
+}
 
 /**
  * The cover letter and the resume chosen for this page's job, from the Mac app (through the background); a reason when there
@@ -581,7 +607,7 @@ async function readTypeCity(): Promise<boolean> {
 }
 
 async function performFill(overwrite = false, typeahead = false): Promise<FillReply> {
-  stopPostFillGuard();
+  const quiet = quietPostFillGuard();
   const fillAttemptId = currentFillId();
   const tel = createFillTelemetry(() => performance.now());
   // The one deadline of this Fill (fill.ts FILL_SOFT_MS): the entries phase, the prompts, the rounds and the sweep all draw from it.
@@ -593,6 +619,7 @@ async function performFill(overwrite = false, typeahead = false): Promise<FillRe
   beginFillToast();
   fillPhase.set("reading saved answers");
   try {
+    await quiet;
     // The panel's Fill and the shortcut carry no choice of their own: the popup's stored one applies to them too.
     typeahead ||= await readTypeahead();
     const typeCity = await readTypeCity();
@@ -638,9 +665,10 @@ async function performFill(overwrite = false, typeahead = false): Promise<FillRe
     endScan();
     scanned = first;
     lastStats = statsOf(first);
-    const firstGate = detectChallengeGate(document, { roots: first.roots });
+    const firstRoots = liveChallengeRoots(document, first.roots);
+    const firstGate = detectChallengeGate(document, { roots: firstRoots });
     if (firstGate) {
-      challengeHandoff.sync(firstGate, first.roots);
+      challengeHandoff.sync(firstGate, firstRoots);
       toast(`Paused: ${firstGate.label} detected. Complete verification, then click Resume.`);
       return { outcomes: [], exit: "paused", fields: 0 };
     }
@@ -697,9 +725,10 @@ async function performFill(overwrite = false, typeahead = false): Promise<FillRe
         const s = scanDoc();
         end();
         roots = s.roots;
-        const roundGate = detectChallengeGate(document, { roots: s.roots });
+        const gateRoots = liveChallengeRoots(document, s.roots);
+        const roundGate = detectChallengeGate(document, { roots: gateRoots });
         if (roundGate) {
-          challengeHandoff.sync(roundGate, s.roots);
+          challengeHandoff.sync(roundGate, gateRoots);
           return [];
         }
         return s.refs;
@@ -806,10 +835,11 @@ async function performFill(overwrite = false, typeahead = false): Promise<FillRe
       const reconcileRows: FillReportRow[] = [];
       let reconcileFilled = 0;
       let reconcileEmitted = false;
-      const recordReconcile = (ref: FieldRef, reason: RowReason, extra: RowExtra = {}): void => {
+      const fieldAt = createReconcileIndex(tel.pairs());
+      const recordReconcile = (ref: FieldRef, reason: RowReason, extra: RowExtra = {}, origin: FieldRef = ref): void => {
         syncContactOrigin();
         lastContactTexts = mergeContactTexts(lastContactTexts, tel.contactTexts());
-        const row = rowOf(ref, reason, extra, personalValues({ bank: bk, contacts: lastContactTexts }));
+        const row = rowOf(ref, reason, { ...extra, ...fieldAt(origin) }, personalValues({ bank: bk, contacts: lastContactTexts }));
         if (reconcileRows.length < MAX_RECONCILE_BUFFER) reconcileRows.push(row);
         if (reason === "late_filled" || reason === "wiped_recovered") reconcileFilled++;
         if (lastFillReport && lastFillReport.href === guardHref) {
@@ -852,12 +882,12 @@ async function performFill(overwrite = false, typeahead = false): Promise<FillRe
         },
         onRecovered: entry => {
           const meta = entry.match ? { via: entry.match.via, score: entry.match.score } : {};
-          recordReconcile(entry.ref, "wiped_recovered", meta);
+          recordReconcile(entry.ref, "wiped_recovered", meta, entry.origin);
         },
         onLost: entry => {
           unmarkField(entry.ref);
           const meta = entry.match ? { via: entry.match.via, score: entry.match.score } : {};
-          recordReconcile(entry.ref, "wiped_lost", meta);
+          recordReconcile(entry.ref, "wiped_lost", meta, entry.origin);
         },
         scan: () => {
           const s = scanForm(document);
@@ -865,21 +895,23 @@ async function performFill(overwrite = false, typeahead = false): Promise<FillRe
           lastStats = statsOf(s);
           return s;
         },
-        fillFollowUp: async freshRefs => {
+        fillFollowUp: async (freshRefs, { signal, remainingMs }) => {
           const beforeCount = undoCount();
           const followDeadline = newFillDeadline();
           const followSettled = matchAll(freshRefs, bk, location.hostname, undefined, page);
           const followMeaning = emptyReport();
           const followKeys = [...new Set(freshRefs.map(r => jarvisKeyOf(r.info)).filter(k => k !== ""))].slice(0, MAX_CONTACT_PREFETCH);
           const followPrefetch = followKeys.length > 0 ? fillContacts.prefetch(followKeys) : Promise.resolve();
-          await settleBySimilarity(
+          const followMeaningRun = settleBySimilarity(
             freshRefs,
             followSettled,
             similar,
-            { overwrite: false, bank: bk, host: location.hostname, pageKey: page },
+            { overwrite: false, bank: bk, host: location.hostname, pageKey: page, phaseMs: Math.min(SIMILAR_PHASE_MS, Math.max(0, remainingMs() - FOLLOW_UP_WRITE_MS)) },
             followMeaning,
-          ).catch(() => followMeaning);
-          await followPrefetch;
+          );
+          // Undo, Submit, a new Fill or the end of the window stops the guard: nothing is written after that.
+          await untilAborted(Promise.allSettled([followMeaningRun, followPrefetch]), signal);
+          if (signal.aborted) return { outcomes: [] };
           const followOutcomes = await fillAll(freshRefs, bk, location.hostname, {
             overwrite: false,
             typeahead,
@@ -887,7 +919,10 @@ async function performFill(overwrite = false, typeahead = false): Promise<FillRe
             resume: () => resumeForThisJob(followDeadline.hard),
             cover: () => coverForThisJob(followDeadline.hard),
             pageKey: page,
-            pickOption,
+            pickOption: async (value, options, field) => {
+              const picked = await pickOption(value, options, field);
+              return signal.aborted ? null : picked;
+            },
             matches: followSettled,
             contacts: {
               get: fillContacts.get,
@@ -895,6 +930,7 @@ async function performFill(overwrite = false, typeahead = false): Promise<FillRe
             },
             chooseBudget,
             until: followDeadline.soft,
+            stopped: () => signal.aborted,
             onWritten: tel.onWritten,
             onField: (ref, outcome, ms) => {
               const reason: RowReason = outcome.filled ? "late_filled" : (outcome.reason ?? "no_match");
@@ -959,7 +995,7 @@ function bankKeyOf(b: Bank): string {
 
 /** Put back what the last fill wrote, keeping anything the person has changed since, and say what happened. */
 async function undoLastFill(): Promise<void> {
-  stopPostFillGuard();
+  await quietPostFillGuard(); // what a follow-up was writing is then in the undo list too
   // A field Review's Apply wrote was committed for saving (tracker.commit): put back, it is no longer the owner's answer.
   const restored: Array<{ ref: FieldRef; meta?: FillMatch }> = [];
   const wrote = filledElements(); // before the undo spends the list: what Fill wrote, as against what the person typed
@@ -3670,10 +3706,11 @@ async function submitThisPage(): Promise<{ sent: boolean; code?: string; detail?
     reportSubmit({ outcome: "blocked", gate: "pending" }, { exit: "busy" });
     return { sent: false, code: "pending", detail: "A submit is already in progress." };
   }
-  stopPostFillGuard();
+  const quiet = quietPostFillGuard();
   submitInFlight = true;
   let observer: ReturnType<typeof observeSubmitConfirmation> | undefined;
   try {
+    await quiet;
     if (submitUnconfirmed && (
       (submitUnconfirmedUrl !== null && location.href !== submitUnconfirmedUrl)
       || Date.now() >= submitUnconfirmedExpires
@@ -3684,7 +3721,8 @@ async function submitThisPage(): Promise<{ sent: boolean; code?: string; detail?
     const scan = scanDoc();
     const scanStats = statsOf(scan);
     const refs = scan.refs;
-    const gate = detectChallengeGate(document, { roots: scan.roots });
+    const gateRoots = liveChallengeRoots(document, scan.roots);
+    const gate = detectChallengeGate(document, { roots: gateRoots });
     const audit = auditForm(refs, scan.roots, gate);
     const cover = await coverGate(refs);
     const portal = (() => { try { return detectPortal(document, location.href); } catch { return null; } })();
@@ -3703,7 +3741,7 @@ async function submitThisPage(): Promise<{ sent: boolean; code?: string; detail?
     });
     if (!decision.click) {
       if (decision.code === "challenge" && gate) {
-        challengeHandoff.sync(gate, scan.roots);
+        challengeHandoff.sync(gate, gateRoots);
       }
       // `noAttempt`: this frame has no submit control and began no attempt, the one reply the background may
       // read as a stale form flag. A "controls" abort after submitBegin never carries it.
@@ -3757,7 +3795,8 @@ async function submitThisPage(): Promise<{ sent: boolean; code?: string; detail?
     }
     const freshScan = scanDoc();
     const freshStats = statsOf(freshScan);
-    const freshGate = detectChallengeGate(document, { roots: freshScan.roots });
+    const freshGateRoots = liveChallengeRoots(document, freshScan.roots);
+    const freshGate = detectChallengeGate(document, { roots: freshGateRoots });
     const freshAudit = auditForm(freshScan.refs, freshScan.roots, freshGate);
     const freshPortal = (() => { try { return detectPortal(document, location.href); } catch { return null; } })();
     const freshHasForm = freshScan.refs.length > 0;
@@ -3776,7 +3815,7 @@ async function submitThisPage(): Promise<{ sent: boolean; code?: string; detail?
     if (!freshDecision.click) {
       await releasePending();
       if (freshDecision.code === "challenge" && freshGate) {
-        challengeHandoff.sync(freshGate, freshScan.roots);
+        challengeHandoff.sync(freshGate, freshGateRoots);
       }
       const withAudit = freshDecision.code === "audit" || freshDecision.code === "readback" || freshDecision.code === "unconfirmed" || freshDecision.code === "challenge";
       reportSubmit(

@@ -2543,6 +2543,8 @@ export interface FillOptions {
   uploadMs?: number;
   /** Epoch ms the fill's deadline (FILL_SOFT_MS) comes: an upload wait ends by it. Absent: only uploadMs bounds the wait. */
   until?: number;
+  /** Asked before each field and after each wait for its value: once true, no field is started, and the fields left get no onField call. */
+  stopped?: () => boolean;
   /** The used cover letter for this posting. A missing letter is not replaced with the resume. */
   cover?: () => Promise<CoverFetch>;
   /** The page's posting key. A review answer fills only when it was saved for this key. */
@@ -3381,6 +3383,8 @@ async function writeSupplied(ref: FieldRef, text: string, review: boolean, key: 
   };
 }
 
+const STOPPED = "The fill was stopped.";
+
 /** Fill every field it can: one Fill pass (extract.asFillPass), so the tracker never reads its focus moves as the person's. */
 export function fillAll(refs: FieldRef[], bank: Bank, host: string, opts: FillOptions = {}): Promise<FillOutcome[]> {
   return asFillPass(() => fillAllPass(refs, bank, host, opts));
@@ -3391,9 +3395,15 @@ async function fillAllPass(refs: FieldRef[], bank: Bank, host: string, opts: Fil
   const out = new Array<FillOutcome>(refs.length);
   // One request for the resume per fill, made only if a resume input is there.
   let resume: Promise<ResumeFetch> | undefined;
-  const getResume = opts.resume ? () => (resume ??= opts.resume!()) : undefined;
+  const getResume = opts.resume ? async (): Promise<ResumeFetch> => {
+    const r = await (resume ??= opts.resume!());
+    return isStopped() ? { ok: false, reason: "resume_unavailable", detail: STOPPED } : r;
+  } : undefined;
   let cover: Promise<CoverFetch> | undefined;
-  const getCover = opts.cover ? () => (cover ??= opts.cover!()) : undefined;
+  const getCover = opts.cover ? async (): Promise<CoverFetch> => {
+    const r = await (cover ??= opts.cover!());
+    return isStopped() ? { ok: false, reason: "cover_unavailable", detail: STOPPED } : r;
+  } : undefined;
   let resolvedCountry: Promise<string> | undefined;
   const getCountry = (): Promise<string> => (resolvedCountry ??= (async () => {
     if (opts.country !== undefined) return opts.country;
@@ -3426,7 +3436,11 @@ async function fillAllPass(refs: FieldRef[], bank: Bank, host: string, opts: Fil
     if (jarvisAbsent) return noMatch(ref);
     return { label: ref.info.label, filled: false, reason: "not_run", detail: note && note.includes(NOT_RUN_NOTE) ? note : NOT_RUN_NOTE };
   };
+  const isStopped = (): boolean => opts.stopped?.() === true;
+  const cutShort = (ref: FieldRef): FillOutcome => ({ label: ref.info.label, filled: false, reason: "not_run" });
+  const unreported = new Set<number>();
   const one = async (ref: FieldRef): Promise<FillOutcome> => {
+    if (isStopped()) return cutShort(ref);
     if (ref.info.kind === "file" && isCoverField(ref.info)) {
       if (!getCover) return { label: ref.info.label, filled: false, reason: "no_cover", detail: NO_COVER_CHOSEN };
       return attachCover(ref, getCover, opts);
@@ -3446,6 +3460,7 @@ async function fillAllPass(refs: FieldRef[], bank: Bank, host: string, opts: Fil
       const t0 = now();
       const got = await opts.contacts.get(catalog);
       if (calls) { calls.get++; calls.getMs += Math.max(0, now() - t0); }
+      if (isStopped()) return cutShort(ref);
       if (got.status === "value" && got.text) {
         // A dropdown, native select, or non-text control takes the contact through fillTracked (setSelect, setGroup, etc.)
         // like a saved answer; writeSupplied only handles plain single-element native text and textarea inputs.
@@ -3479,6 +3494,7 @@ async function fillAllPass(refs: FieldRef[], bank: Bank, host: string, opts: Fil
       const took = Math.max(0, now() - t0);
       if (calls) { calls.choose++; calls.chooseMs += took; }
       if (budget) budget.chooseMsLeft -= took;
+      if (isStopped()) return cutShort(ref);
       if (choice.status === "not_run") {
         chooseDown = true;
         if (budget) budget.down = true;
@@ -3493,7 +3509,9 @@ async function fillAllPass(refs: FieldRef[], bank: Bank, host: string, opts: Fil
       return noMatch(ref);
     }
     if (!m) return noMatch(ref);
-    const t = await fillTracked(ref, m, await fillOptsFor(ref));
+    const fieldOpts = await fillOptsFor(ref);
+    if (isStopped()) return cutShort(ref);
+    const t = await fillTracked(ref, m, fieldOpts);
     if (t.written) written.push(t.written);
     return t.outcome;
   };
@@ -3511,6 +3529,7 @@ async function fillAllPass(refs: FieldRef[], bank: Bank, host: string, opts: Fil
         out[i] = { label: refs[i]!.info.label, filled: false, reason: "manual", code: "fill_error" };
       }
       ms[i] = Math.max(0, now() - t0);
+      if (!out[i]!.filled && isStopped()) unreported.add(i);
       if (!wroteFirst && out[i]!.filled) {
         wroteFirst = true;
         try { opts.onWritten?.(); } catch { /* a reporting failure must not change the fill */ }
@@ -3538,6 +3557,7 @@ async function fillAllPass(refs: FieldRef[], bank: Bank, host: string, opts: Fil
   } finally { unwatch(); }
   if (opts.onField) {
     for (let i = 0; i < refs.length; i++) {
+      if (unreported.has(i)) continue;
       try { opts.onField(refs[i]!, out[i]!, ms[i]!); } catch { /* a reporting failure must not change the fill */ }
     }
   }

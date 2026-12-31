@@ -266,6 +266,22 @@ describe("armed submitPage readback and cover-letter integration workflows", () 
     });
   });
 
+  test("a CAPTCHA in a shadow root attached after the first scan stops the submit, before and after submitBegin", async () => {
+    const widget = makeControl("div", { class: "g-recaptcha", "data-sitekey": "synthetic" });
+    const shadow = { nodeType: 11, ownerDocument: page.doc, querySelector: () => null, querySelectorAll: (sel: string) => (sel.includes("g-recaptcha") ? [widget] : []) };
+    const host = makeControl("x-verify", {});
+    await withDom([host], async submit => {
+      expect(await submit()).toEqual({ sent: true });
+      submitBeginReply = () => { host.shadowRoot = shadow; return { ok: true, attemptId: "attempt-late-gate" }; };
+      try {
+        expect((await submit()).code).toBe("challenge"); // attached while the submit was being recorded
+      } finally { submitBeginReply = () => ({ ok: true, attemptId: "attempt-default" }); }
+      expect((await submit()).code).toBe("challenge"); // there from the start of the next one
+      const reply = await sendToContent<{ challengeGate?: { provider: string } }>({ type: "scan" });
+      expect(reply.challengeGate?.provider).toBe("recaptcha");
+    });
+  });
+
   test("drafted select choice passes submitPage while selected and blocks when silently reverted by the page", async () => {
     let selectedIndex = 1;
     const select = makeControl(

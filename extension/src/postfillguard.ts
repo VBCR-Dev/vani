@@ -24,6 +24,15 @@ export interface PostFillGuardEntry {
   review: boolean;
   meaning?: true;
   match?: Match;
+  /** The ref Fill wrote, when the page has since remounted the field and `ref` is its replacement. */
+  origin?: FieldRef;
+}
+
+/** What a follow-up fill needs to stop with the guard: nothing may be written once `signal` is aborted. */
+export interface FollowUpControl {
+  signal: AbortSignal;
+  /** Milliseconds left of the guard's window. */
+  remainingMs(): number;
 }
 
 export interface PostFillGuardDeps {
@@ -35,7 +44,7 @@ export interface PostFillGuardDeps {
   onRecovered?: (entry: PostFillGuardEntry) => void;
   onLost: (entry: PostFillGuardEntry) => void;
   scan: () => { refs: FieldRef[]; roots: readonly Node[] };
-  fillFollowUp: (refs: FieldRef[]) => Promise<{ outcomes: RoundOutcome[]; added?: PostFillGuardEntry[] }>;
+  fillFollowUp: (refs: FieldRef[], control: FollowUpControl) => Promise<{ outcomes: RoundOutcome[]; added?: PostFillGuardEntry[] }>;
   isFillActing?: () => boolean;
   observe?: (roots: readonly Node[], onChange: () => void) => () => void;
   windowMs?: number;
@@ -44,6 +53,7 @@ export interface PostFillGuardDeps {
   settleMs?: number;
   maxFollowUpWaves?: number;
   win?: Pick<Window, "addEventListener" | "removeEventListener"> | null;
+  /** Called once after the guard has stopped and any follow-up fill in flight has settled, or at once when the page unloads. */
   onStop?: () => void;
 }
 
@@ -52,6 +62,8 @@ export interface PostFillGuard {
   active(): boolean;
   cancelElement(el: Element): void;
   checkNow(): Promise<void>;
+  /** Resolves when no check or follow-up fill is running. */
+  idle(): Promise<void>;
 }
 
 interface TrackedEntry {
@@ -85,7 +97,12 @@ function hasNonBlank(vals: readonly string[]): boolean {
 
 /** True when a field's live value is blank (or an unchecked single checkbox when expected was checked). */
 function isBlankFor(entry: PostFillGuardEntry, val: readonly string[]): boolean {
-  if (!hasNonBlank(val)) return true;
+  if (!hasNonBlank(val)) {
+    // A masked or dialog date reads as nothing when the page shows it in another format: only an empty box or a bare mask is blank.
+    const spec = entry.ref.dateSpec?.widget;
+    if (spec !== "masked-text" && spec !== "editable-dialog") return true;
+    return !/\d/.test((entry.ref.els[0] as HTMLInputElement | undefined)?.value ?? "");
+  }
   const { kind, options, multi } = entry.ref.info;
   if (
     kind === "checkbox" &&
@@ -151,6 +168,11 @@ export function createPostFillGuard(deps: PostFillGuardDeps): PostFillGuard {
   let domDirty = false;
   let followUpWaves = 0;
   let checkQueued = false;
+  let followUpRunning = false;
+  let finished = false;
+  let currentCheck: Promise<void> = Promise.resolve();
+  const abort = new AbortController();
+  const endsAt = Date.now() + windowMs;
 
   let windowTimer: ReturnType<typeof setTimeout> | undefined;
   let debounceTimer: ReturnType<typeof setTimeout> | undefined;
@@ -209,7 +231,7 @@ export function createPostFillGuard(deps: PostFillGuardDeps): PostFillGuard {
   };
 
   const onSubmit = (): void => { stop(); };
-  const onNav = (): void => { stop(); };
+  const onNav = (ev: Event): void => { stop(ev.type === "pagehide" || ev.type === "beforeunload"); };
 
   const waitSettle = (ms: number): Promise<void> => {
     if (ms <= 0 || stopped) return Promise.resolve();
@@ -223,9 +245,19 @@ export function createPostFillGuard(deps: PostFillGuardDeps): PostFillGuard {
     });
   };
 
-  const stop = (): void => {
+  const finish = (): void => {
+    if (finished) return;
+    finished = true;
+    for (const w of wins) {
+      try { w.removeEventListener("pagehide", finish); } catch { /* ignore */ }
+    }
+    try { deps.onStop?.(); } catch { /* ignore */ }
+  };
+
+  const stop = (unloading = false): void => {
     if (stopped) return;
     stopped = true;
+    abort.abort();
     clearTimeout(windowTimer);
     clearTimeout(debounceTimer);
     clearTimeout(pollTimer);
@@ -252,7 +284,9 @@ export function createPostFillGuard(deps: PostFillGuardDeps): PostFillGuard {
         try { w.removeEventListener(type, onNav); } catch { /* ignore */ }
       }
     }
-    try { deps.onStop?.(); } catch { /* ignore */ }
+    // A follow-up in flight still has rows to hand over: wait for it, unless the page goes first.
+    if (!followUpRunning || unloading) finish();
+    else for (const w of wins) w.addEventListener("pagehide", finish);
   };
 
   const reconcileTrackedEntry = async (t: TrackedEntry): Promise<void> => {
@@ -314,7 +348,8 @@ export function createPostFillGuard(deps: PostFillGuardDeps): PostFillGuard {
   };
 
   const reconcileRemounts = async (): Promise<{ scanned: { refs: FieldRef[]; roots: readonly Node[] }; mutated: boolean } | undefined> => {
-    if (stopped) return undefined;
+    // A remount is a mutation, so an unchanged page is not scanned again.
+    if (stopped || !domDirty) return undefined;
     const detachedEntries = tracked.filter(t => t.detached && !t.cancelled && !t.lost);
     if (detachedEntries.length === 0) return undefined;
     let scanned: { refs: FieldRef[]; roots: readonly Node[] };
@@ -335,7 +370,7 @@ export function createPostFillGuard(deps: PostFillGuardDeps): PostFillGuard {
       );
       if (!remounted) continue;
 
-      t.entry = { ...t.entry, ref: remounted };
+      t.entry = { ...t.entry, ref: remounted, origin: t.entry.origin ?? t.entry.ref };
       t.detached = false;
       const first = remounted.els[0];
       if (first) trackedEls.add(first);
@@ -347,8 +382,9 @@ export function createPostFillGuard(deps: PostFillGuardDeps): PostFillGuard {
   };
 
   const checkReveals = async (preScanned?: { refs: FieldRef[]; roots: readonly Node[] }): Promise<void> => {
-    if (stopped || followUpWaves >= maxFollowUpWaves || !domDirty) return;
+    if (stopped || !domDirty) return;
     domDirty = false;
+    if (followUpWaves >= maxFollowUpWaves) return;
     let scanned: { refs: FieldRef[]; roots: readonly Node[] };
     if (preScanned) {
       scanned = preScanned;
@@ -364,8 +400,9 @@ export function createPostFillGuard(deps: PostFillGuardDeps): PostFillGuard {
     if (fresh.length === 0) return;
 
     followUpWaves++;
+    followUpRunning = true;
     try {
-      const res = await deps.fillFollowUp(fresh);
+      const res = await deps.fillFollowUp(fresh, { signal: abort.signal, remainingMs: () => Math.max(0, endsAt - Date.now()) });
       recordAttempts(deps.attempted, fresh, res.outcomes);
       if (!stopped && res.added) {
         for (const e of res.added) {
@@ -377,13 +414,20 @@ export function createPostFillGuard(deps: PostFillGuardDeps): PostFillGuard {
       }
     } catch {
       // A failed follow-up round must not leave the guard stuck or throw unhandled rejections.
+    } finally {
+      followUpRunning = false;
+      if (stopped) finish();
     }
   };
 
-  const runCheck = async (): Promise<void> => {
-    if (stopped) return;
-    if (running) { checkQueued = true; return; }
+  const runCheck = (): Promise<void> => {
+    if (stopped) return Promise.resolve();
+    if (running) { checkQueued = true; return Promise.resolve(); }
     running = true;
+    return (currentCheck = runChecks());
+  };
+
+  const runChecks = async (): Promise<void> => {
     try {
       do {
         checkQueued = false;
@@ -438,16 +482,17 @@ export function createPostFillGuard(deps: PostFillGuardDeps): PostFillGuard {
   if (windowMs === 0) {
     stop();
   } else {
-    windowTimer = setTimeout(stop, windowMs);
+    windowTimer = setTimeout(() => { stop(); }, windowMs);
     // Run an immediate check (microtask) to catch any in-pass wipe that occurred before the guard activated.
     queueMicrotask(() => { if (!stopped) void runCheck(); });
     armPoll();
   }
 
   return {
-    stop,
+    stop: () => { stop(); },
     active: () => !stopped,
     cancelElement,
     checkNow: runCheck,
+    idle: () => currentCheck,
   };
 }

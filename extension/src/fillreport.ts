@@ -394,6 +394,28 @@ export function buildFillReport(input: BuildInput): FillReport | null {
   }
 }
 
+/**
+ * Which field a reconcile row is about. A withheld row has no label or id to tell two personal fields apart, so it carries the
+ * round and index of the Fill's own row for that field, or, for a field the Fill never saw, the next free index.
+ */
+export function createReconcileIndex(pairs: readonly FillPair[]): (ref: FieldRef) => Pick<RowExtra, "round" | "fieldIndex"> {
+  const known = new WeakMap<Element, Pick<RowExtra, "round" | "fieldIndex">>();
+  for (const p of pairs) {
+    const el = p.ref.els[0];
+    if (el && p.fieldIndex !== undefined) known.set(el, { round: p.round, fieldIndex: p.fieldIndex });
+  }
+  let next = pairs.length;
+  return ref => {
+    const el = ref.els[0];
+    let at = el ? known.get(el) : undefined;
+    if (!at) {
+      at = { fieldIndex: next++ };
+      if (el) known.set(el, at);
+    }
+    return at;
+  };
+}
+
 const isFilledRowReason = (r: RowReason): boolean =>
   r === "filled" || r === "check" || r === "wiped_recovered" || r === "late_filled";
 
@@ -403,7 +425,9 @@ function sameReconcileField(a: FillReportRow, b: FillReportRow): boolean {
   const aWithheld = a.cls !== "standard" || (a.label === "" && a.name === "" && a.automationId === "");
   const bWithheld = b.cls !== "standard" || (b.label === "" && b.name === "" && b.automationId === "");
   if (aWithheld && bWithheld) {
-    if (a.fieldIndex !== undefined && b.fieldIndex !== undefined) return a.fieldIndex === b.fieldIndex;
+    if (a.fieldIndex !== undefined && b.fieldIndex !== undefined) {
+      return a.fieldIndex === b.fieldIndex && (a.round === undefined || b.round === undefined || a.round === b.round);
+    }
     return true;
   }
   if ((a.section ?? "") !== (b.section ?? "")) return false;

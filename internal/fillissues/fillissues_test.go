@@ -1122,6 +1122,32 @@ func TestEffectivePortalFallbackPrecedenceAndPreservation(t *testing.T) {
 	}
 }
 
+func TestReconcileReportCountsOnlyLostFieldsAsIssues(t *testing.T) {
+	row := func(reason, name string) map[string]any {
+		return map[string]any{"reason": reason, "kind": "text", "widget": "native", "cls": "standard", "label": name, "name": name, "automationId": "", "autocomplete": "", "required": false, "options": 0}
+	}
+	line := variant(t, "2026-12-20T10:00:00Z", "b1", "jobs.example", func(_, rep map[string]any) {
+		rep["v"] = 2
+		rep["trigger"] = "reconcile"
+		rep["attemptId"] = "att-reconcile"
+		rep["rows"] = []any{row("late_filled", "Company"), row("wiped_recovered", "Title"), row("wiped_lost", "Website")}
+	})
+	l, err := Read([]string{writeLog(t, "fill-reports.jsonl", line)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := onlyHost(t, Aggregate(l, Options{Limit: 50, Inventory: true}))
+	if h.IssuesTotal != 1 || h.Issues[0].Reason != "wiped_lost" || h.Issues[0].Name != "Website" {
+		t.Fatalf("issues = %+v, want only the wiped_lost row", h.Issues)
+	}
+	if h.InventoryTotal != 3 {
+		t.Fatalf("inventory total = %d, want all 3 rows", h.InventoryTotal)
+	}
+	if att := InspectAttempt(l, "att-reconcile", Options{}); att.Matched != 1 {
+		t.Fatalf("attempt matched = %d, want 1", att.Matched)
+	}
+}
+
 func TestV2MixedLogKeepsDefaultIssuesAndSupportsInventoryAndAttempt(t *testing.T) {
 	v1Line := variant(t, "2026-12-03T10:00:00Z", "b1", "jobs.example", func(_, rep map[string]any) {
 		rep["v"] = 1

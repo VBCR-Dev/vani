@@ -356,6 +356,89 @@ describe("login form detector and dedicated sign-in writer", () => {
     expect(pw.value).toBe(FAKE_PASS);
   });
 
+  /** A form-less field in its own wrapper; a password gets a show/hide toggle there, as SPA forms do. */
+  function addField(doc: FakeDoc, parent: FakeEl, type: string, label: string): FakeInput {
+    const wrap = addEl(doc, parent, "div", { class: "field" });
+    const inp = addInput(doc, wrap, { type, "aria-label": label });
+    if (type === "password") addEl(doc, wrap, "button", { type: "button", "aria-label": "Show password" }, "Show");
+    return inp;
+  }
+
+  test("keeps a form-less sign-in's email and password together when the password has a show toggle", () => {
+    for (const heading of ["Sign In", ""]) {
+      const doc = makeTestDoc("https://acme.myworkdayjobs.com/login");
+      const card = addEl(doc, doc.body, "div");
+      if (heading) addEl(doc, card, "h1", {}, heading);
+      const email = addField(doc, card, "email", "Email Address");
+      const pw = addField(doc, card, "password", "Password");
+      addEl(doc, card, "button", { type: "button" }, heading ? "Sign In" : "Anmelden");
+      const match = detectLoginForm(doc as unknown as Document, "https://acme.myworkdayjobs.com/login");
+      expect(match?.fieldCount).toBe(2);
+      expect(match?.emailInput).toBe(email as unknown as HTMLInputElement);
+      expect(match?.passwordInput).toBe(pw as unknown as HTMLInputElement);
+    }
+
+    // The submit button shares the password's row.
+    const row = makeTestDoc("https://acme.myworkdayjobs.com/login");
+    const card = addEl(row, row.body, "div");
+    addEl(row, card, "h1", {}, "Sign In");
+    addField(row, card, "email", "Email Address");
+    const last = addEl(row, card, "div");
+    addInput(row, last, { type: "password", "aria-label": "Password" });
+    addEl(row, last, "button", {}, "Sign In");
+    expect(detectLoginForm(row as unknown as Document, "https://acme.myworkdayjobs.com/login")?.fieldCount).toBe(2);
+  });
+
+  test("never takes a form-less Create Account page with show toggles for a sign-in", () => {
+    const doc = makeTestDoc("https://acme.myworkdayjobs.com/login");
+    const card = addEl(doc, doc.body, "div");
+    addEl(doc, card, "h1", {}, "Create Account");
+    addField(doc, card, "email", "Email Address");
+    addField(doc, card, "password", "Password");
+    addField(doc, card, "password", "Password again");
+    addEl(doc, card, "button", {}, "Create Account");
+    expect(detectLoginForm(doc as unknown as Document, "https://acme.myworkdayjobs.com/login")).toBeNull();
+
+    // No heading and no wording to go by, and each password under a heading of its own.
+    const bare = makeTestDoc("https://acme.myworkdayjobs.com/login");
+    const outer = addEl(bare, bare.body, "div");
+    addField(bare, outer, "email", "Email Address");
+    for (const label of ["Password", "Password again"]) {
+      const group = addEl(bare, outer, "div");
+      addEl(bare, group, "h3", {}, label);
+      addField(bare, group, "password", label);
+    }
+    addEl(bare, outer, "button", {}, "Continue");
+    expect(detectLoginForm(bare as unknown as Document, "https://acme.myworkdayjobs.com/login")).toBeNull();
+  });
+
+  test("a sign-in section is still found beside an unrelated form-less search box", () => {
+    const doc = makeTestDoc("https://acme.myworkdayjobs.com/careers");
+    const main = addEl(doc, doc.body, "div");
+    addEl(doc, main, "h1", {}, "Careers");
+    addInput(doc, main, { type: "text", "aria-label": "Search jobs" });
+    const section = addEl(doc, main, "div");
+    addEl(doc, section, "h2", {}, "Sign In");
+    addField(doc, section, "email", "Email Address");
+    addField(doc, section, "password", "Password");
+    expect(detectLoginForm(doc as unknown as Document, "https://acme.myworkdayjobs.com/careers")?.fieldCount).toBe(2);
+  });
+
+  test("label lookups do not walk the document again for each input", () => {
+    const doc = makeTestDoc("https://acme.example/apply");
+    for (let i = 0; i < 100; i++) {
+      const group = addEl(doc, doc.body, "div");
+      addEl(doc, group, "h3", {}, `Question ${i}`);
+      addInput(doc, group, { type: "text", id: `q${i}`, "aria-labelledby": `missing-${i} gone-${i}` });
+    }
+    const roots = collectScanRoots(doc as unknown as Document);
+    let walks = 0;
+    const qsa = doc.querySelectorAll.bind(doc);
+    doc.querySelectorAll = (sel: string) => { walks++; return qsa(sel); };
+    expect(detectLoginForm(doc as unknown as Document, "https://acme.example/apply", { roots, challengeGate: null })).toBeNull();
+    expect(walks).toBeLessThan(5);
+  });
+
   test("detects sign-in widgets inside open and closed shadow roots and resolves labels across shadow boundaries", () => {
     const makeShadow = (doc: FakeDoc, host: FakeEl, mode: "open" | "closed") => {
       const sr = new FakeEl(doc, "#shadow-root") as FakeEl & { nodeType: number; host: FakeEl; mode: "open" | "closed" };
