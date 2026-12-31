@@ -56,16 +56,26 @@ describe("popup.html Support & Feedback card", () => {
     expect(footerIdx).toBeGreaterThan(supportIdx);
   });
 
-  test("contains Report a Bug, Copy diagnostics, Support Guide, and Security Policy controls", () => {
+  test("contains Report a Bug, Copy diagnostics, Export Fill Reports, Support Guide, and Security Policy controls", () => {
     expect(html).toContain('id="support-bug"');
     expect(html).toContain("Report a Bug");
     expect(html).toContain('id="support-copy-diag"');
     expect(html).toContain("Copy diagnostics");
+    expect(html).toContain('id="support-export-fill-reports"');
+    expect(html).toContain("Export Fill Reports (JSONL)");
     expect(html).toContain("Copies extension version, browser, and active host only.");
+    expect(html).toContain("JSONL");
     expect(html).toContain('id="support-guide-link"');
     expect(html).toContain(SUPPORT_URLS.supportGuide);
     expect(html).toContain('id="support-security-link"');
     expect(html).toContain(SUPPORT_URLS.securityPolicy);
+  });
+
+  test("wires #support-export-fill-reports to exportFillReports and skips empty downloads", () => {
+    expect(popupTs).toContain('$("#support-export-fill-reports")');
+    expect(popupTs).toContain('{ type: "exportFillReports" }');
+    expect(popupTs).toContain("application/x-ndjson");
+    expect(popupTs).toContain("No buffered fill reports to export.");
   });
 
   test("does not lock support controls behind BANK_CONTROLS or bank readiness", () => {
@@ -74,6 +84,8 @@ describe("popup.html Support & Feedback card", () => {
     const list = bankControlsMatch![1]!;
     expect(list).not.toContain("support-bug");
     expect(list).not.toContain("support-copy-diag");
+    expect(list).not.toContain("support-export-bundle");
+    expect(list).not.toContain("support-export-fill-reports");
     expect(list).not.toContain("support-guide-link");
     expect(list).not.toContain("support-security-link");
   });
