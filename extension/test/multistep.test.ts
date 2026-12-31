@@ -438,6 +438,34 @@ describe("stepgate deterministic button filtering and gate detection", () => {
     await new Promise(r => setTimeout(r, 40));
     expect(hints).toBe(2);
   });
+
+  test("createStepDomHintWatcher watches inline style and polls slowly until its timeout for changes it cannot observe", async () => {
+    let init: MutationObserverInit | undefined;
+    class SilentObserver {
+      observe(_root: Node, o: MutationObserverInit): void { init = o; }
+      disconnect(): void {}
+      takeRecords(): MutationRecord[] { return []; }
+    }
+    let hints = 0;
+    let stops = 0;
+    createStepDomHintWatcher({
+      doc: fakeDoc() as unknown as Document,
+      timeoutMs: 350,
+      debounceMs: 10,
+      pollMs: 100,
+      onHint: () => { hints++; },
+      onStop: () => { stops++; },
+      Observer: SilentObserver as unknown as typeof MutationObserver,
+    });
+    expect(init?.attributeFilter).toContain("style");
+    await new Promise(r => setTimeout(r, 450));
+    expect(stops).toBe(1);
+    expect(hints).toBeGreaterThanOrEqual(1);
+    expect(hints).toBeLessThanOrEqual(3);
+    const atStop = hints;
+    await new Promise(r => setTimeout(r, 200));
+    expect(hints).toBe(atStop);
+  });
 });
 
 describe("floating dock Fill & Continue / Stop controls and Workday tip", () => {

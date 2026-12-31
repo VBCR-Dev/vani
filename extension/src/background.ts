@@ -75,6 +75,7 @@ import {
   createFlowStore,
   flowHaltMessage,
   originOfUrl,
+  postClickGate,
 } from "./multistep";
 import {
   type TabJobEntry,
@@ -772,6 +773,8 @@ export const multiStepConfig = {
   resumeDelayMs: 250,
   probeDebounceMs: 120,
   evaluateTimeoutMs: 5_000,
+  /** How long a gate must stay visible on an unchanged step before a probe halts on it. */
+  gateHoldMs: 2_000,
 };
 
 const inFlightFlowSteps = new Map<number, string>();
@@ -779,6 +782,8 @@ const inFlightFlowProbes = new Map<number, string>();
 const flowTransitionTimers = new Map<number, ReturnType<typeof setTimeout>>();
 const flowResumeTimers = new Map<number, ReturnType<typeof setTimeout>>();
 const flowProbeTimers = new Map<number, ReturnType<typeof setTimeout>>();
+/** The gate that a tab's last conclusive probe saw on an unchanged step, and when it was first seen. */
+const flowGateSeen = new Map<number, { flowId: string; reason: FlowHaltReason; at: number }>();
 
 function clearFlowTimers(tabId: number): void {
   const t = flowTransitionTimers.get(tabId);
@@ -787,6 +792,7 @@ function clearFlowTimers(tabId: number): void {
   if (r !== undefined) { clearTimeout(r); flowResumeTimers.delete(tabId); }
   const p = flowProbeTimers.get(tabId);
   if (p !== undefined) { clearTimeout(p); flowProbeTimers.delete(tabId); }
+  flowGateSeen.delete(tabId);
 }
 
 async function broadcastFlowSync(tabId: number, msg: Extract<ToContent, { type: "flowSync" }>): Promise<void> {
@@ -854,9 +860,16 @@ async function evaluateFlowFrames(tabId: number, flowId: string): Promise<FlowFr
   }
 }
 
+/** Whether the flow still waits on the transition that `before` describes; an evaluation can outlive it. */
+async function stillWaitingOn(before: MultiStepFlowRecord): Promise<boolean> {
+  const now = await flowStore.get(before.tabId);
+  return now !== null && now.flowId === before.flowId && now.state === "waiting_transition"
+    && now.stepCount === before.stepCount && now.waitingSince === before.waitingSince;
+}
+
 async function probeFlowTransition(tabId: number, flowId: string): Promise<void> {
-  if (inFlightFlowProbes.get(tabId) === flowId) return;
-  if (inFlightFlowSteps.get(tabId) === flowId) {
+  // A hint that lands during a step or another probe is asked again afterwards: that probe may have read the old page.
+  if (inFlightFlowProbes.get(tabId) === flowId || inFlightFlowSteps.get(tabId) === flowId) {
     scheduleFlowTransitionProbe(tabId, flowId);
     return;
   }
@@ -865,8 +878,10 @@ async function probeFlowTransition(tabId: number, flowId: string): Promise<void>
     const live = await flowStore.get(tabId);
     if (!live || live.flowId !== flowId || live.state !== "waiting_transition") return;
     const evalResult = await evaluateFlowFrames(tabId, flowId);
+    if (!(await stillWaitingOn(live))) return;
     if (evalResult.failed.length > 0) {
-      await haltMultiStepFlow(tabId, flowId, "frame_blocked", blockedFrameDetail(evalResult), live.stepCount, live.maxSteps);
+      // Inconclusive: a frame that is navigating cannot answer. frameReady or the transition timeout decides.
+      flowGateSeen.delete(tabId);
       return;
     }
     const nextSig = combineFrameSignatures(evalResult.evals);
@@ -874,6 +889,17 @@ async function probeFlowTransition(tabId: number, flowId: string): Promise<void>
       clearFlowTimers(tabId);
       const resumed = await flowStore.markRunning(tabId, flowId, nextSig);
       if (resumed) void runMultiStepStep(tabId, flowId).catch(() => undefined);
+      return;
+    }
+    // Same step: halt once a gate has held, so a passing "Saving..." alert does not stop the flow.
+    const gate = postClickGate(evalResult.evals, live);
+    const seen = flowGateSeen.get(tabId);
+    if (!gate) {
+      flowGateSeen.delete(tabId);
+    } else if (!seen || seen.flowId !== flowId || seen.reason !== gate.reason) {
+      flowGateSeen.set(tabId, { flowId, reason: gate.reason, at: Date.now() });
+    } else if (Date.now() - seen.at >= multiStepConfig.gateHoldMs && !flowResumeTimers.has(tabId)) {
+      await haltMultiStepFlow(tabId, flowId, gate.reason, gate.detail, live.stepCount, live.maxSteps);
     }
   } finally {
     if (inFlightFlowProbes.get(tabId) === flowId) inFlightFlowProbes.delete(tabId);
@@ -898,6 +924,8 @@ function scheduleFlowTransitionTimeout(tabId: number, flowId: string, lastSignat
       const live = await flowStore.get(tabId);
       if (!live || live.flowId !== flowId || live.state !== "waiting_transition") return;
       const evalResult = await evaluateFlowFrames(tabId, flowId);
+      // A frame that reported ready meanwhile has moved the flow on, or is about to.
+      if (flowResumeTimers.has(tabId) || !(await stillWaitingOn(live))) return;
       if (evalResult.failed.length > 0) {
         await haltMultiStepFlow(tabId, flowId, "frame_blocked", blockedFrameDetail(evalResult), live.stepCount, live.maxSteps);
         return;
@@ -910,7 +938,8 @@ function scheduleFlowTransitionTimeout(tabId: number, flowId: string, lastSignat
         if (resumed) void runMultiStepStep(tabId, flowId).catch(() => undefined);
         return;
       }
-      await haltMultiStepFlow(tabId, flowId, "stagnation", undefined, live.stepCount, live.maxSteps);
+      const gate = postClickGate(evalResult.evals, live);
+      await haltMultiStepFlow(tabId, flowId, gate?.reason ?? "stagnation", gate?.detail, live.stepCount, live.maxSteps);
     })().catch(() => undefined);
   }, multiStepConfig.stepWaitMs);
   flowTransitionTimers.set(tabId, timer);
