@@ -49,8 +49,18 @@ pub struct ResumeRedraft {
 }
 
 impl ResumeRedraft {
-    pub fn new(from: i64, scope: Option<String>, lock: Vec<String>, instruction: Option<String>) -> Self {
-        Self { from, scope, lock, instruction }
+    pub fn new(
+        from: i64,
+        scope: Option<String>,
+        lock: Vec<String>,
+        instruction: Option<String>,
+    ) -> Self {
+        Self {
+            from,
+            scope,
+            lock,
+            instruction,
+        }
     }
 
     /// A scope or a lock keeps parts of the version, which the base fallback would not.
@@ -60,7 +70,10 @@ impl ResumeRedraft {
 
     /// The text is trimmed and an empty one is no instruction, as Go does.
     pub(crate) fn trimmed_instruction(&self) -> Option<&str> {
-        self.instruction.as_deref().map(str::trim).filter(|t| !t.is_empty())
+        self.instruction
+            .as_deref()
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
     }
 
     /// The flags, in the `--flag=value` form so a value that starts with a dash is never read as a flag.
@@ -89,7 +102,10 @@ pub struct ResumeDiffSide {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scope: Option<String>,
     pub lock: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none", serialize_with = "crate::jobs::rfc3339_option::serialize")]
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "crate::jobs::rfc3339_option::serialize"
+    )]
     pub created: Option<OffsetDateTime>,
 }
 
@@ -126,7 +142,11 @@ pub struct ResumeDiffPlace {
 
 impl WireStruct for ResumeDiffPlace {
     fn from_wire(c: &WireObject) -> Result<Self, WireError> {
-        Ok(Self { section: c.required("section")?, entry: c.optional("entry")?, index: c.required("index")? })
+        Ok(Self {
+            section: c.required("section")?,
+            entry: c.optional("entry")?,
+            index: c.required("index")?,
+        })
     }
 }
 
@@ -160,7 +180,11 @@ pub struct ResumeDiffMovedAt {
 
 impl WireStruct for ResumeDiffMovedAt {
     fn from_wire(c: &WireObject) -> Result<Self, WireError> {
-        Ok(Self { id: c.required("id")?, from: c.required("from")?, to: c.required("to")? })
+        Ok(Self {
+            id: c.required("id")?,
+            from: c.required("from")?,
+            to: c.required("to")?,
+        })
     }
 }
 
@@ -208,7 +232,10 @@ pub struct ResumeDiffOrder {
 
 impl WireStruct for ResumeDiffOrder {
     fn from_wire(c: &WireObject) -> Result<Self, WireError> {
-        Ok(Self { from: c.required("from")?, to: c.required("to")? })
+        Ok(Self {
+            from: c.required("from")?,
+            to: c.required("to")?,
+        })
     }
 }
 
@@ -220,7 +247,10 @@ pub struct ResumeDiffKeywords {
 
 impl WireStruct for ResumeDiffKeywords {
     fn from_wire(c: &WireObject) -> Result<Self, WireError> {
-        Ok(Self { added: c.required_list("added")?, removed: c.required_list("removed")? })
+        Ok(Self {
+            added: c.required_list("added")?,
+            removed: c.required_list("removed")?,
+        })
     }
 }
 
@@ -313,7 +343,11 @@ impl ResumeCoverageHit {
 
 impl WireStruct for ResumeCoverageHit {
     fn from_wire(c: &WireObject) -> Result<Self, WireError> {
-        Ok(Self { term: c.required("term")?, bullets: c.required_list("bullets")?, n: c.required("n")? })
+        Ok(Self {
+            term: c.required("term")?,
+            bullets: c.required_list("bullets")?,
+            n: c.required("n")?,
+        })
     }
 }
 
@@ -353,7 +387,9 @@ impl WireStruct for ResumeCoverage {
         let version = c.lenient::<i64>("version").filter(|n| *n >= 1);
         let base = c.lenient("base").unwrap_or(false);
         if version.is_none() && !base {
-            return Err(WireError::refused("version: coverage names neither a version nor the base selection"));
+            return Err(WireError::refused(
+                "version: coverage names neither a version nor the base selection",
+            ));
         }
         let terms_total: i64 = c.required("terms_total")?;
         if terms_total < 0 {
@@ -385,7 +421,11 @@ impl ResumeCoverage {
 
     /// Missed terms a swap could fix: the bank has a bullet for them.
     pub fn swappable(&self) -> Vec<String> {
-        self.miss.iter().filter(|m| !self.uncovered.iter().any(|u| same_ignoring_case(u, m))).cloned().collect()
+        self.miss
+            .iter()
+            .filter(|m| !self.uncovered.iter().any(|u| same_ignoring_case(u, m)))
+            .cloned()
+            .collect()
     }
 }
 

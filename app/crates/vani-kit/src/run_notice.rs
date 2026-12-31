@@ -333,12 +333,16 @@ pub fn request_permission() {
         let answered = block2::RcBlock::new(|_: Bool, error: *mut NSError| {
             // SAFETY: the error is null or lives as long as the call.
             if let Some(error) = unsafe { error.as_ref() } {
-                eprintln!("Vani Apply: notification permission: {}", error.localizedDescription());
+                eprintln!(
+                    "Vani Apply: notification permission: {}",
+                    error.localizedDescription()
+                );
             }
         });
         // SAFETY: both selectors with the argument types UserNotifications declares; the center copies the block.
         unsafe {
-            let center: Retained<AnyObject> = msg_send![class!(UNUserNotificationCenter), currentNotificationCenter];
+            let center: Retained<AnyObject> =
+                msg_send![class!(UNUserNotificationCenter), currentNotificationCenter];
             let _: () = msg_send![&*center, requestAuthorizationWithOptions: SOUND_AND_ALERT, completionHandler: &*answered];
         }
     }

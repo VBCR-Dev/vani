@@ -36,7 +36,9 @@ struct Fixture {
 impl Fixture {
     /// The state folder, with `pdf` stored as `version` when given.
     fn new(pdf: Option<&[u8]>, version: i64) -> Self {
-        let f = Self { dir: tempfile::tempdir().unwrap() };
+        let f = Self {
+            dir: tempfile::tempdir().unwrap(),
+        };
         let path = f.pdf_path(version);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         if let Some(pdf) = pdf {
@@ -50,7 +52,8 @@ impl Fixture {
     }
 
     fn pdf_path(&self, version: i64) -> PathBuf {
-        self.state().join(format!("resumes/{}/v{version}.pdf", folder()))
+        self.state()
+            .join(format!("resumes/{}/v{version}.pdf", folder()))
     }
 
     /// `read_resume_pdf` of `path`, for version 1 of a store in this state folder.
@@ -71,16 +74,35 @@ fn only_a_fitted_current_version_with_a_pdf_is_usable() {
         assert_eq!(of(built(fit, "current", "/x".into())), Some("fit"), "{fit}");
     }
     assert_eq!(of(built("passed", "stale", "/x".into())), Some("stale"));
-    assert_eq!(of(built("passed", "unknown", "/x".into())), Some("unchecked"));
-    assert_eq!(of(built("passed", "current", Value::Null)), Some("not_usable"));
-    assert_eq!(of(built("passed", "current", "".into())), Some("not_usable"));
-    assert_eq!(of(json!({"version": 1, "pdf_path": "/x"})), Some("fit"), "a missing checks block is not usable");
-    assert_eq!(of(json!({"checks": "passed", "pdf_path": "/x"})), Some("fit"));
+    assert_eq!(
+        of(built("passed", "unknown", "/x".into())),
+        Some("unchecked")
+    );
+    assert_eq!(
+        of(built("passed", "current", Value::Null)),
+        Some("not_usable")
+    );
+    assert_eq!(
+        of(built("passed", "current", "".into())),
+        Some("not_usable")
+    );
+    assert_eq!(
+        of(json!({"version": 1, "pdf_path": "/x"})),
+        Some("fit"),
+        "a missing checks block is not usable"
+    );
+    assert_eq!(
+        of(json!({"checks": "passed", "pdf_path": "/x"})),
+        Some("fit")
+    );
 }
 
 #[test]
 fn a_refusal_keeps_the_version_it_already_names() {
-    let named = json!({"error": "x", "version": 7}).as_object().unwrap().clone();
+    let named = json!({"error": "x", "version": 7})
+        .as_object()
+        .unwrap()
+        .clone();
     assert_eq!(DraftRunner::tagged(named, 2)["version"], 7);
     assert_eq!(DraftRunner::tagged(Map::new(), 2)["version"], 2);
 }
@@ -96,10 +118,16 @@ fn the_pdf_at_the_cap_is_read_and_one_byte_more_is_refused() {
     let path = path.to_str().unwrap();
     let sha = ResumeStore::hex(&at_cap);
     assert_eq!(f.read(path, &sha).as_deref(), Ok(at_cap.as_slice()));
-    assert_eq!(f.read(path, &sha.to_uppercase()).as_deref(), Ok(at_cap.as_slice()));
+    assert_eq!(
+        f.read(path, &sha.to_uppercase()).as_deref(),
+        Ok(at_cap.as_slice())
+    );
     let over = pdf(ResumeStore::MAX_BYTES + 1);
     fs::write(path, &over).unwrap();
-    assert_eq!(f.read(path, &ResumeStore::hex(&over)), Err("too_large".into()));
+    assert_eq!(
+        f.read(path, &ResumeStore::hex(&over)),
+        Err("too_large".into())
+    );
 }
 
 #[test]
@@ -108,15 +136,24 @@ fn a_sha_mismatch_or_a_file_that_is_no_pdf_is_refused() {
     let f = Fixture::new(Some(&bytes), 1);
     let path = f.pdf_path(1);
     let path = path.to_str().unwrap();
-    assert_eq!(f.read(path, &ResumeStore::hex(b"another file")), Err("damaged".into()));
+    assert_eq!(
+        f.read(path, &ResumeStore::hex(b"another file")),
+        Err("damaged".into())
+    );
     // The recorded hash is right, but the file changed after `use` vouched for it.
     fs::write(path, [&bytes[..], b"x"].concat()).unwrap();
-    assert_eq!(f.read(path, &ResumeStore::hex(&bytes)), Err("damaged".into()));
+    assert_eq!(
+        f.read(path, &ResumeStore::hex(&bytes)),
+        Err("damaged".into())
+    );
     let html = b"<html>not a pdf</html>";
     fs::write(path, html).unwrap();
     assert_eq!(f.read(path, &ResumeStore::hex(html)), Err("damaged".into()));
     fs::remove_file(path).unwrap();
-    assert_eq!(f.read(path, &ResumeStore::hex(html)), Err("not_found".into()));
+    assert_eq!(
+        f.read(path, &ResumeStore::hex(html)),
+        Err("not_found".into())
+    );
 }
 
 #[test]
@@ -140,7 +177,13 @@ fn only_the_stores_own_file_for_this_version_is_read() {
         (within(format!("./{folder}/v1.pdf")), "bad_reply"),
         (within(format!("{folder}/v9.pdf")), "bad_reply"),
         (put(store.join("short/v1.pdf")), "bad_reply"),
-        (put(f.dir.path().join(format!("other-state/resumes/{folder}/v1.pdf"))), "bad_reply"),
+        (
+            put(f
+                .dir
+                .path()
+                .join(format!("other-state/resumes/{folder}/v1.pdf"))),
+            "bad_reply",
+        ),
         (format!("{good}\0"), "bad_reply"),
         ("/etc/hosts".into(), "bad_reply"),
         (String::new(), "bad_reply"),
@@ -176,7 +219,9 @@ mod with_a_fake_vani {
     use crate::agent::JobKind;
     use crate::draft_settings::base64_decode;
     use crate::drafting::DraftRunnerOptions;
-    use crate::resume_studio::tests::{FAKE_CONFIG_MODELS, FakeLauncher, anthropic_config, install_script};
+    use crate::resume_studio::tests::{
+        FAKE_CONFIG_MODELS, FakeLauncher, anthropic_config, install_script,
+    };
 
     impl Fixture {
         fn vani(&self) -> PathBuf {
@@ -187,14 +232,18 @@ mod with_a_fake_vani {
         fn install(&self, build: Option<Value>, used: Option<Value>) {
             let never = json!({"error": "this step must not run", "code": "bad_request"});
             for (name, reply) in [("build.json", build), ("use.json", used)] {
-                fs::write(self.dir.path().join(name), reply.unwrap_or_else(|| never.clone()).to_string()).unwrap();
+                fs::write(
+                    self.dir.path().join(name),
+                    reply.unwrap_or_else(|| never.clone()).to_string(),
+                )
+                .unwrap();
             }
             let d = self.dir.path().display();
             let script = format!(
                 r#"#!/bin/sh
 {FAKE_CONFIG_MODELS}
 echo "$@" >> '{d}/argv.log'
-printf '%s|%s|%s|%s\n' "$3" "$VANI_JARVIS_BINARY" "$VANI_JARVIS_ROOT" "$VANI_JARVIS_BANK" >> '{d}/env.log'
+printf '%s|%s|%s|%s\n' "$3" "$VANI_JARVIS_BINARY" "$VANI_JARVIS_ROOT" "$VANI_JARVIS_BANK$VANI_JARVIS_SOCKET" >> '{d}/env.log'
 [ "$1 $2" = "jobs resume" ] || {{ echo '{{"error":"wrong subcommand","code":"bad_request"}}'; exit 1; }}
 case "$3" in
   build) cat '{d}/build.json' ;;
@@ -207,7 +256,11 @@ esac
         }
 
         fn lines(&self, name: &str) -> Vec<String> {
-            fs::read_to_string(self.dir.path().join(name)).unwrap_or_default().lines().map(str::to_owned).collect()
+            fs::read_to_string(self.dir.path().join(name))
+                .unwrap_or_default()
+                .lines()
+                .map(str::to_owned)
+                .collect()
         }
 
         /// Every `vani` argument list the job ran.
@@ -232,12 +285,18 @@ esac
         fn runner(&self, options: DraftRunnerOptions) -> DraftRunner {
             DraftRunner::new(
                 self.vani(),
-                DraftRunnerOptions { state_dir: self.state().to_str().map(str::to_owned), ..options },
+                DraftRunnerOptions {
+                    state_dir: self.state().to_str().map(str::to_owned),
+                    ..options
+                },
             )
         }
 
         fn run(&self) -> Value {
-            run(&self.runner(DraftRunnerOptions::default()), &json!({"key": KEY}).to_string())
+            run(
+                &self.runner(DraftRunnerOptions::default()),
+                &json!({"key": KEY}).to_string(),
+            )
         }
     }
 
@@ -253,10 +312,16 @@ esac
         let reply = f.run();
         assert_eq!(
             f.argv(),
-            [format!("jobs resume build --json {KEY}"), format!("jobs resume use --json {KEY} v1")],
+            [
+                format!("jobs resume build --json {KEY}"),
+                format!("jobs resume use --json {KEY} v1")
+            ],
             "build, then use of exactly that version"
         );
-        assert_eq!(base64_decode(reply["pdf"].as_str().unwrap()).unwrap(), bytes);
+        assert_eq!(
+            base64_decode(reply["pdf"].as_str().unwrap()).unwrap(),
+            bytes
+        );
         let mut rest = reply.clone();
         rest.as_object_mut().unwrap().remove("pdf");
         assert_eq!(
@@ -277,7 +342,10 @@ esac
         f.install(Some(built), Some(f.used(&bytes, 4)));
         let reply = f.run();
         assert_eq!(reply["version"], 4, "{:?}", reply["error"]);
-        assert_eq!(reply["selection"], "base", "the reply says it is the base resume, as the stateless build does");
+        assert_eq!(
+            reply["selection"], "base",
+            "the reply says it is the base resume, as the stateless build does"
+        );
         assert_eq!(reply["reason"], "the model's answer was not usable");
         assert!(
             reply.to_string().len() < JobKind::ResumeJob.max_reply_bytes(),
@@ -287,16 +355,21 @@ esac
 
     #[test]
     fn use_is_never_asked_for_a_version_that_is_not_usable() {
-        for (field, value, code) in
-            [("fit", "failed", "fit"), ("eligibility", "stale", "stale"), ("eligibility", "unknown", "unchecked")]
-        {
+        for (field, value, code) in [
+            ("fit", "failed", "fit"),
+            ("eligibility", "stale", "stale"),
+            ("eligibility", "unknown", "unchecked"),
+        ] {
             let f = Fixture::new(Some(&pdf(0)), 3);
             let mut built = f.built(3);
             built["checks"][field] = value.into();
             f.install(Some(built), None);
             let reply = f.run();
             assert_eq!(reply["code"], code, "{reply}");
-            assert_eq!(reply["version"], 3, "the saved version is named: the build was paid for");
+            assert_eq!(
+                reply["version"], 3,
+                "the saved version is named: the build was paid for"
+            );
             assert!(reply.get("pdf").is_none());
             assert_eq!(f.argv().len(), 1, "use was not asked for");
         }
@@ -304,7 +377,14 @@ esac
 
     #[test]
     fn a_build_that_names_no_version_is_refused() {
-        for version in [Value::Null, 0.into(), (-1).into(), 1.5.into(), "1".into(), true.into()] {
+        for version in [
+            Value::Null,
+            0.into(),
+            (-1).into(),
+            1.5.into(),
+            "1".into(),
+            true.into(),
+        ] {
             let f = Fixture::new(None, 1);
             let mut built = f.built(1);
             built["version"] = version.clone();
@@ -316,7 +396,14 @@ esac
 
     #[test]
     fn vanis_refusals_pass_through_naming_the_version_a_use_concerns() {
-        for code in ["busy", "no_model", "kb_changed", "unknown_key", "bad_request", "timeout"] {
+        for code in [
+            "busy",
+            "no_model",
+            "kb_changed",
+            "unknown_key",
+            "bad_request",
+            "timeout",
+        ] {
             let f = Fixture::new(None, 1);
             f.install(Some(json!({"error": "plain words", "code": code})), None);
             assert_eq!(
@@ -328,8 +415,14 @@ esac
         }
         for code in ["stale", "unchecked", "not_usable", "damaged", "timeout"] {
             let f = Fixture::new(Some(&pdf(0)), 2);
-            f.install(Some(f.built(2)), Some(json!({"error": "plain words", "code": code})));
-            assert_eq!(f.run(), json!({"error": "plain words", "code": code, "version": 2}));
+            f.install(
+                Some(f.built(2)),
+                Some(json!({"error": "plain words", "code": code})),
+            );
+            assert_eq!(
+                f.run(),
+                json!({"error": "plain words", "code": code, "version": 2})
+            );
             assert_eq!(f.argv()[1], format!("jobs resume use --json {KEY} v2"));
         }
     }
@@ -340,9 +433,15 @@ esac
         install_script(&f.vani(), "#!/bin/sh\necho 'not json'\nexit 3\n");
         let reply = f.run();
         assert_eq!(reply["code"], "provider");
-        assert!(reply["error"].as_str().unwrap().contains("exited 3"), "{reply}");
+        assert!(
+            reply["error"].as_str().unwrap().contains("exited 3"),
+            "{reply}"
+        );
         let missing = DraftRunner::new("/nonexistent/vani", DraftRunnerOptions::default());
-        assert_eq!(run(&missing, &json!({"key": KEY}).to_string())["code"], "config");
+        assert_eq!(
+            run(&missing, &json!({"key": KEY}).to_string())["code"],
+            "config"
+        );
     }
 
     #[test]
@@ -413,10 +512,25 @@ esac
         let vani = f.vani();
         assert_eq!(
             launcher.recorded().unwrap().1,
-            ["exec", "--", vani.to_str().unwrap(), "jobs", "resume", "build", "--json", KEY]
+            [
+                "exec",
+                "--",
+                vani.to_str().unwrap(),
+                "jobs",
+                "resume",
+                "build",
+                "--json",
+                KEY
+            ]
         );
-        let missing = run(&f.runner(options("/nonexistent/anthropic-account".into())), &request);
-        assert_eq!(missing["code"], "account", "a missing launcher refuses the build, as it does a draft");
+        let missing = run(
+            &f.runner(options("/nonexistent/anthropic-account".into())),
+            &request,
+        );
+        assert_eq!(
+            missing["code"], "account",
+            "a missing launcher refuses the build, as it does a draft"
+        );
         assert_eq!(f.argv().len(), 2, "and nothing was run");
     }
 
@@ -427,13 +541,35 @@ esac
         let f = Fixture::new(Some(&bytes), 1);
         f.install(Some(f.built(1)), Some(f.used(&bytes, 1)));
         let request = json!({"key": KEY}).to_string();
-        let with = |jarvis| f.runner(DraftRunnerOptions { jarvis, ..Default::default() });
-        let jarvis = JarvisLocation { binary: "/j/bin/jarvis".into(), root: "/j".into(), bank: "/j/bank".into() };
+        let with = |jarvis| {
+            f.runner(DraftRunnerOptions {
+                jarvis,
+                ..Default::default()
+            })
+        };
+        let jarvis = JarvisLocation {
+            socket: "/j/run/jarvis.sock".into(),
+            binary: "/j/bin/jarvis".into(),
+            root: "/j".into(),
+            bank: "/j/bank".into(),
+        };
         let ok = run(&with(JarvisLocationState::Configured(jarvis)), &request);
         assert!(ok.get("error").is_none(), "{ok}");
-        assert_eq!(f.lines("env.log"), ["build|/j/bin/jarvis|/j|/j/bank", "use|||"]);
-        let refused = run(&with(JarvisLocationState::Broken("jarvis executable is missing".into())), &request);
+        assert_eq!(
+            f.lines("env.log"),
+            ["build|/j/bin/jarvis|/j|/j/bank/j/run/jarvis.sock", "use|||"]
+        );
+        let refused = run(
+            &with(JarvisLocationState::Broken(
+                "jarvis executable is missing".into(),
+            )),
+            &request,
+        );
         assert_eq!(refused["code"], "unavailable");
-        assert_eq!(f.argv().len(), 2, "broken Jarvis must refuse before spawning vani jobs resume build");
+        assert_eq!(
+            f.argv().len(),
+            2,
+            "broken Jarvis must refuse before spawning vani jobs resume build"
+        );
     }
 }

@@ -85,6 +85,14 @@ export interface FixtureStepEntry {
   file: string;
 }
 
+export interface FixtureFrameEntry {
+  frameId: number;
+  portal: string;
+  host: string;
+  file: string;
+  domFingerprint?: string;
+}
+
 export interface FixtureManifestEntry {
   portal: string;
   file: string;
@@ -95,6 +103,7 @@ export interface FixtureManifestEntry {
   domFingerprint?: string;
   sourceUrl?: string;
   steps?: FixtureStepEntry[];
+  frames?: FixtureFrameEntry[];
 }
 
 export type FixtureGateKind = "signin" | "mfa" | "captcha";

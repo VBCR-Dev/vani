@@ -57,7 +57,10 @@ pub(crate) fn write(app: &TestApp, name: &str, text: &str) {
 /// Every call the fake got that starts with `prefix`.
 pub(crate) fn calls(app: &TestApp, prefix: &str) -> Vec<String> {
     let all = fs::read_to_string(app.path("calls")).unwrap_or_default();
-    all.lines().filter(|l| l.starts_with(prefix)).map(str::to_owned).collect()
+    all.lines()
+        .filter(|l| l.starts_with(prefix))
+        .map(str::to_owned)
+        .collect()
 }
 
 /// A key store that is only this map.
@@ -69,8 +72,14 @@ pub(crate) struct FakeKeys {
 
 impl FakeKeys {
     pub fn with(services: &[&str]) -> Self {
-        let kept = services.iter().map(|s| ((*s).to_owned(), "k-test".to_owned())).collect();
-        Self { kept: Mutex::new(kept), refuses: false.into() }
+        let kept = services
+            .iter()
+            .map(|s| ((*s).to_owned(), "k-test".to_owned()))
+            .collect();
+        Self {
+            kept: Mutex::new(kept),
+            refuses: false.into(),
+        }
     }
 
     pub fn kept(&self) -> MutexGuard<'_, BTreeMap<String, String>> {
@@ -105,7 +114,12 @@ impl ModelKeyStore for FakeKeys {
     }
 }
 
-pub(crate) fn answer(key: &str, kind: FieldKind, value: &[&str], sensitivity: Sensitivity) -> Answer {
+pub(crate) fn answer(
+    key: &str,
+    kind: FieldKind,
+    value: &[&str],
+    sensitivity: Sensitivity,
+) -> Answer {
     Answer {
         key: key.into(),
         labels: vec![key.into()],
@@ -123,7 +137,10 @@ pub(crate) fn answer(key: &str, kind: FieldKind, value: &[&str], sensitivity: Se
 
 /// A bank file of these answers.
 pub(crate) fn bank_file(answers: &[Answer]) -> Vec<u8> {
-    let bank = Bank::new(answers.iter().map(|a| (a.key.clone(), a.clone())).collect(), Settings::default());
+    let bank = Bank::new(
+        answers.iter().map(|a| (a.key.clone(), a.clone())).collect(),
+        Settings::default(),
+    );
     editing::export_data(&bank).unwrap()
 }
 
@@ -131,7 +148,11 @@ pub(crate) fn bank_file(answers: &[Answer]) -> Vec<u8> {
 pub(crate) fn said(window: AnyWindowHandle, cx: &mut TestAppContext) -> String {
     act(window, cx, |window, _| {
         let texts = gpui_kit::base::test_support::texts(window);
-        texts.iter().map(|t| t.text().to_string()).collect::<Vec<_>>().join("\n")
+        texts
+            .iter()
+            .map(|t| t.text().to_string())
+            .collect::<Vec<_>>()
+            .join("\n")
     })
 }
 
@@ -139,7 +160,9 @@ pub(crate) async fn until_said(window: AnyWindowHandle, text: &str, cx: &mut Tes
     eventually(cx, text, |cx| {
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
-            gpui_kit::base::test_support::texts(window).iter().any(|t| t.text().contains(text))
+            gpui_kit::base::test_support::texts(window)
+                .iter()
+                .any(|t| t.text().contains(text))
         })
         .unwrap()
     })
@@ -164,7 +187,12 @@ pub(crate) fn unroll(window: AnyWindowHandle, height: f32, cx: &mut TestAppConte
 }
 
 /// Replaces what a field says, as typing does.
-pub(crate) fn type_in(window: AnyWindowHandle, id: &'static str, text: &str, cx: &mut TestAppContext) {
+pub(crate) fn type_in(
+    window: AnyWindowHandle,
+    id: &'static str,
+    text: &str,
+    cx: &mut TestAppContext,
+) {
     act(window, cx, |window, cx| {
         window.click(id, cx);
         window.press("secondary-a", cx);

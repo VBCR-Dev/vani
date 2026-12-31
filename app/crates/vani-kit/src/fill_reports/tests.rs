@@ -16,7 +16,8 @@ use crate::bank_store::tests::{store_at, temp_store};
 type Check = fn(Option<&Value>) -> Option<Map<String, Value>>;
 
 fn vectors() -> Value {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../extension/test/vectors/fill-report.json");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../extension/test/vectors/fill-report.json");
     serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
 }
 
@@ -27,7 +28,13 @@ fn canon(x: impl serde::Serialize) -> String {
 /// The `in` of the vector with this name.
 fn case(name: &str) -> Value {
     let all = vectors();
-    all["cases"].as_array().unwrap().iter().find(|c| c["name"] == name).unwrap()["in"].clone()
+    all["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == name)
+        .unwrap()["in"]
+        .clone()
 }
 
 fn minimal() -> Value {
@@ -46,13 +53,19 @@ fn with(base: &Value, key: &str, value: Value) -> Value {
 
 fn full_case() -> (Map<String, Value>, Map<String, Value>) {
     let meta = vectors()["meta"][0]["in"].clone();
-    (validate(Some(&case("full report"))).unwrap(), validate_meta(Some(&meta)).unwrap())
+    (
+        validate(Some(&case("full report"))).unwrap(),
+        validate_meta(Some(&meta)).unwrap(),
+    )
 }
 
 fn lines(path: &Path) -> Vec<Map<String, Value>> {
     let raw = fs::read(path).unwrap();
     assert_eq!(raw.last(), Some(&b'\n'), "a line is written whole");
-    raw.split(|b| *b == b'\n').filter(|l| !l.is_empty()).map(|l| serde_json::from_slice(l).unwrap()).collect()
+    raw.split(|b| *b == b'\n')
+        .filter(|l| !l.is_empty())
+        .map(|l| serde_json::from_slice(l).unwrap())
+        .collect()
 }
 
 struct Log {
@@ -66,15 +79,33 @@ impl Log {
     fn new() -> Self {
         let (dir, store) = temp_store();
         let (report, meta) = full_case();
-        Self { _dir: dir, store, report, meta }
+        Self {
+            _dir: dir,
+            store,
+            report,
+            meta,
+        }
     }
 
     fn write(&self, source: Source, max_bytes: usize) -> anyhow::Result<()> {
-        self.store.log_fill_report(&self.report, &self.meta, source, OffsetDateTime::now_utc(), max_bytes)
+        self.store.log_fill_report(
+            &self.report,
+            &self.meta,
+            source,
+            OffsetDateTime::now_utc(),
+            max_bytes,
+        )
     }
 
     fn line_bytes(&self) -> usize {
-        line(&self.report, &self.meta, Source::Chrome, OffsetDateTime::now_utc()).unwrap().len()
+        line(
+            &self.report,
+            &self.meta,
+            Source::Chrome,
+            OffsetDateTime::now_utc(),
+        )
+        .unwrap()
+        .len()
     }
 
     fn path(&self, name: &str) -> std::path::PathBuf {
@@ -121,16 +152,28 @@ fn adversarial_shapes() {
     ] {
         assert!(!valid(&bad), "{bad}");
     }
-    assert!(valid(&with(&base, "v", json!(1.0))), "a whole number written as a double is one");
+    assert!(
+        valid(&with(&base, "v", json!(1.0))),
+        "a whole number written as a double is one"
+    );
 
     let rows = |row: &Value, n: usize| with(&base, "rows", json!(vec![row; n]));
     let row = with(&base["rows"][0], "kind", json!("select"));
     assert!(!valid(&rows(&with(&row, "kind", json!("select\n")), 1)));
-    assert!(!valid(&rows(&with(&row, "label", json!("a".repeat(8001))), 1)));
+    assert!(!valid(&rows(
+        &with(&row, "label", json!("a".repeat(8001))),
+        1
+    )));
     let row = with(&row, "label", json!("x"));
-    assert!(!valid(&rows(&with(&row, "via", json!(null)), 1)), "a null optional is not an absent one");
+    assert!(
+        !valid(&rows(&with(&row, "via", json!(null)), 1)),
+        "a null optional is not an absent one"
+    );
     // Over the host's byte bound with every string inside its own bound.
-    assert!(!valid(&rows(&with(&row, "label", json!("a".repeat(7000))), 7)));
+    assert!(!valid(&rows(
+        &with(&row, "label", json!("a".repeat(7000))),
+        7
+    )));
 }
 
 #[test]
@@ -141,8 +184,14 @@ fn learned_rows_and_bank_read_timing() {
     let mut capture = with(&base, "trigger", json!("capture"));
     capture["rows"] = json!([row]);
     let kept = validate(Some(&capture)).unwrap();
-    assert_eq!(kept["rows"][0]["label"], "Reach me at [email] or [number]", "a learned row is scrubbed like any other");
-    assert!(!valid(&with(&capture, "trigger", json!("captured"))), "an unknown trigger is refused");
+    assert_eq!(
+        kept["rows"][0]["label"], "Reach me at [email] or [number]",
+        "a learned row is scrubbed like any other"
+    );
+    assert!(
+        !valid(&with(&capture, "trigger", json!("captured"))),
+        "an unknown trigger is refused"
+    );
     capture["rows"][0]["reason"] = json!("learnt");
     assert!(!valid(&capture), "an unknown reason is refused");
 
@@ -157,23 +206,48 @@ fn learned_rows_and_bank_read_timing() {
     assert!(timed(json!({})), "an older build sends neither field");
     assert!(timed(json!({ "bankNative": 1900, "bankChunks": 3 })));
     assert!(timed(json!({ "bankNative": 0, "bankChunks": 1 })));
-    assert!(!timed(json!({ "bankNative": 1900 })), "native time needs its chunk count");
-    assert!(!timed(json!({ "bankChunks": 3 })), "a chunk count needs its native time");
-    for bad in [json!(-1), json!(1.5), json!(600_001), json!("1900"), json!(true), json!(null)] {
-        assert!(!timed(json!({ "bankNative": bad, "bankChunks": 3 })), "{bad}");
+    assert!(
+        !timed(json!({ "bankNative": 1900 })),
+        "native time needs its chunk count"
+    );
+    assert!(
+        !timed(json!({ "bankChunks": 3 })),
+        "a chunk count needs its native time"
+    );
+    for bad in [
+        json!(-1),
+        json!(1.5),
+        json!(600_001),
+        json!("1900"),
+        json!(true),
+        json!(null),
+    ] {
+        assert!(
+            !timed(json!({ "bankNative": bad, "bankChunks": 3 })),
+            "{bad}"
+        );
     }
     for bad in [0, 1001] {
-        assert!(!timed(json!({ "bankNative": 10, "bankChunks": bad })), "{bad}");
+        assert!(
+            !timed(json!({ "bankNative": 10, "bankChunks": bad })),
+            "{bad}"
+        );
     }
 }
 
 #[test]
 fn clean_is_as_the_contract_says() {
     assert_eq!(clean("  a\u{200B}\u{00A0}b\t c ", 200), "a b c");
-    assert_eq!(clean("call 555 123 4567 now, room 12-34", 200), "call [number] now, room 12-34");
+    assert_eq!(
+        clean("call 555 123 4567 now, room 12-34", 200),
+        "call [number] now, room 12-34"
+    );
     assert_eq!(clean("a@b.co and c@d.org", 200), "[email] and [email]");
     assert_eq!(clean("abc def", 4), "abc");
-    assert_eq!(clean("\u{1F600}\u{1F600}\u{1F600}", 2), "\u{1F600}\u{1F600}");
+    assert_eq!(
+        clean("\u{1F600}\u{1F600}\u{1F600}", 2),
+        "\u{1F600}\u{1F600}"
+    );
     assert_eq!(clean_ident("a b"), "");
     assert_eq!(clean_ident("a[0].b:c-d_e"), "a[0].b:c-d_e");
 }
@@ -182,13 +256,22 @@ fn clean_is_as_the_contract_says() {
 fn the_line_matches_the_vector() {
     let log = Log::new();
     let at = datetime!(2026-12-03 20:00 UTC);
-    log.store.log_fill_report(&log.report, &log.meta, Source::Chrome, at, CAP).unwrap();
+    log.store
+        .log_fill_report(&log.report, &log.meta, Source::Chrome, at, CAP)
+        .unwrap();
     let written = lines(&log.path(LIVE));
     assert_eq!(written.len(), 1);
     assert_eq!(canon(&written[0]), canon(&vectors()["line"]["value"]));
     let raw = fs::read_to_string(log.path(LIVE)).unwrap();
-    assert_eq!(raw, canon(&written[0]) + "\n", "keys are sorted and slashes are not escaped");
-    assert!(!log.path("activity.jsonl").exists(), "a fill report is not an activity entry");
+    assert_eq!(
+        raw,
+        canon(&written[0]) + "\n",
+        "keys are sorted and slashes are not escaped"
+    );
+    assert!(
+        !log.path("activity.jsonl").exists(),
+        "a fill report is not an activity entry"
+    );
 }
 
 #[test]
@@ -200,7 +283,10 @@ fn rotation_keeps_two_generations() {
     }
     assert!(!log.path(OLD).exists());
     log.write(Source::Safari, cap).unwrap();
-    assert_eq!((lines(&log.path(OLD)).len(), lines(&log.path(LIVE)).len()), (2, 1));
+    assert_eq!(
+        (lines(&log.path(OLD)).len(), lines(&log.path(LIVE)).len()),
+        (2, 1)
+    );
     for _ in 0..5 {
         log.write(Source::Chrome, cap).unwrap();
     }
@@ -214,16 +300,27 @@ fn rotation_keeps_two_generations() {
     assert_eq!(names, [OLD, LIVE, "fill-reports.lock"]);
     #[cfg(unix)]
     for name in names {
-        assert_eq!(crate::bank_store::tests::mode(&log.path(&name)), 0o600, "{name}");
+        assert_eq!(
+            crate::bank_store::tests::mode(&log.path(&name)),
+            0o600,
+            "{name}"
+        );
     }
 }
 
 #[test]
 fn the_default_cap_is_two_mib() {
     let log = Log::new();
-    fs::write(log.path(LIVE), vec![b'\n'; 2 * 1024 * 1024 - log.line_bytes()]).unwrap();
+    fs::write(
+        log.path(LIVE),
+        vec![b'\n'; 2 * 1024 * 1024 - log.line_bytes()],
+    )
+    .unwrap();
     log.write(Source::Chrome, CAP).unwrap();
-    assert!(!log.path(OLD).exists(), "exactly at the cap does not rotate");
+    assert!(
+        !log.path(OLD).exists(),
+        "exactly at the cap does not rotate"
+    );
     log.write(Source::Chrome, CAP).unwrap();
     assert!(log.path(OLD).exists());
     assert_eq!(lines(&log.path(LIVE)).len(), 1);
@@ -242,7 +339,10 @@ fn paths_that_are_not_regular_files_are_refused() {
         // A cap of nothing would rotate: the link must not be followed for that either.
         for cap in [CAP, 0] {
             assert!(log.write(Source::Chrome, cap).is_err());
-            assert_eq!(fs::read_to_string(log.path("victim.txt")).unwrap(), "keep\n");
+            assert_eq!(
+                fs::read_to_string(log.path("victim.txt")).unwrap(),
+                "keep\n"
+            );
         }
     }
 }
@@ -260,21 +360,33 @@ fn concurrent_writers_leave_whole_lines() {
             });
         }
     });
-    let kept: usize = [LIVE, OLD].map(|name| log.path(name)).iter().filter(|p| p.exists()).map(|p| lines(p).len()).sum();
+    let kept: usize = [LIVE, OLD]
+        .map(|name| log.path(name))
+        .iter()
+        .filter(|p| p.exists())
+        .map(|p| lines(p).len())
+        .sum();
     assert!(kept > 0);
 }
 
 #[test]
 fn a_withheld_personal_row_validates() {
     let mut row = minimal()["rows"][0].clone();
-    for (key, value) in
-        [("cls", "standard"), ("label", ""), ("name", ""), ("automationId", ""), ("autocomplete", "street-address")]
-    {
+    for (key, value) in [
+        ("cls", "standard"),
+        ("label", ""),
+        ("name", ""),
+        ("automationId", ""),
+        ("autocomplete", "street-address"),
+    ] {
         row[key] = json!(value);
     }
     let kept = validate(Some(&with(&minimal(), "rows", json!([row])))).unwrap();
     let kept = &kept["rows"][0];
-    assert_eq!([&kept["label"], &kept["name"], &kept["automationId"]], ["", "", ""]);
+    assert_eq!(
+        [&kept["label"], &kept["name"], &kept["automationId"]],
+        ["", "", ""]
+    );
     assert_eq!(kept["autocomplete"], "street-address");
 }
 
@@ -286,13 +398,25 @@ fn the_activity_log_is_unchanged() {
     let counts = [("filled".to_owned(), 1)].into();
     let at = iso_now(OffsetDateTime::now_utc());
     let host = Some("a.example".to_owned());
-    let entry = ActivityEntry::new(at, Source::Chrome, ActivityEntryEvent::Fill, host, Some(counts));
+    let entry = ActivityEntry::new(
+        at,
+        Source::Chrome,
+        ActivityEntryEvent::Fill,
+        host,
+        Some(counts),
+    );
     for _ in 0..6 {
         store.log(&entry).unwrap();
     }
     assert!(!dir.path().join(LIVE).exists());
-    let kept: usize = ["activity.jsonl", "activity.1.jsonl"].iter().map(|n| lines(&dir.path().join(n)).len()).sum();
-    assert_eq!(store_at(dir.path()).recent_activity(500).unwrap().len(), kept);
+    let kept: usize = ["activity.jsonl", "activity.1.jsonl"]
+        .iter()
+        .map(|n| lines(&dir.path().join(n)).len())
+        .sum();
+    assert_eq!(
+        store_at(dir.path()).recent_activity(500).unwrap().len(),
+        kept
+    );
     assert!((1..7).contains(&kept));
 }
 
@@ -303,10 +427,16 @@ fn sensitive_rows_reject_non_empty_attributes() {
                           "automationId": "", "autocomplete": "", "required": false, "options": 0 });
         let holds = |row: Value| valid(&with(&minimal(), "rows", json!([row])));
         assert!(holds(row.clone()));
-        for (attr, value) in
-            [("label", "Gender"), ("name", "gender"), ("automationId", "genderDD"), ("autocomplete", "bday")]
-        {
-            assert!(!holds(with(&row, attr, json!(value))), "{cls} with non-empty {attr} must be rejected");
+        for (attr, value) in [
+            ("label", "Gender"),
+            ("name", "gender"),
+            ("automationId", "genderDD"),
+            ("autocomplete", "bday"),
+        ] {
+            assert!(
+                !holds(with(&row, attr, json!(value))),
+                "{cls} with non-empty {attr} must be rejected"
+            );
         }
     }
 }
@@ -355,10 +485,14 @@ fn v2_schema_and_caps() {
     v2["frameTopology"] = json!({ "frames": 2, "crossOrigin": 1, "shadowRoots": 4 });
     v2["rows"] = json!([row]);
     let kept = validate(Some(&v2)).unwrap();
-    assert_eq!((&kept["v"], &kept["attemptId"]), (&json!(2), &json!("att_abc-123")));
+    assert_eq!(
+        (&kept["v"], &kept["attemptId"]),
+        (&json!(2), &json!("att_abc-123"))
+    );
 
     // v2 allows up to 250 rows; 251 is refused. v1 still caps at 80.
-    let rows = |base: &Value, row: &Value, n: usize| valid(&with(base, "rows", json!(vec![row; n])));
+    let rows =
+        |base: &Value, row: &Value, n: usize| valid(&with(base, "rows", json!(vec![row; n])));
     assert!(rows(&v2, &row, 250) && !rows(&v2, &row, 251));
     assert!(rows(&v1, &v1["rows"][0], 80) && !rows(&v1, &v1["rows"][0], 81));
 
@@ -377,7 +511,11 @@ fn v2_schema_and_caps() {
         self_id[key] = json!(value);
     }
     assert!(rows(&v2, &self_id, 1));
-    assert!(!rows(&v2, &with(&self_id, "section", json!("Voluntary Self-ID")), 1));
+    assert!(!rows(
+        &v2,
+        &with(&self_id, "section", json!("Voluntary Self-ID")),
+        1
+    ));
 
     assert!(!valid(&with(&v2, "v", json!(3))), "version 3 is refused");
 }
@@ -392,6 +530,9 @@ fn the_seeded_demos_fill_reports_validate() {
     let all = lines(&Path::new(&demo).join("store").join(LIVE));
     assert!(!all.is_empty());
     for l in all {
-        assert_eq!(validate(l.get("report")).map(canon), Some(canon(&l["report"])));
+        assert_eq!(
+            validate(l.get("report")).map(canon),
+            Some(canon(&l["report"]))
+        );
     }
 }

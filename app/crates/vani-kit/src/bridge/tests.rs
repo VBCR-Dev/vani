@@ -318,7 +318,10 @@ fn a_host_that_is_gone_ends_every_wait() {
     assert!(b.wait_idle(Duration::ZERO));
     assert!(b.launcher()(&key("/c", "/s")).is_err());
     b.shut_down();
-    assert!(!b.host_is_gone(), "the window is gone too, and needs no other serve");
+    assert!(
+        !b.host_is_gone(),
+        "the window is gone too, and needs no other serve"
+    );
 }
 
 #[test]

@@ -1,8 +1,6 @@
 //! Vani Apply without its windows. Each module ports the Swift file of the same name in
 //! `macos/Sources/VaniApplyKit` (`Jobs.swift` is `jobs`).
 
-
-
 pub mod agent;
 pub mod agent_launch;
 pub mod app_group;
@@ -63,6 +61,7 @@ pub mod preferences;
 pub mod provider_draft;
 pub mod resume_binding;
 pub mod resume_card;
+pub mod resume_draft_store;
 pub mod resume_edit;
 pub mod resume_job;
 pub mod resume_page_key;
@@ -76,13 +75,13 @@ pub mod retriage;
 pub mod retriage_batch;
 pub mod run_logs;
 pub mod run_notice;
-pub mod sqlite_bank_store;
 pub mod schedule_agent;
 pub mod schedule_toggle;
 pub mod security_scoped_bookmarks;
 pub mod similar_labels;
 pub mod similar_resident;
 pub mod source_attribution;
+pub mod sqlite_bank_store;
 pub mod target_summary;
 pub mod user_facing_error;
 pub mod vani_process;

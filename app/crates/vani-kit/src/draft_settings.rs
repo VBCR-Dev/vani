@@ -4,8 +4,8 @@
 use std::fs::{File, OpenOptions};
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use serde::de::{DeserializeOwned, Error as _};
@@ -18,7 +18,8 @@ use crate::bank_validator::BankError;
 use crate::contacts::{JarvisLocation, JarvisLocationState};
 use crate::demo_mode::DemoMode;
 use crate::diagnostic_bundle::{
-    DiagnosticBundleBackend, DiagnosticBundleClient, DiagnosticBundleClientOptions, RefusingDiagnosticBundleBackend,
+    DiagnosticBundleBackend, DiagnosticBundleClient, DiagnosticBundleClientOptions,
+    RefusingDiagnosticBundleBackend,
 };
 use crate::drafting::{
     DraftReply, DraftRunner, DraftRunnerKeySource, DraftRunnerOptions, KeyLookup, is_valid_name,
@@ -126,7 +127,10 @@ const BASE64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz
 pub(crate) fn base64_encode(data: &[u8]) -> String {
     let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
     for chunk in data.chunks(3) {
-        let n = chunk.iter().enumerate().fold(0u32, |n, (i, b)| n | u32::from(*b) << (16 - 8 * i));
+        let n = chunk
+            .iter()
+            .enumerate()
+            .fold(0u32, |n, (i, b)| n | u32::from(*b) << (16 - 8 * i));
         for i in 0..4 {
             if i <= chunk.len() {
                 out.push(BASE64[(n >> (18 - 6 * i)) as usize & 63] as char);
@@ -229,11 +233,14 @@ impl DraftSettings {
 
     /// Active security-scoped bookmarks for any custom external paths stored in these settings.
     pub fn security_scoped_bookmarks(&self) -> Vec<Vec<u8>> {
-        [(&self.vani_config, &self.vani_config_bookmark), (&self.vani_state_dir, &self.vani_state_dir_bookmark)]
-            .into_iter()
-            .filter(|(path, _)| !path.is_empty())
-            .filter_map(|(_, bookmark)| bookmark.clone())
-            .collect()
+        [
+            (&self.vani_config, &self.vani_config_bookmark),
+            (&self.vani_state_dir, &self.vani_state_dir_bookmark),
+        ]
+        .into_iter()
+        .filter(|(path, _)| !path.is_empty())
+        .filter_map(|(_, bookmark)| bookmark.clone())
+        .collect()
     }
 
     /// `days` when `vani jobs --half-life` accepts it (more than 0, at most a year).
@@ -253,16 +260,24 @@ impl DraftSettings {
         let file = Self::url(directory);
         match leaf(&file) {
             PathProbeLeaf::Absent => return Ok(DraftSettings::default()),
-            PathProbeLeaf::DanglingLink => return refuse("cannot be read (a link to a missing file)".into()),
-            PathProbeLeaf::NotRegular | PathProbeLeaf::Unavailable => return refuse("cannot be read".into()),
-            PathProbeLeaf::Regular(bytes) if bytes > Self::MAX_FILE_BYTES as i64 => return too_large(),
+            PathProbeLeaf::DanglingLink => {
+                return refuse("cannot be read (a link to a missing file)".into());
+            }
+            PathProbeLeaf::NotRegular | PathProbeLeaf::Unavailable => {
+                return refuse("cannot be read".into());
+            }
+            PathProbeLeaf::Regular(bytes) if bytes > Self::MAX_FILE_BYTES as i64 => {
+                return too_large();
+            }
             PathProbeLeaf::Regular(_) => {}
         }
         let data = match read_up_to(&file, Self::MAX_FILE_BYTES) {
             Ok(Some(data)) => data,
             Ok(None) => return too_large(),
             // Only a path lstat reports as absent is "never saved"; a dangling symlink is present but unreadable.
-            Err(e) if e.kind() == ErrorKind::NotFound && is_absent(&file) => return Ok(DraftSettings::default()),
+            Err(e) if e.kind() == ErrorKind::NotFound && is_absent(&file) => {
+                return Ok(DraftSettings::default());
+            }
             Err(e) => return refuse(format!("cannot be read ({e})")),
         };
         serde_json::from_slice(&data).or_else(|_| refuse("not valid settings JSON".into()))
@@ -271,13 +286,24 @@ impl DraftSettings {
     /// Paths must be absolute (or empty for the default). The account is
     /// trimmed and must be a name anthropic-account accepts (or empty).
     pub fn validated(&self) -> Result<DraftSettings, BankError> {
-        for (name, path) in [("Vani config", &self.vani_config), ("Vani state folder", &self.vani_state_dir)] {
-            if !path.is_empty() && (!Path::new(path).is_absolute() || path.contains('\0') || path.len() > 1024) {
-                return Err(BankError::new(format!("{name} must be an absolute path"), None));
+        for (name, path) in [
+            ("Vani config", &self.vani_config),
+            ("Vani state folder", &self.vani_state_dir),
+        ] {
+            if !path.is_empty()
+                && (!Path::new(path).is_absolute() || path.contains('\0') || path.len() > 1024)
+            {
+                return Err(BankError::new(
+                    format!("{name} must be an absolute path"),
+                    None,
+                ));
             }
         }
         let mut out = self.clone();
-        if self.jobs_half_life_days.is_some_and(|days| Self::usable_half_life(days).is_none()) {
+        if self
+            .jobs_half_life_days
+            .is_some_and(|days| Self::usable_half_life(days).is_none())
+        {
             let why = format!(
                 "Freshness half-life must be more than 0 and at most {} days",
                 JobsClient::MAX_HALF_LIFE_DAYS
@@ -299,7 +325,8 @@ impl DraftSettings {
     }
 
     pub fn save(&self, directory: &Path) -> Result<(), BankError> {
-        let failed = |what: &str, e: std::io::Error| BankError::new(format!("cannot {what}: {e}"), None);
+        let failed =
+            |what: &str, e: std::io::Error| BankError::new(format!("cannot {what}: {e}"), None);
         let data = serde_json::to_vec(&self.validated()?)
             .map_err(|e| BankError::new(format!("cannot write draft settings: {e}"), None))?;
         make_private_directory(directory).map_err(|e| failed("write draft settings", e))?;
@@ -308,14 +335,17 @@ impl DraftSettings {
         options.write(true).create_new(true);
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        let mut file = options.open(&temporary).map_err(|e| failed("write draft settings", e))?;
+        let mut file = options
+            .open(&temporary)
+            .map_err(|e| failed("write draft settings", e))?;
         let written = file
             .write_all(&data)
             .map_err(|e| failed("write draft settings", e))
             .and_then(|()| sync(&file).map_err(|e| failed("sync draft settings temp file", e)));
         drop(file);
         let replaced = written.and_then(|()| {
-            std::fs::rename(&temporary, Self::url(directory)).map_err(|e| failed("replace draft settings", e))
+            std::fs::rename(&temporary, Self::url(directory))
+                .map_err(|e| failed("replace draft settings", e))
         });
         if replaced.is_err() {
             let _ = std::fs::remove_file(&temporary);
@@ -331,15 +361,27 @@ impl DraftSettings {
 
     /// The config and state folder vani is run with (`None`: vani's default).
     pub fn jobs_paths(&self) -> (Option<String>, Option<String>) {
-        (non_empty(&self.vani_config), non_empty(&self.vani_state_dir))
+        (
+            non_empty(&self.vani_config),
+            non_empty(&self.vani_state_dir),
+        )
     }
 
     /// `vani jobs` with the same config and state folder as drafting, so the app's Jobs
     /// tab, the Chrome host and the agent all read and write one set of marks. It reads no key.
-    pub fn jobs_client(&self, vani_binary: &Path, options: DraftSettingsJobsClientOptions) -> JobsClient {
+    pub fn jobs_client(
+        &self,
+        vani_binary: &Path,
+        options: DraftSettingsJobsClientOptions,
+    ) -> JobsClient {
         let (config_path, state_dir) = self.jobs_paths();
         let serve = options.resident.then(|| {
-            JobsServeClient::shared(vani_binary, config_path.as_deref(), state_dir.as_deref(), options.find_only)
+            JobsServeClient::shared(
+                vani_binary,
+                config_path.as_deref(),
+                state_dir.as_deref(),
+                options.find_only,
+            )
         });
         JobsClient::new(
             vani_binary.to_path_buf(),
@@ -386,13 +428,28 @@ impl DraftSettings {
 
     /// The runner for the settings saved in `directory`. When the file is present but unreadable
     /// the runner refuses every launch with code "settings" and the reason.
-    pub fn runner_loading_from(directory: &Path, vani_binary: &Path, keys: DraftRunnerKeySource) -> DraftRunner {
+    pub fn runner_loading_from(
+        directory: &Path,
+        vani_binary: &Path,
+        keys: DraftRunnerKeySource,
+    ) -> DraftRunner {
         let jarvis = saved_jarvis(directory);
         match Self::load(directory) {
-            Ok(settings) => settings.runner(vani_binary, keys, DraftRunner::KEYCHAIN_TIMEOUT, None, jarvis),
+            Ok(settings) => settings.runner(
+                vani_binary,
+                keys,
+                DraftRunner::KEYCHAIN_TIMEOUT,
+                None,
+                jarvis,
+            ),
             Err(e) => DraftRunner::new(
                 vani_binary,
-                DraftRunnerOptions { keys, jarvis, refusal: Some(e.reply()), ..Default::default() },
+                DraftRunnerOptions {
+                    keys,
+                    jarvis,
+                    refusal: Some(e.reply()),
+                    ..Default::default()
+                },
             ),
         }
     }
@@ -423,14 +480,23 @@ impl DraftSettings {
         let mut kept = None;
         if resident {
             if SimilarResident::is_enabled(stored) {
-                kept = SimilarResident::shared(vani_binary, config_path.as_deref(), state_dir.as_deref());
+                kept = SimilarResident::shared(
+                    vani_binary,
+                    config_path.as_deref(),
+                    state_dir.as_deref(),
+                );
             } else {
                 SimilarResident::stop_shared(false, false);
             }
         }
         Arc::new(SimilarLabels::new(
             vani_binary.to_path_buf(),
-            SimilarLabelsOptions { config_path, state_dir, timeout: PROCESS_SECONDS, resident: kept },
+            SimilarLabelsOptions {
+                config_path,
+                state_dir,
+                timeout: PROCESS_SECONDS,
+                resident: kept,
+            },
         ))
     }
 
@@ -447,11 +513,18 @@ impl DraftSettings {
         match Self::load(directory) {
             Ok(settings) => {
                 let jarvis = saved_jarvis(directory);
-                let options =
-                    DraftSettingsJobsClientOptions { timeout, resident, find_only, jarvis, ..Default::default() };
+                let options = DraftSettingsJobsClientOptions {
+                    timeout,
+                    resident,
+                    find_only,
+                    jarvis,
+                    ..Default::default()
+                };
                 Arc::new(settings.jobs_client(vani_binary, options))
             }
-            Err(e) => Arc::new(RefusingJobsBackend { error: BankError::new(e.to_string(), None) }),
+            Err(e) => Arc::new(RefusingJobsBackend {
+                error: BankError::new(e.to_string(), None),
+            }),
         }
     }
 
@@ -469,7 +542,12 @@ impl DraftSettings {
                 let jarvis = saved_jarvis(directory);
                 Arc::new(DiagnosticBundleClient::new(
                     vani_binary.to_path_buf(),
-                    DiagnosticBundleClientOptions { config_path, state_dir, timeout, jarvis },
+                    DiagnosticBundleClientOptions {
+                        config_path,
+                        state_dir,
+                        timeout,
+                        jarvis,
+                    },
                 ))
             }
             Err(e) => Arc::new(RefusingDiagnosticBundleBackend::new(BankError::new(
@@ -493,7 +571,12 @@ impl DraftSettings {
         let account = non_empty(&self.anthropic_account);
         ModelCatalogClient::new(
             vani_binary,
-            ModelCatalogClientOptions { config_path, state_dir, account, ..Default::default() },
+            ModelCatalogClientOptions {
+                config_path,
+                state_dir,
+                account,
+                ..Default::default()
+            },
         )
     }
 
@@ -508,7 +591,11 @@ impl DraftSettings {
         let (config_path, state_dir) = self.jobs_paths();
         TargetSummaryClient::new(
             vani_binary,
-            TargetSummaryClientOptions { config_path, state_dir, ..Default::default() },
+            TargetSummaryClientOptions {
+                config_path,
+                state_dir,
+                ..Default::default()
+            },
         )
     }
 
@@ -527,7 +614,9 @@ fn saved_jarvis(directory: &Path) -> JarvisLocationState {
 /// The whole file, or `None` when it holds more than `max` bytes.
 pub(crate) fn read_up_to(file: &Path, max: usize) -> std::io::Result<Option<Vec<u8>>> {
     let mut data = Vec::new();
-    File::open(file)?.take(max as u64 + 1).read_to_end(&mut data)?;
+    File::open(file)?
+        .take(max as u64 + 1)
+        .read_to_end(&mut data)?;
     Ok((data.len() <= max).then_some(data))
 }
 
@@ -540,15 +629,24 @@ fn make_private_directory(directory: &Path) -> std::io::Result<()> {
     builder.create(directory)?;
     // One that was already there may be wider; it may also be another's to change.
     #[cfg(unix)]
-    let _ = std::fs::set_permissions(directory, std::os::unix::fs::PermissionsExt::from_mode(0o700));
+    let _ = std::fs::set_permissions(
+        directory,
+        std::os::unix::fs::PermissionsExt::from_mode(0o700),
+    );
     Ok(())
 }
 
 /// What tells this process's temporary files apart, and from another's.
 fn unique_suffix() -> String {
     static NEXT: AtomicU64 = AtomicU64::new(0);
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-    format!("{}-{now}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed))
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    format!(
+        "{}-{now}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    )
 }
 
 /// Everything written to `file` on the disk itself (`F_FULLFSYNC` on macOS), or on the drive where a
@@ -558,7 +656,11 @@ fn sync(file: &File) -> std::io::Result<()> {
     #[cfg(unix)]
     let synced = synced.or_else(|e| {
         // SAFETY: the descriptor is `file`'s, open for the whole call.
-        if unsafe { libc::fsync(std::os::fd::AsRawFd::as_raw_fd(file)) } == 0 { Ok(()) } else { Err(e) }
+        if unsafe { libc::fsync(std::os::fd::AsRawFd::as_raw_fd(file)) } == 0 {
+            Ok(())
+        } else {
+            Err(e)
+        }
     });
     synced
 }

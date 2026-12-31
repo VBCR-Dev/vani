@@ -7,14 +7,38 @@ import { describe, test } from "node:test";
 import { callerJob, evaluateChangedPaths, GATE_FILES, PATHS_FILE, REPO_ROOT, WORKFLOW_TARGETS } from "./ci-gate-paths.mjs";
 
 describe("ci-gate-paths evaluator", () => {
-  test("Linux-only Go change runs fresh_install, go_quality, and extension_ci (internal/**), and skips macos_swift_ci", () => {
+  test("Go internal/** change runs app_ci, macos_swift_ci, extension_ci, fresh_install, and go_quality", () => {
     const res = evaluateChangedPaths(["internal/config/config.go"]);
     assert.deepEqual(res, {
-      app_ci: false,
+      app_ci: true,
       extension_ci: true,
       fresh_install: true,
       go_quality: true,
-      macos_swift_ci: false,
+      macos_swift_ci: true,
+      security: false,
+    });
+  });
+
+  test("Go cmd/vani/** change runs app_ci, macos_swift_ci, fresh_install, and go_quality", () => {
+    const res = evaluateChangedPaths(["cmd/vani/main.go"]);
+    assert.deepEqual(res, {
+      app_ci: true,
+      extension_ci: false,
+      fresh_install: true,
+      go_quality: true,
+      macos_swift_ci: true,
+      security: false,
+    });
+  });
+
+  test("Go decide/** change runs app_ci, macos_swift_ci, extension_ci, fresh_install, and go_quality", () => {
+    const res = evaluateChangedPaths(["decide/decide.go"]);
+    assert.deepEqual(res, {
+      app_ci: true,
+      extension_ci: true,
+      fresh_install: true,
+      go_quality: true,
+      macos_swift_ci: true,
       security: false,
     });
   });

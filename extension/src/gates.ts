@@ -1,9 +1,10 @@
 // Dedicated page-level challenge gate detector and human handoff coordinator.
 // Detects active CAPTCHA widgets (reCAPTCHA, hCaptcha, Cloudflare Turnstile, Arkose/FunCaptcha)
-// and MFA/OTP verification screens across the active document, open shadow roots, and iframe sources.
+// and MFA/OTP verification screens across the active document, open/closed shadow roots, and iframes.
 // Read-only and local: never solves, clicks, stores, fills, or transmits challenge state or passcodes.
 import { isHiddenLive } from "./visibility";
 import { visibleText } from "./iframes";
+import { collectScanRoots } from "./composeddom";
 
 export type ChallengeKind = "captcha" | "mfa";
 export type ChallengeProvider = "recaptcha" | "hcaptcha" | "turnstile" | "arkose" | "otp" | "mfa_modal";
@@ -15,8 +16,10 @@ export interface ChallengeGate {
   description: string;
 }
 
-const MAX_ROOTS = 64;
-const MAX_NODES = 8000;
+export interface ChallengeScanContext {
+  roots?: readonly ParentNode[];
+}
+
 const MAX_ANCESTOR_DEPTH = 32;
 const DEFAULT_DEBOUNCE_MS = 250;
 
@@ -40,7 +43,9 @@ function attr(el: Element, name: string): string {
 }
 
 function tagOf(el: Element): string {
-  return typeof el.tagName === "string" ? el.tagName.toUpperCase() : "";
+  if (typeof el.tagName === "string" && el.tagName) return el.tagName.toUpperCase();
+  const ln = (el as { localName?: string }).localName;
+  return typeof ln === "string" ? ln.toUpperCase() : "";
 }
 
 function classOf(el: Element): string {
@@ -86,7 +91,13 @@ function insidePassiveBadge(el: Element): boolean {
     const cls = classOf(cur).toLowerCase();
     if (cls.includes("grecaptcha-badge")) return true;
     if (attr(cur, "data-size").toLowerCase() === "invisible") return true;
-    cur = cur.parentElement;
+    const parent: Element | null = cur.parentElement;
+    if (parent) {
+      cur = parent;
+    } else {
+      const root: Node | null = typeof cur.getRootNode === "function" ? cur.getRootNode() : null;
+      cur = root && typeof root === "object" && "host" in root ? ((root as ShadowRoot).host ?? null) : null;
+    }
     depth++;
   }
   return false;
@@ -208,56 +219,24 @@ function isHeadingEl(el: Element): boolean {
   return attr(el, "role").toLowerCase() === "heading";
 }
 
-function collectRoots(doc: Document, extraRoots: readonly ParentNode[]): ParentNode[] {
-  const roots: ParentNode[] = [];
-  const seen = new Set<ParentNode>();
-  const add = (r: ParentNode | null | undefined): void => {
-    if (!r || seen.has(r) || roots.length >= MAX_ROOTS) return;
-    if (typeof (r as ParentNode).querySelectorAll !== "function") return;
-    seen.add(r);
-    roots.push(r);
-  };
-  add(doc);
-  for (const r of extraRoots) add(r);
-
-  // Discover open shadow roots and accessible same-origin iframes in a bounded walk.
-  let scannedNodes = 0;
-  for (let i = 0; i < roots.length && roots.length < MAX_ROOTS; i++) {
-    const root = roots[i]!;
-    let all: ArrayLike<Element>;
-    try {
-      all = root.querySelectorAll("*");
-    } catch {
-      continue;
-    }
-    for (let j = 0; j < all.length && scannedNodes < MAX_NODES && roots.length < MAX_ROOTS; j++) {
-      scannedNodes++;
-      const el = all[j]!;
-      const sr = (el as HTMLElement).shadowRoot;
-      if (sr && sr.mode === "open") add(sr);
-      if (tagOf(el) === "IFRAME") {
-        try {
-          const childDoc = (el as HTMLIFrameElement).contentDocument;
-          if (childDoc) add(childDoc);
-        } catch {
-          // Cross-origin iframe: src/title/name are inspected on the iframe element itself.
-        }
-      }
-    }
-  }
-  return roots;
+function isChallengeScanContext(
+  val: readonly ParentNode[] | ChallengeScanContext,
+): val is ChallengeScanContext {
+  return !Array.isArray(val) && typeof val === "object" && val !== null;
 }
 
 /**
- * Scan the active document, open shadow roots, and iframe sources for an active CAPTCHA widget
+ * Scan the active document, open and closed shadow roots, and iframe sources for an active CAPTCHA widget
  * or MFA/OTP verification challenge. Returns null when no active gate is visible.
+ * Accepts either extra roots to traverse alongside `doc` or a pre-collected `ChallengeScanContext`
+ * whose `roots` are reused without re-walking the DOM.
  */
 export function detectChallengeGate(
   doc: Document | null | undefined,
-  extraRoots: readonly ParentNode[] = [],
+  extraRootsOrCtx: readonly ParentNode[] | ChallengeScanContext = [],
 ): ChallengeGate | null {
   if (!doc || typeof doc.querySelectorAll !== "function") return null;
-  const view = doc.defaultView ?? null;
+  const topView = doc.defaultView ?? null;
   const styleCache = new WeakMap<Element, CSSStyleDeclaration | null>();
   let hasRealLayout = false;
   try {
@@ -267,10 +246,20 @@ export function detectChallengeGate(
     hasRealLayout = false;
   }
 
-  const roots = collectRoots(doc, extraRoots);
+  const roots = isChallengeScanContext(extraRootsOrCtx) && Array.isArray(extraRootsOrCtx.roots)
+    ? extraRootsOrCtx.roots
+    : collectScanRoots(doc, {
+        extraRoots: Array.isArray(extraRootsOrCtx) ? extraRootsOrCtx : undefined,
+      });
   let mfaFallback: ChallengeGate | null = null;
 
   for (const root of roots) {
+    if (!root || typeof (root as { querySelectorAll?: unknown }).querySelectorAll !== "function") continue;
+    const rootDoc = (root as { nodeType?: number }).nodeType === 9
+      ? (root as Document)
+      : ((root as { ownerDocument?: Document | null }).ownerDocument ?? doc);
+    const view = rootDoc?.defaultView ?? topView;
+
     // 1. Check CAPTCHA iframes (highest priority: works for cross-origin widgets).
     let iframes: ArrayLike<Element> = [];
     try { iframes = root.querySelectorAll("iframe"); } catch { iframes = []; }
@@ -282,7 +271,9 @@ export function detectChallengeGate(
     // 2. Check visible CAPTCHA widget containers (reCAPTCHA, hCaptcha, Turnstile, Arkose).
     let containers: ArrayLike<Element> = [];
     try {
-      containers = root.querySelectorAll(".g-recaptcha, .h-captcha, .cf-turnstile, [id*='arkose' i], [id*='funcaptcha' i], [class*='arkose' i], [class*='funcaptcha' i]");
+      containers = root.querySelectorAll(
+        '.g-recaptcha, .h-captcha, .cf-turnstile, [class~="g-recaptcha"], [class~="h-captcha"], [class~="cf-turnstile"], [id*="arkose" i], [id*="funcaptcha" i], [class*="arkose" i], [class*="funcaptcha" i]',
+      );
     } catch { containers = []; }
     for (let i = 0; i < containers.length; i++) {
       const gate = checkCaptchaContainer(containers[i]!, view, styleCache, hasRealLayout);
@@ -322,7 +313,7 @@ export function detectChallengeGate(
       if (!mfaFallback) {
         let modals: ArrayLike<Element> = [];
         try {
-          modals = root.querySelectorAll("[role='dialog'], [role='alertdialog'], dialog[open], [aria-modal='true']");
+          modals = root.querySelectorAll('[role="dialog"], [role="alertdialog"], dialog[open], [aria-modal="true"]');
         } catch { modals = []; }
         for (let i = 0; i < modals.length; i++) {
           const modal = modals[i]!;
@@ -337,7 +328,7 @@ export function detectChallengeGate(
 
       if (!mfaFallback && hasVisibleCodeInput) {
         let headings: ArrayLike<Element> = [];
-        try { headings = root.querySelectorAll("h1, h2, h3, [role='heading']"); } catch { headings = []; }
+        try { headings = root.querySelectorAll('h1, h2, h3, [role="heading"]'); } catch { headings = []; }
         for (let i = 0; i < headings.length; i++) {
           const h = headings[i]!;
           if (!isHeadingEl(h) || isHiddenTree(h, view, styleCache)) continue;
@@ -352,6 +343,14 @@ export function detectChallengeGate(
   }
 
   return mfaFallback;
+}
+
+/**
+ * The roots a safety check must look in: the ones the last scan walked, plus a new walk of the DOM. A cached scan can lack a
+ * shadow root attached since, because attachShadow makes no mutation record.
+ */
+export function liveChallengeRoots(doc: Document, known: readonly ParentNode[]): ParentNode[] {
+  return [...new Set([...known, ...collectScanRoots(doc)])];
 }
 
 /** Human-handoff banner message naming the detected gate type. */

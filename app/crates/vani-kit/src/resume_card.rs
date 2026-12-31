@@ -36,7 +36,10 @@ pub struct ResumeSummary {
 impl ResumeSummary {
     /// What a `resume` value this app cannot read is shown as: never as "no resume".
     pub fn unreadable_reply() -> Self {
-        Self { error: Some("unreadable_reply".into()), ..Default::default() }
+        Self {
+            error: Some("unreadable_reply".into()),
+            ..Default::default()
+        }
     }
 }
 
@@ -98,7 +101,11 @@ pub enum ResumeUseAction {
     /// It can be used: it fits, was vouched for when built and has a PDF. Use checks it again.
     Available { version: i64 },
     /// It cannot be used as it is. `offer` says what would help, as a choice.
-    Blocked { version: i64, reason: String, offer: ResumeOffer },
+    Blocked {
+        version: i64,
+        reason: String,
+        offer: ResumeOffer,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -190,7 +197,11 @@ pub fn use_action(s: &ResumeSummary) -> ResumeUseAction {
     if s.used == version {
         return ResumeUseAction::InUse { version };
     }
-    let blocked = |reason: String, offer| ResumeUseAction::Blocked { version, reason, offer };
+    let blocked = |reason: String, offer| ResumeUseAction::Blocked {
+        version,
+        reason,
+        offer,
+    };
     let eligibility = words::eligibility(s.eligibility.as_deref(), false);
     if eligibility.level != ResumeCheckLevel::Ok {
         // Stale, not checked, or a state this app does not know: Revalidate re-checks it against the bank.
@@ -229,13 +240,15 @@ pub fn use_action_for_saved(v: &ResumeVersion, in_use: bool) -> ResumeUseAction 
 pub fn apply_kit_line(summary: Option<&ResumeSummary>, browser_copy: bool) -> Option<String> {
     let s = summary.filter(|s| s.error.is_none())?;
     match (s.used, s.current) {
-        (used, _) if used > 0 && browser_copy => {
-            Some(format!("Tailored resume v{used} is the one attached for this job."))
-        }
+        (used, _) if used > 0 && browser_copy => Some(format!(
+            "Tailored resume v{used} is the one attached for this job."
+        )),
         (used, _) if used > 0 => Some(format!(
             "v{used} is marked in use, but the browsers have no saved copy of its PDF. Use it again to save one."
         )),
-        (_, current) if current > 0 => Some(format!("A tailored resume (v{current}) is built but not in use yet.")),
+        (_, current) if current > 0 => Some(format!(
+            "A tailored resume (v{current}) is built but not in use yet."
+        )),
         _ => None,
     }
 }

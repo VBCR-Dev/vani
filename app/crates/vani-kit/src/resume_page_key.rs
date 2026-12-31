@@ -15,19 +15,35 @@ use std::collections::HashMap;
 
 pub const MAX_BYTES: usize = 2048;
 
-const ID_PARAMS: &[&str] =
-    &["gh_jid", "jid", "job_id", "jobid", "req_id", "career_job_req_id", "jobId", "currentJobId"];
+const ID_PARAMS: &[&str] = &[
+    "gh_jid",
+    "jid",
+    "job_id",
+    "jobid",
+    "req_id",
+    "career_job_req_id",
+    "jobId",
+    "currentJobId",
+];
 /// ID_PARAMS before LinkedIn's currentJobId joined them (#621). The historical builders (legacy_posting_key,
 /// old_swift_posting_key) use it, so a resume bound under a LinkedIn search page's bare key is still read as the
 /// shared legacy key it is (ambiguous_legacy_matches), never mistaken for this page's own key.
-const HISTORICAL_ID_PARAMS: &[&str] =
-    &["gh_jid", "jid", "job_id", "jobid", "req_id", "career_job_req_id", "jobId"];
+const HISTORICAL_ID_PARAMS: &[&str] = &[
+    "gh_jid",
+    "jid",
+    "job_id",
+    "jobid",
+    "req_id",
+    "career_job_req_id",
+    "jobId",
+];
 
 const WORKDAY_GEO_POSTAL_PREFIXES: &[&str] = &[
-    "AL", "AK", "AZ", "AR", "CA", "CO", "CT", "DE", "DC", "FL", "GA", "HI", "ID", "IL", "IN", "IA", "KS", "KY", "LA",
-    "ME", "MD", "MA", "MI", "MN", "MS", "MO", "MT", "NE", "NV", "NH", "NJ", "NM", "NY", "NC", "ND", "OH", "OK", "OR",
-    "PA", "RI", "SC", "SD", "TN", "TX", "UT", "VT", "VA", "WA", "WV", "WI", "WY", "PR", "US", "FR", "IT", "ES", "SE",
-    "FI", "PL", "MX", "BR", "KR", "TH", "MY", "PK", "UA", "TR", "GR", "HR", "EE", "LT", "SK", "CZ", "TW",
+    "AL", "AK", "AZ", "AR", "CA", "CO", "CT", "DE", "DC", "FL", "GA", "HI", "ID", "IL", "IN", "IA",
+    "KS", "KY", "LA", "ME", "MD", "MA", "MI", "MN", "MS", "MO", "MT", "NE", "NV", "NH", "NJ", "NM",
+    "NY", "NC", "ND", "OH", "OK", "OR", "PA", "RI", "SC", "SD", "TN", "TX", "UT", "VT", "VA", "WA",
+    "WV", "WI", "WY", "PR", "US", "FR", "IT", "ES", "SE", "FI", "PL", "MX", "BR", "KR", "TH", "MY",
+    "PK", "UA", "TR", "GR", "HR", "EE", "LT", "SK", "CZ", "TW",
 ];
 
 /// Scheme, host, path and the job-naming parameters, or None. A Greenhouse embedded
@@ -67,7 +83,11 @@ pub fn posting_key(raw: &str) -> Option<String> {
     let page = page_key(raw)?;
     if let Some(p) = workday_posting(&page, true, false) {
         let (_, ahead) = p.posting.split_last()?;
-        let mut kept: Vec<&str> = ahead.iter().map(String::as_str).filter(|s| workday_segment_is_id(s)).collect();
+        let mut kept: Vec<&str> = ahead
+            .iter()
+            .map(String::as_str)
+            .filter(|s| workday_segment_is_id(s))
+            .collect();
         kept.push(&p.slug);
         return Some(format!("{}/{}{}", p.base, kept.join("/"), p.query));
     }
@@ -106,9 +126,21 @@ pub fn canonical_key_path(key: &str) -> String {
     if !key.contains('%') {
         return key.to_owned();
     }
-    let Some(parts) = split(key) else { return key.to_owned() };
-    let path = parts.path.split('/').map(canonical_segment).collect::<Vec<_>>().join("/");
-    format!("{}://{}{path}{}", parts.scheme, parts.host_port(), parts.question())
+    let Some(parts) = split(key) else {
+        return key.to_owned();
+    };
+    let path = parts
+        .path
+        .split('/')
+        .map(canonical_segment)
+        .collect::<Vec<_>>()
+        .join("/");
+    format!(
+        "{}://{}{path}{}",
+        parts.scheme,
+        parts.host_port(),
+        parts.question()
+    )
 }
 
 /// Whether `legacy` is an unambiguous spelling of `current`: no Workday requisition ID segments or
@@ -147,7 +179,11 @@ impl Parts {
 
     /// The query with its "?", or "".
     fn question(&self) -> String {
-        if self.query.is_empty() { String::new() } else { format!("?{}", self.query) }
+        if self.query.is_empty() {
+            String::new()
+        } else {
+            format!("?{}", self.query)
+        }
     }
 }
 
@@ -171,10 +207,17 @@ fn page_key_as(raw: &str, decoding: bool, params: &[&str]) -> Option<String> {
     let host_port = parts.host_port();
     let q = form_map(&parts.query);
     let param = |name: &str| q.get(name).map_or("", String::as_str);
-    if matches!(host_port.as_str(), "boards.greenhouse.io" | "boards.eu.greenhouse.io") && path == "/embed/job_app" {
+    if matches!(
+        host_port.as_str(),
+        "boards.greenhouse.io" | "boards.eu.greenhouse.io"
+    ) && path == "/embed/job_app"
+    {
         let (board, token) = (param("for"), param("token"));
         if is_id_value(board, 100) && is_digits(token, 1, 20) {
-            return Some(format!("{}://{host_port}/{board}/jobs/{token}", parts.scheme));
+            return Some(format!(
+                "{}://{host_port}/{board}/jobs/{token}",
+                parts.scheme
+            ));
         }
     }
     let kept: Vec<String> = params
@@ -182,13 +225,19 @@ fn page_key_as(raw: &str, decoding: bool, params: &[&str]) -> Option<String> {
         .filter(|name| is_id_value(param(name), 64))
         .map(|name| format!("{name}={}", param(name)))
         .collect();
-    let query = if kept.is_empty() { String::new() } else { format!("?{}", kept.join("&")) };
+    let query = if kept.is_empty() {
+        String::new()
+    } else {
+        format!("?{}", kept.join("&"))
+    };
     Some(format!("{}://{host_port}{path}{query}", parts.scheme))
 }
 
 /// `[A-Za-z0-9_-]`, 1 to `max` of them.
 fn is_id_value(s: &str, max: usize) -> bool {
-    (1..=max).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    (1..=max).contains(&s.len())
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
 fn is_digits(s: &str, min: usize, max: usize) -> bool {
@@ -234,7 +283,11 @@ fn workday_segment_is_id(seg: &str) -> bool {
             return false;
         }
         let tail = &rest.as_bytes()[1..];
-        if !(1..=6).contains(&tail.len()) || !tail.iter().all(|b| b.is_ascii_digit() || b.is_ascii_uppercase()) {
+        if !(1..=6).contains(&tail.len())
+            || !tail
+                .iter()
+                .all(|b| b.is_ascii_digit() || b.is_ascii_uppercase())
+        {
             return false;
         }
         second = Some((b, tail));
@@ -242,7 +295,9 @@ fn workday_segment_is_id(seg: &str) -> bool {
     let postal = prefix.len() == 2
         && sep == Some(b'-')
         && digits == 5
-        && second.is_none_or(|(b, tail)| b == b'-' && tail.len() == 4 && tail.iter().all(u8::is_ascii_digit))
+        && second.is_none_or(|(b, tail)| {
+            b == b'-' && tail.len() == 4 && tail.iter().all(u8::is_ascii_digit)
+        })
         && WORKDAY_GEO_POSTAL_PREFIXES.contains(&prefix);
     !postal
 }
@@ -258,7 +313,11 @@ fn is_uuid_with_a_digit(bytes: &[u8]) -> bool {
 
 /// The byte a `%HH` at `i` stands for.
 fn escaped_byte(bytes: &[u8], i: usize) -> Option<u8> {
-    let hex = |b: &u8| char::from(*b).to_digit(16).and_then(|d| u8::try_from(d).ok());
+    let hex = |b: &u8| {
+        char::from(*b)
+            .to_digit(16)
+            .and_then(|d| u8::try_from(d).ok())
+    };
     match bytes.get(i..i + 3)? {
         [b'%', hi, lo] => Some(hex(hi)? << 4 | hex(lo)?),
         _ => None,
@@ -283,7 +342,13 @@ fn workday_posting(page: &str, canonical: bool, decoding: bool) -> Option<Workda
     let segs: Vec<String> = path
         .split('/')
         .filter(|s| !s.is_empty())
-        .map(|s| if canonical { canonical_segment(s) } else { s.to_owned() })
+        .map(|s| {
+            if canonical {
+                canonical_segment(s)
+            } else {
+                s.to_owned()
+            }
+        })
         .collect();
     let mut segs = segs.as_slice();
     if segs.first().is_some_and(|first| is_locale(first)) {
@@ -298,11 +363,19 @@ fn workday_posting(page: &str, canonical: bool, decoding: bool) -> Option<Workda
     if kind != "job" && kind != "details" {
         return None;
     }
-    let cut = rest.iter().position(|s| s.eq_ignore_ascii_case("apply")).unwrap_or(rest.len());
+    let cut = rest
+        .iter()
+        .position(|s| s.eq_ignore_ascii_case("apply"))
+        .unwrap_or(rest.len());
     let posting = rest[..cut].to_vec();
     let slug = posting.last()?.clone();
     Some(WorkdayPosting {
-        base: format!("{}://{}/{}/job", parts.scheme, parts.host_port(), site.join("/")),
+        base: format!(
+            "{}://{}/{}/job",
+            parts.scheme,
+            parts.host_port(),
+            site.join("/")
+        ),
         posting,
         slug,
         query: parts.question(),
@@ -325,19 +398,34 @@ fn linkedin_posting(page: &str) -> Option<String> {
     let is_job_id = |s: &str| is_digits(s, 5, 20);
     let segs: Vec<&str> = parts.path.split('/').filter(|s| !s.is_empty()).collect();
     let viewed = match segs.as_slice() {
-        [jobs, view, slug, ..] if jobs.eq_ignore_ascii_case("jobs") && view.eq_ignore_ascii_case("view") => {
-            slug.rsplit('-').next().filter(|id| is_job_id(id)).map(str::to_owned)
+        [jobs, view, slug, ..]
+            if jobs.eq_ignore_ascii_case("jobs") && view.eq_ignore_ascii_case("view") =>
+        {
+            slug.rsplit('-')
+                .next()
+                .filter(|id| is_job_id(id))
+                .map(str::to_owned)
         }
         _ => None,
     };
-    let id = viewed.or_else(|| form_map(&parts.query).remove("currentJobId").filter(|id| is_job_id(id)))?;
+    let id = viewed.or_else(|| {
+        form_map(&parts.query)
+            .remove("currentJobId")
+            .filter(|id| is_job_id(id))
+    })?;
     parts.host = "www.linkedin.com".to_owned();
-    Some(format!("{}://{}/jobs/view/{id}", parts.scheme, parts.host_port()))
+    Some(format!(
+        "{}://{}/jobs/view/{id}",
+        parts.scheme,
+        parts.host_port()
+    ))
 }
 
 fn is_linkedin_host(host: &str) -> bool {
     host == "linkedin.com"
-        || host.strip_suffix(".linkedin.com").is_some_and(|sub| !sub.is_empty() && !sub.starts_with('.'))
+        || host
+            .strip_suffix(".linkedin.com")
+            .is_some_and(|sub| !sub.is_empty() && !sub.starts_with('.'))
 }
 
 // Parsing
@@ -349,14 +437,16 @@ fn trim(s: &str) -> &str {
 
 /// The characters applied.ts refuses before it parses: whitespace, controls, `<`, `>` and `\`.
 fn refused(s: &str) -> bool {
-    s.chars().any(|c| matches!(c, '<' | '>' | '\\' | '\u{FEFF}') || c.is_control() || c.is_whitespace())
+    s.chars()
+        .any(|c| matches!(c, '<' | '>' | '\\' | '\u{FEFF}') || c.is_control() || c.is_whitespace())
 }
 
 /// `https?://` plus one character that can start a host.
 fn has_http_host(s: &str) -> bool {
     let after = |scheme: &str| {
         let head = s.get(..scheme.len())?;
-        head.eq_ignore_ascii_case(scheme).then(|| &s[scheme.len()..])
+        head.eq_ignore_ascii_case(scheme)
+            .then(|| &s[scheme.len()..])
     };
     after("https://")
         .or_else(|| after("http://"))
@@ -375,7 +465,9 @@ fn split(s: &str) -> Option<Parts> {
     let rest = rest.split_once('#').map_or(rest, |(before, _)| before);
     let (rest, query) = rest.split_once('?').unwrap_or((rest, ""));
     let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
-    let auth = authority.rsplit_once('@').map_or(authority, |(_, host)| host);
+    let auth = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host);
     let (host, port) = if auth.starts_with('[') {
         let (host, after) = auth.split_at(auth.find(']')? + 1);
         match after.strip_prefix(':') {
@@ -419,7 +511,9 @@ fn normalize_path(raw: &str, decoding: bool) -> String {
         let decoded = decoding.then(|| percent_decode(part));
         // WHATWG keeps the escapes a page used (a%2Db stays a%2Db, a%2Fb stays one
         // segment); only "." and ".." in any spelling are dot segments.
-        let dots = decoded.clone().unwrap_or_else(|| part.to_ascii_lowercase().replace("%2e", "."));
+        let dots = decoded
+            .clone()
+            .unwrap_or_else(|| part.to_ascii_lowercase().replace("%2e", "."));
         match dots.as_str() {
             "." => {}
             ".." => {
@@ -460,7 +554,9 @@ fn percent_decode(s: &str) -> String {
 fn path_encode(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for b in s.bytes() {
-        if b.is_ascii_graphic() && !matches!(b, b'"' | b'#' | b'<' | b'>' | b'?' | b'`' | b'{' | b'}') {
+        if b.is_ascii_graphic()
+            && !matches!(b, b'"' | b'#' | b'<' | b'>' | b'?' | b'`' | b'{' | b'}')
+        {
             out.push(char::from(b));
         } else {
             out.push_str(&format!("%{b:02X}"));

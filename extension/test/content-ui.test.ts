@@ -115,7 +115,7 @@ describe("the crawl button and the repeat-apply card", () => {
   });
 
   test("the panel's Stop button calls stopCrawl", () => {
-    expect(between("onStop:", "},")).toContain("stopCrawl()");
+    expect(between("c.openScrapedDrawer(", "}),")).toContain("onStop: () => { getCrawlerBridge()?.stopCrawl();");
   });
 
   test("the repeat card is the tested createRepeatNote over the one notice stack, called only with the scan's note", () => {

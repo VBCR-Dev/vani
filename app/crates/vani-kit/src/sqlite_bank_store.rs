@@ -16,7 +16,8 @@ use serde_json::Value;
 
 use crate::bank::{Answer, Bank, FieldKind, MAX_BANK_BYTES, Sensitivity, Settings};
 use crate::bank_store::{
-    PathProbeLeaf, PutResult, Snapshot, ensure_private_directory, leaf, note_on_stderr, private_file_options, set_mode,
+    PathProbeLeaf, PutResult, Snapshot, ensure_private_directory, leaf, note_on_stderr,
+    private_file_options, set_mode,
 };
 use crate::bank_validator::{self, BankError};
 use crate::classifier;
@@ -111,7 +112,10 @@ impl SQLiteBankStore {
     /// A bank.json over the size cap is a `BankError`.
     pub fn new(directory: impl Into<PathBuf>) -> anyhow::Result<Self> {
         let directory = directory.into();
-        let store = Self { database_url: directory.join("bank.sqlite"), directory };
+        let store = Self {
+            database_url: directory.join("bank.sqlite"),
+            directory,
+        };
         let opened = store.init_schema_and_migrate();
         store.tighten_file_permissions();
         opened.map(|()| store)
@@ -128,7 +132,10 @@ impl SQLiteBankStore {
     fn open(&self) -> anyhow::Result<Connection> {
         ensure_private_directory(&self.directory)?;
         // Made here, so that SQLite never creates it under the umask alone.
-        let _ = private_file_options().append(true).create(true).open(&self.database_url);
+        let _ = private_file_options()
+            .append(true)
+            .create(true)
+            .open(&self.database_url);
         let failed = |e: rusqlite::Error| SQLiteBankStoreStoreError::OpenFailed(e.to_string());
         let flags = OpenFlags::SQLITE_OPEN_READ_WRITE
             | OpenFlags::SQLITE_OPEN_CREATE
@@ -142,9 +149,13 @@ impl SQLiteBankStore {
     fn init_schema_and_migrate(&self) -> anyhow::Result<()> {
         let db = self.open()?;
         execute(&db, SCHEMA)?;
-        execute(&db, "INSERT OR IGNORE INTO meta (key, value) VALUES ('rev', '0');")?;
-        let rows: i64 =
-            db.query_row("SELECT COUNT(*) FROM answers;", [], |row| row.get(0)).map_err(prepare_failed)?;
+        execute(
+            &db,
+            "INSERT OR IGNORE INTO meta (key, value) VALUES ('rev', '0');",
+        )?;
+        let rows: i64 = db
+            .query_row("SELECT COUNT(*) FROM answers;", [], |row| row.get(0))
+            .map_err(prepare_failed)?;
         let json = self.directory.join("bank.json");
         if rows == 0 && json.exists() {
             migrate_from_json(&json, &db)?;
@@ -172,7 +183,10 @@ impl SQLiteBankStore {
                 return Ok(PutResult::Conflict(read_snapshot(&db)?));
             }
             replace_everything(&checked.bank, &db)?;
-            Ok(PutResult::Stored { rev: bump_revision(&db)?, dropped_secret: checked.dropped_secret })
+            Ok(PutResult::Stored {
+                rev: bump_revision(&db)?,
+                dropped_secret: checked.dropped_secret,
+            })
         });
         self.tighten_file_permissions();
         result
@@ -201,10 +215,17 @@ impl SQLiteBankStore {
         let mut kept = Vec::new();
         let mut dropped_secret = 0;
         for a in upsert {
-            let label = std::iter::once(&a.key).chain(&a.labels).map(String::as_str).collect::<Vec<_>>().join(" ");
+            let label = std::iter::once(&a.key)
+                .chain(&a.labels)
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .join(" ");
             match classifier::classify(a.kind, &label, "", "") {
                 Sensitivity::Secret => dropped_secret += 1,
-                sensitivity => kept.push(Answer { sensitivity, ..a.clone() }),
+                sensitivity => kept.push(Answer {
+                    sensitivity,
+                    ..a.clone()
+                }),
             }
         }
         (kept, dropped_secret)
@@ -230,7 +251,10 @@ impl SQLiteBankStore {
             for answer in &kept {
                 insert_or_replace_answer(answer, &db)?;
             }
-            Ok(SQLiteBankStorePatchResult { rev: bump_revision(&db)?, dropped_secret })
+            Ok(SQLiteBankStorePatchResult {
+                rev: bump_revision(&db)?,
+                dropped_secret,
+            })
         });
         self.tighten_file_permissions();
         result
@@ -249,13 +273,23 @@ fn execute(db: &Connection, sql: &str) -> Result<(), SQLiteBankStoreStoreError> 
     db.execute_batch(sql).map_err(execute_failed)
 }
 
-fn run(db: &Connection, sql: &str, params: impl rusqlite::Params) -> Result<(), SQLiteBankStoreStoreError> {
-    db.prepare_cached(sql).map_err(prepare_failed)?.execute(params).map_err(execute_failed)?;
+fn run(
+    db: &Connection,
+    sql: &str,
+    params: impl rusqlite::Params,
+) -> Result<(), SQLiteBankStoreStoreError> {
+    db.prepare_cached(sql)
+        .map_err(prepare_failed)?
+        .execute(params)
+        .map_err(execute_failed)?;
     Ok(())
 }
 
 /// Run body in one write transaction: committed when it succeeds, else rolled back whole.
-fn in_transaction<T>(db: &Connection, body: impl FnOnce() -> anyhow::Result<T>) -> anyhow::Result<T> {
+fn in_transaction<T>(
+    db: &Connection,
+    body: impl FnOnce() -> anyhow::Result<T>,
+) -> anyhow::Result<T> {
     execute(db, "BEGIN IMMEDIATE TRANSACTION;")?;
     let result = body().and_then(|done| {
         execute(db, "COMMIT;")?;
@@ -271,8 +305,14 @@ fn in_transaction<T>(db: &Connection, body: impl FnOnce() -> anyhow::Result<T>) 
 
 fn migrate_from_json(path: &Path, db: &Connection) -> anyhow::Result<()> {
     match leaf(path) {
-        PathProbeLeaf::Regular(bytes) if usize::try_from(bytes).is_ok_and(|b| b > MAX_BANK_BYTES) => {
-            return Err(BankError::new(format!("bank file is larger than {MAX_BANK_BYTES} bytes"), None).into());
+        PathProbeLeaf::Regular(bytes)
+            if usize::try_from(bytes).is_ok_and(|b| b > MAX_BANK_BYTES) =>
+        {
+            return Err(BankError::new(
+                format!("bank file is larger than {MAX_BANK_BYTES} bytes"),
+                None,
+            )
+            .into());
         }
         PathProbeLeaf::Regular(_) => {}
         PathProbeLeaf::Absent
@@ -280,8 +320,11 @@ fn migrate_from_json(path: &Path, db: &Connection) -> anyhow::Result<()> {
         | PathProbeLeaf::NotRegular
         | PathProbeLeaf::Unavailable => return Ok(()),
     }
-    let Ok(data) = std::fs::read(path) else { return Ok(()) };
-    let Ok(Value::Object(stored)) = serde_json::from_slice::<Value>(without_byte_order_mark(&data)) else {
+    let Ok(data) = std::fs::read(path) else {
+        return Ok(());
+    };
+    let Ok(Value::Object(stored)) = serde_json::from_slice::<Value>(without_byte_order_mark(&data))
+    else {
         return Ok(());
     };
     let bare;
@@ -292,7 +335,9 @@ fn migrate_from_json(path: &Path, db: &Connection) -> anyhow::Result<()> {
             &bare
         }
     };
-    let Ok(checked) = bank_validator::validate(raw_bank) else { return Ok(()) };
+    let Ok(checked) = bank_validator::validate(raw_bank) else {
+        return Ok(());
+    };
     // An absent rev is a bare bank (1); a present one that is not an integer is not migrated.
     let rev = match stored.get("rev") {
         None => 1,
@@ -328,27 +373,35 @@ fn mirror_counter_overflows(raw: Option<&Value>) -> bool {
 
 /// Fixed text only: no answer key, value, or counter.
 fn note_mirror_counter_skipped() {
-    note_on_stderr("vani: bank.sqlite mirror skipped a row whose counter does not fit; bank.json is unaffected");
+    note_on_stderr(
+        "vani: bank.sqlite mirror skipped a row whose counter does not fit; bank.json is unaffected",
+    );
 }
 
 // Revision
 
 fn revision(db: &Connection) -> Result<i64, SQLiteBankStoreStoreError> {
     let text = db
-        .query_row("SELECT value FROM meta WHERE key = 'rev';", [], |row| text(row, 0))
+        .query_row("SELECT value FROM meta WHERE key = 'rev';", [], |row| {
+            text(row, 0)
+        })
         .optional()
         .map_err(prepare_failed)?;
     Ok(text.flatten().and_then(|t| t.parse().ok()).unwrap_or(0))
 }
 
 fn set_revision(db: &Connection, rev: i64) -> Result<(), SQLiteBankStoreStoreError> {
-    run(db, "INSERT OR REPLACE INTO meta (key, value) VALUES ('rev', ?);", [rev.to_string()])
+    run(
+        db,
+        "INSERT OR REPLACE INTO meta (key, value) VALUES ('rev', ?);",
+        [rev.to_string()],
+    )
 }
 
 fn bump_revision(db: &Connection) -> Result<i64, SQLiteBankStoreStoreError> {
-    let rev = revision(db)?
-        .checked_add(1)
-        .ok_or_else(|| SQLiteBankStoreStoreError::Corrupt("the revision cannot go any higher".to_owned()))?;
+    let rev = revision(db)?.checked_add(1).ok_or_else(|| {
+        SQLiteBankStoreStoreError::Corrupt("the revision cannot go any higher".to_owned())
+    })?;
     set_revision(db, rev)?;
     Ok(rev)
 }
@@ -407,10 +460,18 @@ fn insert_or_replace_answer(a: &Answer, db: &Connection) -> anyhow::Result<()> {
     )?;
     delete_wordings(&a.key, db)?;
     for label in &a.labels {
-        run(db, "INSERT OR IGNORE INTO labels (answer_key, label) VALUES (?, ?);", [&a.key, label])?;
+        run(
+            db,
+            "INSERT OR IGNORE INTO labels (answer_key, label) VALUES (?, ?);",
+            [&a.key, label],
+        )?;
     }
     for signature in &a.signatures {
-        run(db, "INSERT OR IGNORE INTO signatures (answer_key, signature) VALUES (?, ?);", [&a.key, signature])?;
+        run(
+            db,
+            "INSERT OR IGNORE INTO signatures (answer_key, signature) VALUES (?, ?);",
+            [&a.key, signature],
+        )?;
     }
     Ok(())
 }
@@ -426,9 +487,14 @@ fn delete_answer(key: &str, db: &Connection) -> Result<(), SQLiteBankStoreStoreE
 }
 
 fn replace_everything(bank: &Bank, db: &Connection) -> anyhow::Result<()> {
-    execute(db, "DELETE FROM labels; DELETE FROM signatures; DELETE FROM answers;")?;
+    execute(
+        db,
+        "DELETE FROM labels; DELETE FROM signatures; DELETE FROM answers;",
+    )?;
     write_settings(&bank.settings, db)?;
-    bank.answers.values().try_for_each(|answer| insert_or_replace_answer(answer, db))
+    bank.answers
+        .values()
+        .try_for_each(|answer| insert_or_replace_answer(answer, db))
 }
 
 /// A column as sqlite3_column_text gives it: a number as its digits, None for NULL.
@@ -437,23 +503,34 @@ fn text(row: &Row<'_>, column: usize) -> rusqlite::Result<Option<String>> {
         ValueRef::Null => None,
         ValueRef::Integer(n) => Some(n.to_string()),
         ValueRef::Real(n) => Some(n.to_string()),
-        ValueRef::Text(bytes) | ValueRef::Blob(bytes) => Some(String::from_utf8_lossy(bytes).into_owned()),
+        ValueRef::Text(bytes) | ValueRef::Blob(bytes) => {
+            Some(String::from_utf8_lossy(bytes).into_owned())
+        }
     })
 }
 
 /// The rows of a two-column text query, without those holding a NULL.
-fn read_pairs(db: &Connection, sql: &str) -> Result<Vec<(String, String)>, SQLiteBankStoreStoreError> {
+fn read_pairs(
+    db: &Connection,
+    sql: &str,
+) -> Result<Vec<(String, String)>, SQLiteBankStoreStoreError> {
     let mut query = db.prepare(sql).map_err(prepare_failed)?;
     let rows = query
         .query_map([], |row| Ok(text(row, 0)?.zip(text(row, 1)?)))
         .map_err(execute_failed)?;
-    rows.filter_map(Result::transpose).collect::<Result<_, _>>().map_err(execute_failed)
+    rows.filter_map(Result::transpose)
+        .collect::<Result<_, _>>()
+        .map_err(execute_failed)
 }
 
 fn load_answer(row: &Row<'_>) -> rusqlite::Result<Option<Answer>> {
-    let (Some(key), Some(kind), Some(value), Some(sensitivity), Some(updated_at)) =
-        (text(row, 0)?, text(row, 1)?, text(row, 2)?, text(row, 3)?, text(row, 6)?)
-    else {
+    let (Some(key), Some(kind), Some(value), Some(sensitivity), Some(updated_at)) = (
+        text(row, 0)?,
+        text(row, 1)?,
+        text(row, 2)?,
+        text(row, 3)?,
+        text(row, 6)?,
+    ) else {
         return Ok(None);
     };
     Ok(Some(Answer {
@@ -483,12 +560,18 @@ fn load_answers(db: &Connection) -> Result<BTreeMap<String, Answer>, SQLiteBankS
         .map(|row| row.map(|a| (a.key.clone(), a)))
         .collect::<Result<_, _>>()
         .map_err(execute_failed)?;
-    for (key, label) in read_pairs(db, "SELECT answer_key, label FROM labels ORDER BY rowid ASC;")? {
+    for (key, label) in read_pairs(
+        db,
+        "SELECT answer_key, label FROM labels ORDER BY rowid ASC;",
+    )? {
         if let Some(a) = answers.get_mut(&key) {
             a.labels.push(label);
         }
     }
-    for (key, signature) in read_pairs(db, "SELECT answer_key, signature FROM signatures ORDER BY rowid ASC;")? {
+    for (key, signature) in read_pairs(
+        db,
+        "SELECT answer_key, signature FROM signatures ORDER BY rowid ASC;",
+    )? {
         if let Some(a) = answers.get_mut(&key) {
             a.signatures.push(signature);
         }
@@ -497,7 +580,10 @@ fn load_answers(db: &Connection) -> Result<BTreeMap<String, Answer>, SQLiteBankS
 }
 
 fn read_snapshot(db: &Connection) -> Result<Snapshot, SQLiteBankStoreStoreError> {
-    Ok(Snapshot::new(revision(db)?, Bank::new(load_answers(db)?, read_settings(db)?)))
+    Ok(Snapshot::new(
+        revision(db)?,
+        Bank::new(load_answers(db)?, read_settings(db)?),
+    ))
 }
 
 #[cfg(test)]

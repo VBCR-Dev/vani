@@ -20,10 +20,14 @@ impl Fixture {
     fn new(f: &JobsFixture, cx: &TestAppContext) -> Self {
         let mut cx = cx.clone();
         wait_for_processes(&mut cx);
-        let (saves, said) = (Rc::<Cell<usize>>::default(), Rc::<RefCell<Vec<String>>>::default());
+        let (saves, said) = (
+            Rc::<Cell<usize>>::default(),
+            Rc::<RefCell<Vec<String>>>::default(),
+        );
         let heard = Rc::clone(&said);
         let feedback = cx.new(|_| {
-            let announcer = AccessibilityAnnouncer::new(move |m, _| heard.borrow_mut().push(m.to_owned()));
+            let announcer =
+                AccessibilityAnnouncer::new(move |m, _| heard.borrow_mut().push(m.to_owned()));
             FeedbackCoordinator::with(FeedbackCoordinator::DEFAULT_UNDO_TIMEOUT, announcer)
         });
         let (client, saved) = (f.exclusions_client(), Rc::clone(&saves));
@@ -32,7 +36,10 @@ impl Fixture {
         Self { m, saves, said, cx }
     }
 
-    fn update<R>(&mut self, change: impl FnOnce(&mut ExclusionsModel, &mut Context<ExclusionsModel>) -> R) -> R {
+    fn update<R>(
+        &mut self,
+        change: impl FnOnce(&mut ExclusionsModel, &mut Context<ExclusionsModel>) -> R,
+    ) -> R {
         self.m.update(&mut self.cx, change)
     }
 
@@ -48,24 +55,43 @@ async fn an_added_company_is_saved_told_and_removed_again(cx: &mut TestAppContex
     let told = Rc::<Cell<usize>>::default();
     let count = Rc::clone(&told);
     let model = t.m.clone();
-    let _seen = t.cx.update(|cx| cx.observe(&model, move |_, _| count.set(count.get() + 1)));
+    let _seen =
+        t.cx.update(|cx| cx.observe(&model, move |_, _| count.set(count.get() + 1)));
 
-    let refused = t.update(|m, cx| m.add("Alpha\n Labs", ExclusionListsField::Companies, cx)).await;
+    let refused = t
+        .update(|m, cx| m.add("Alpha\n Labs", ExclusionListsField::Companies, cx))
+        .await;
     assert_eq!(refused, None);
     assert_eq!(t.companies(), ["Alpha Labs"]);
-    assert_eq!(read_json(&f.path("excluded.json")), exclusions(&["Alpha Labs"]));
+    assert_eq!(
+        read_json(&f.path("excluded.json")),
+        exclusions(&["Alpha Labs"])
+    );
     let saves = Rc::clone(&t.saves);
     eventually(&mut t.cx, "the save to be told", |_| saves.get() == 1).await;
     assert!(told.get() > 0, "a view is told");
-    assert!(t.said.borrow().contains(&"Exclusions saved.".to_owned()), "{:?}", t.said.borrow());
+    assert!(
+        t.said.borrow().contains(&"Exclusions saved.".to_owned()),
+        "{:?}",
+        t.said.borrow()
+    );
 
-    assert_eq!(t.update(|m, cx| m.remove("alpha labs", ExclusionListsField::Companies, cx)).await, None);
+    assert_eq!(
+        t.update(|m, cx| m.remove("alpha labs", ExclusionListsField::Companies, cx))
+            .await,
+        None
+    );
     assert_eq!(read_json(&f.path("excluded.json")), exclusions(&[]));
-    eventually(&mut t.cx, "the second save to be told", |_| saves.get() == 2).await;
+    eventually(&mut t.cx, "the second save to be told", |_| {
+        saves.get() == 2
+    })
+    .await;
 }
 
 #[gpui_kit::test]
-async fn an_edit_is_saved_without_waiting_and_a_refused_one_can_be_retried(cx: &mut TestAppContext) {
+async fn an_edit_is_saved_without_waiting_and_a_refused_one_can_be_retried(
+    cx: &mut TestAppContext,
+) {
     let f = JobsFixture::new();
     f.write("excluded.json", &exclusions(&["Beta Systems"]));
     let mut t = Fixture::new(&f, cx);
@@ -90,7 +116,10 @@ async fn an_edit_is_saved_without_waiting_and_a_refused_one_can_be_retried(cx: &
     t.update(|m, cx| m.retry(cx));
     t.update(|m, cx| m.settled(cx)).await;
     assert!(t.m.read_with(&t.cx, |m, _| !m.unsaved() && m.problem().is_none()));
-    assert_eq!(read_json(&f.path("excluded.json")), exclusions(&["Beta Systems", "Acme"]));
+    assert_eq!(
+        read_json(&f.path("excluded.json")),
+        exclusions(&["Beta Systems", "Acme"])
+    );
 }
 
 /// The client is asked for again at each call, so a changed setting is used.
@@ -101,12 +130,19 @@ async fn a_changed_client_is_used_by_the_next_call(cx: &mut TestAppContext) {
     let mut cx = cx.clone();
     wait_for_processes(&mut cx);
     let moved = Rc::<Cell<bool>>::default();
-    let (at, one, two) = (Rc::clone(&moved), first.exclusions_client(), second.exclusions_client());
+    let (at, one, two) = (
+        Rc::clone(&moved),
+        first.exclusions_client(),
+        second.exclusions_client(),
+    );
     let client = Rc::new(move |cx: &App| if at.get() { two(cx) } else { one(cx) });
     let m = cx.new(|cx| ExclusionsModel::new(client, Rc::new(|_| ()), None, cx));
     m.update(&mut cx, |m, cx| m.load(cx)).await;
     assert!(m.read_with(&cx, |m, _| m.lists().companies.is_empty()));
     moved.set(true);
     m.update(&mut cx, |m, cx| m.load(cx)).await;
-    assert_eq!(m.read_with(&cx, |m, _| m.lists().companies), ["Delta Tools"]);
+    assert_eq!(
+        m.read_with(&cx, |m, _| m.lists().companies),
+        ["Delta Tools"]
+    );
 }

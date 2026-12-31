@@ -6,6 +6,7 @@ import type { CaptureReply, ExtensionToBackground, FillReply, ScanReply, ToConte
 import { type FanOut, aggregateTabAudit, sumCaptures, mergeFill, notAnswered, toFrames } from "./frames";
 import { type Coverage, type FrameAnswer, type PageQuestion, type TabCoverage, coverageLine, noteLines, questionRows, tabCoverage } from "./coverage";
 import { type Offer, offerSubject } from "./applied";
+import { type OmittedFrames, captureGapsNote } from "./diagcapture";
 import { BASICS, BASICS_HOST, basicsFields, basicsSaveOutcome, basicsValues } from "./basics";
 import { intentOf } from "./intents";
 import { boardTotalText, exportJobsAsCSV, exportJobsAsJSON, scrubPageUrl, type ScrapedJob, type ScrapeResult, skippedText, unreadText } from "./scraper";
@@ -3127,25 +3128,53 @@ if (supportCopyDiagBtn) {
 }
 
 const supportExportBundleBtn = $("#support-export-bundle") as HTMLButtonElement | null;
+const supportExportFillReportsBtn = $("#support-export-fill-reports") as HTMLButtonElement | null;
 const supportExportStatus = $("#support-export-status") as HTMLElement | null;
+const showSupportExportStatus = (msg: string): void => {
+  if (supportExportStatus) { supportExportStatus.textContent = msg; supportExportStatus.hidden = false; }
+  toast(msg);
+};
 if (supportExportBundleBtn) {
   supportExportBundleBtn.onclick = async () => {
     const label = supportExportBundleBtn.querySelector("span");
     const orig = label?.textContent ?? "Export diagnostic bundle";
     supportExportBundleBtn.disabled = true;
     if (label) label.textContent = "Exporting...";
-    const show = (msg: string) => {
-      if (supportExportStatus) { supportExportStatus.textContent = msg; supportExportStatus.hidden = false; }
-      toast(msg);
-    };
     try {
-      const r = await bg<{ dir?: string; path?: string; error?: string }>({ type: "exportDiagnosticBundle" });
+      const r = await bg<{ dir?: string; path?: string; error?: string; frames_omitted?: OmittedFrames; html_truncated?: boolean }>({ type: "exportDiagnosticBundle" });
       const dest = !r?.error ? (r?.dir || r?.path) : undefined;
-      show(dest ? `Saved locally: ${dest}` : (r?.error || "Could not export diagnostic bundle."));
+      showSupportExportStatus(dest ? `Saved locally: ${dest}${r ? captureGapsNote(r) : ""}` : (r?.error || "Could not export diagnostic bundle."));
     } catch (e) {
-      show(e instanceof Error ? e.message : String(e));
+      showSupportExportStatus(e instanceof Error ? e.message : String(e));
     } finally {
       supportExportBundleBtn.disabled = false;
+      if (label) label.textContent = orig;
+    }
+  };
+}
+if (supportExportFillReportsBtn) {
+  supportExportFillReportsBtn.onclick = async () => {
+    const label = supportExportFillReportsBtn.querySelector("span");
+    const orig = label?.textContent ?? "Export Fill Reports (JSONL)";
+    supportExportFillReportsBtn.disabled = true;
+    if (label) label.textContent = "Exporting...";
+    try {
+      const r = await bg<{ jsonl?: string; count?: number; error?: string }>({ type: "exportFillReports" });
+      if (r?.error) {
+        showSupportExportStatus(r.error);
+      } else if (!r || !r.count || !r.jsonl) {
+        showSupportExportStatus("No buffered fill reports to export.");
+      } else {
+        const url = URL.createObjectURL(new Blob([r.jsonl], { type: "application/x-ndjson" }));
+        const a = document.createElement("a");
+        a.href = url; a.download = `vani-fill-reports-${new Date().toISOString().slice(0, 10)}.jsonl`; a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        showSupportExportStatus(`Exported ${r.count} fill report${r.count === 1 ? "" : "s"} locally.`);
+      }
+    } catch (e) {
+      showSupportExportStatus(e instanceof Error ? e.message : String(e));
+    } finally {
+      supportExportFillReportsBtn.disabled = false;
       if (label) label.textContent = orig;
     }
   };

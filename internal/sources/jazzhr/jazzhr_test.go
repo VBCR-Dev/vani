@@ -131,6 +131,12 @@ func TestNewWithReuseDropListedAndGone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A stored row is read again on its refresh day, so the day cannot be today's.
+	at := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	for srcutil.RefreshTurn("id1111", srcutil.Day(at)) {
+		at = at.AddDate(0, 0, 1)
+	}
+	s.(*source).now = func() time.Time { return at }
 	got, err := s.List(context.Background(), board)
 	if err != nil {
 		t.Fatalf("List: %v", err)

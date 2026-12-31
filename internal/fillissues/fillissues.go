@@ -1033,8 +1033,9 @@ func (a *hostAcc) add(ln *Line, wantInventory bool) {
 				ie.last, ie.LastAt = ln.when, ln.At
 			}
 		}
-		if row.Reason == "filled" || row.Reason == "has_value" {
-			// v2 inventory rows are not failure issues; default aggregation stays unchanged.
+		switch row.Reason {
+		case "filled", "has_value", "late_filled", "wiped_recovered":
+			// v2 rows of fields that ended up filled are not issues. A wiped_lost row is one.
 			continue
 		}
 		if row.Reason == "learned" {

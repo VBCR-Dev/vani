@@ -8,8 +8,8 @@ use gpui_kit::component::label::Label;
 use gpui_kit::component::{Disableable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    AppContext as _, Context, Entity, FocusHandle, InteractiveElement, IntoElement, ParentElement, Render,
-    SharedString, Styled, Window, div, px,
+    AppContext as _, Context, Entity, FocusHandle, InteractiveElement, IntoElement, ParentElement,
+    Render, SharedString, Styled, Window, div, px,
 };
 use vani_kit::apply_kit::ApplyKitDraftPrefill;
 use vani_kit::drafting::{DraftReply, DraftRequest, DraftRequestJob};
@@ -47,18 +47,35 @@ pub struct DraftSheet {
 impl DraftSheet {
     /// Empty, as Answers opens it.
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let empty = ApplyKitDraftPrefill { company: String::new(), title: String::new(), posting: String::new() };
+        let empty = ApplyKitDraftPrefill {
+            company: String::new(),
+            title: String::new(),
+            posting: String::new(),
+        };
         Self::with(empty, false, window, cx)
     }
 
     /// With the job's fields filled in, as the Apply kit opens it.
-    pub fn for_job(prefill: ApplyKitDraftPrefill, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn for_job(
+        prefill: ApplyKitDraftPrefill,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         Self::with(prefill, true, window, cx)
     }
 
-    fn with(prefill: ApplyKitDraftPrefill, for_job: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn with(
+        prefill: ApplyKitDraftPrefill,
+        for_job: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let mut line = |value: String, placeholder: &'static str| {
-            cx.new(|cx| InputState::new(window, cx).default_value(value).placeholder(placeholder))
+            cx.new(|cx| {
+                InputState::new(window, cx)
+                    .default_value(value)
+                    .placeholder(placeholder)
+            })
         };
         let question = line(String::new(), "Why do you want to work here?");
         let company = line(prefill.company, "");
@@ -110,11 +127,17 @@ impl DraftSheet {
     /// The first field has the focus once the sheet is up.
     fn watch_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let question = self.question.clone();
-        cx.defer_in(window, move |_, window, cx| question.update(cx, |field, cx| field.focus(window, cx)));
+        cx.defer_in(window, move |_, window, cx| {
+            question.update(cx, |field, cx| field.focus(window, cx))
+        });
     }
 
     fn part(&self, name: &str) -> SharedString {
-        format!("{}.draft.{name}", if self.for_job { "jobs" } else { "answers" }).into()
+        format!(
+            "{}.draft.{name}",
+            if self.for_job { "jobs" } else { "answers" }
+        )
+        .into()
     }
 
     fn can_run(&self, cx: &Context<Self>) -> bool {
@@ -123,13 +146,24 @@ impl DraftSheet {
 
     fn can_save(&self, cx: &Context<Self>) -> bool {
         let app = cx.global::<AppModels>().app.read(cx);
-        !self.saving && !self.draft.read(cx).value().trim().is_empty() && app.store_error().is_none()
+        !self.saving
+            && !self.draft.read(cx).value().trim().is_empty()
+            && app.store_error().is_none()
     }
 
     /// The words asked for, held to what the sheet promises.
     fn max_words(&self, cx: &Context<Self>) -> i64 {
-        let typed = self.words.read(cx).unmask_value().trim().parse::<f64>().ok().filter(|n| n.is_finite());
-        typed.map_or(DEFAULT_WORDS, |n| n.round() as i64).clamp(*WORDS.start(), *WORDS.end())
+        let typed = self
+            .words
+            .read(cx)
+            .unmask_value()
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|n| n.is_finite());
+        typed
+            .map_or(DEFAULT_WORDS, |n| n.round() as i64)
+            .clamp(*WORDS.start(), *WORDS.end())
     }
 
     /// Saves the draft and closes the sheet. One that was not saved keeps the sheet, with the reason in it.
@@ -161,7 +195,9 @@ impl DraftSheet {
             return;
         }
         let words = self.max_words(cx);
-        self.words.update(cx, |field, cx| field.set_value(words.to_string(), window, cx));
+        self.words.update(cx, |field, cx| {
+            field.set_value(words.to_string(), window, cx)
+        });
         self.running = true;
         self.status = None;
         self.error = None;
@@ -172,7 +208,12 @@ impl DraftSheet {
             title: said(self.title.read(cx).value()),
             description: said(self.posting.read(cx).value()),
         };
-        let request = DraftRequest::new(self.question.read(cx).value().to_string(), job, Some(words), None);
+        let request = DraftRequest::new(
+            self.question.read(cx).value().to_string(),
+            job,
+            Some(words),
+            None,
+        );
         let app = cx.global::<AppModels>().app.clone();
         let reply = app.update(cx, |app, cx| app.draft(request, cx));
         cx.spawn_in(window, async move |this, cx| {
@@ -190,10 +231,14 @@ impl DraftSheet {
             self.error = Some(message(&reply));
             return;
         };
-        self.draft.update(cx, |field, cx| field.set_value(text, window, cx));
+        self.draft
+            .update(cx, |field, cx| field.set_value(text, window, cx));
         let status = format!(
             "Drafted with {} from {} knowledge-base entries.",
-            reply.model.as_deref().unwrap_or("the configured language model"),
+            reply
+                .model
+                .as_deref()
+                .unwrap_or("the configured language model"),
             reply.evidence_items.unwrap_or(0)
         );
         let feedback = cx.global::<AppModels>().feedback.clone();
@@ -247,16 +292,26 @@ impl Render for DraftSheet {
                 .field_identifier(self.part(name))
         };
         let caption = |id: &str, text: &'static str| {
-            Label::new(text).id(self.part(id)).w_full().font_caption().text_secondary(cx)
-        };
-        let editor = |state: &Entity<TextareaState>, label: &'static str, name: &str, height: f32| {
-            div()
-                .id(self.part(name))
-                .test_support()
+            Label::new(text)
+                .id(self.part(id))
                 .w_full()
-                .flex_shrink_0()
-                .child(Textarea::new(state).aria_label(label).accessibility_id(self.part(name)).h(px(height)))
+                .font_caption()
+                .text_secondary(cx)
         };
+        let editor =
+            |state: &Entity<TextareaState>, label: &'static str, name: &str, height: f32| {
+                div()
+                    .id(self.part(name))
+                    .test_support()
+                    .w_full()
+                    .flex_shrink_0()
+                    .child(
+                        Textarea::new(state)
+                            .aria_label(label)
+                            .accessibility_id(self.part(name))
+                            .h(px(height)),
+                    )
+            };
         let sheet_id = self.part("sheet");
         let body = v_flex()
             .w_full()
@@ -303,7 +358,10 @@ impl Render for DraftSheet {
             }))
             .child(caption("text.title", "Draft (edit before saving)"))
             .child(editor(&self.draft, "Draft", "text", 150.));
-        let footer = caption("footer", "Saved drafts fill yellow, for you to review on each form.");
+        let footer = caption(
+            "footer",
+            "Saved drafts fill yellow, for you to review on each form.",
+        );
         let save = Button::new(self.part("save"))
             .primary()
             .label("Save as Answer")
@@ -317,7 +375,9 @@ impl Render for DraftSheet {
             .primary_action(save)
             .child(body);
         let this = cx.entity();
-        enter_runs(&self.focus, sheet, move |_, cx| this.update(cx, |this, cx| this.save(cx)))
+        enter_runs(&self.focus, sheet, move |_, cx| {
+            this.update(cx, |this, cx| this.save(cx))
+        })
     }
 }
 

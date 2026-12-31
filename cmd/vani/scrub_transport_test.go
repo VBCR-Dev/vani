@@ -426,7 +426,7 @@ func TestProviderWireAndAutofillScrubStandaloneLetterheadNamesWithoutJarvisAndFa
 		t.Setenv("ANTHROPIC_BASE_URL", url)
 		t.Setenv("ANTHROPIC_WORKSPACE_ID", "")
 		// Jarvis absent.
-		for _, k := range []string{"VANI_JARVIS_BINARY", "VANI_JARVIS_ROOT", "VANI_JARVIS_BANK"} {
+		for _, k := range []string{"VANI_JARVIS_BINARY", "VANI_JARVIS_ROOT", "VANI_JARVIS_BANK", "VANI_JARVIS_SOCKET"} {
 			t.Setenv(k, "")
 		}
 

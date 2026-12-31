@@ -21,7 +21,9 @@ pub struct ResumePreviewFileFailure {
 
 impl ResumePreviewFileFailure {
     pub fn new(message: impl Into<String>) -> Self {
-        Self { message: message.into() }
+        Self {
+            message: message.into(),
+        }
     }
 }
 
@@ -41,7 +43,9 @@ pub fn is_preview_path(path: &str) -> bool {
     // The last three parts as written: `..` or an empty part among them is not a path vani writes.
     let mut parts = path.rsplit(std::path::is_separator);
     let name = parts.next().unwrap_or_default();
-    let digits = name.strip_prefix("preview-").and_then(|n| n.strip_suffix(".html"));
+    let digits = name
+        .strip_prefix("preview-")
+        .and_then(|n| n.strip_suffix(".html"));
     digits.is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()))
         && parts.next() == Some(".tmp")
         && parts.next() == Some("resumes")
@@ -55,10 +59,12 @@ pub fn take(path: &str) -> Result<String, ResumePreviewFileFailure> {
     if !is_preview_path(path) {
         return Err(refused("vani named a preview page this app will not read"));
     }
-    let about =
-        fs::symlink_metadata(path).map_err(|_| refused("the preview page is not where vani said it is"))?;
+    let about = fs::symlink_metadata(path)
+        .map_err(|_| refused("the preview page is not where vani said it is"))?;
     if !about.is_file() {
-        return Err(refused("vani named a preview page that is not a plain file"));
+        return Err(refused(
+            "vani named a preview page that is not a plain file",
+        ));
     }
     let page = read_page(path, about.len());
     let _ = fs::remove_file(path);
@@ -68,7 +74,10 @@ pub fn take(path: &str) -> Result<String, ResumePreviewFileFailure> {
 fn read_page(path: &str, size: u64) -> Result<String, ResumePreviewFileFailure> {
     let refused = |why: &str| ResumePreviewFileFailure::new(why);
     if size > MAX_BYTES as u64 {
-        let why = format!("the preview page is over {} MiB, so it is not shown", MAX_BYTES >> 20);
+        let why = format!(
+            "the preview page is over {} MiB, so it is not shown",
+            MAX_BYTES >> 20
+        );
         return Err(refused(&why));
     }
     let file = File::open(path).map_err(|_| refused("the preview page could not be opened"))?;

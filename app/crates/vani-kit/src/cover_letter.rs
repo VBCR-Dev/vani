@@ -49,7 +49,10 @@ impl CoverLetterClient {
 
     pub fn build(&self, key: &str) -> CoverLetterClientOutcome<CoverLetterClientSaved> {
         self.run("build", key, true, |reply| {
-            let version = reply.lenient::<i64>("version").filter(|v| *v >= 1).ok_or("the cover letter was not saved")?;
+            let version = reply
+                .lenient::<i64>("version")
+                .filter(|v| *v >= 1)
+                .ok_or("the cover letter was not saved")?;
             Ok(CoverLetterClientSaved {
                 version,
                 pdf: reply.lenient("pdf").unwrap_or(false),
@@ -62,7 +65,10 @@ impl CoverLetterClient {
         self.run("use", key, false, |reply| {
             let unusable = "the cover letter could not be used";
             Ok(CoverLetterClientUsed {
-                version: reply.lenient::<i64>("version").filter(|v| *v >= 1).ok_or(unusable)?,
+                version: reply
+                    .lenient::<i64>("version")
+                    .filter(|v| *v >= 1)
+                    .ok_or(unusable)?,
                 pdf: reply.lenient("pdf").unwrap_or(false),
                 text_path: reply.lenient_text("text_path").ok_or(unusable)?,
                 pdf_path: reply.lenient_text("pdf_path"),
@@ -86,7 +92,10 @@ impl CoverLetterClient {
         let mut options = OpenOptions::new();
         options.read(true);
         #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, libc::O_NOFOLLOW | libc::O_NONBLOCK);
+        std::os::unix::fs::OpenOptionsExt::custom_flags(
+            &mut options,
+            libc::O_NOFOLLOW | libc::O_NONBLOCK,
+        );
         let opened = options.open(&file).ok()?;
         let about = opened.metadata().ok()?;
         if !about.is_file() || about.len() == 0 || about.len() > max as u64 {
@@ -106,8 +115,10 @@ impl CoverLetterClient {
         uses_model: bool,
         decode: impl FnOnce(&WireObject) -> Result<T, &'static str>,
     ) -> CoverLetterClientOutcome<T> {
-        let failure =
-            |code: &str, message: &str| CoverLetterClientOutcome::Failure { code: code.into(), message: message.into() };
+        let failure = |code: &str, message: &str| CoverLetterClientOutcome::Failure {
+            code: code.into(),
+            message: message.into(),
+        };
         if key.is_empty() || key.len() > 512 || key.starts_with('-') || key.contains(|c| c < ' ') {
             return failure("bad_request", "this posting's key is not one Vani issued");
         }
@@ -124,16 +135,24 @@ impl CoverLetterClient {
             DraftRunnerInvocation::Failure(reply) => {
                 return failure(
                     reply.code.as_deref().unwrap_or("provider"),
-                    reply.error.as_deref().unwrap_or("vani could not be started"),
+                    reply
+                        .error
+                        .as_deref()
+                        .unwrap_or("vani could not be started"),
                 );
             }
         };
         let Some(reply) = json_object(&out.stdout).map(WireObject::new) else {
-            return failure("unreadable_reply", "vani jobs cover did not reply with JSON");
+            return failure(
+                "unreadable_reply",
+                "vani jobs cover did not reply with JSON",
+            );
         };
         decode(&reply).map_or_else(
             |why| {
-                let text = |key: &str, absent: &str| reply.lenient(key).unwrap_or_else(|| absent.to_owned());
+                let text = |key: &str, absent: &str| {
+                    reply.lenient(key).unwrap_or_else(|| absent.to_owned())
+                };
                 failure(&text("code", "failed"), &text("error", why))
             },
             CoverLetterClientOutcome::Success,

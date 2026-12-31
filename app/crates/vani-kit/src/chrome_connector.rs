@@ -9,7 +9,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::bank_validator::BankError;
 use crate::demo_mode::DemoRoot;
@@ -100,8 +100,11 @@ impl ChromeConnector {
         demo: Option<&DemoRoot>,
     ) -> Self {
         let home = demo.map_or_else(crate::app_group::home_directory, DemoRoot::home);
-        let support =
-            if cfg!(target_os = "macos") { "Library/Application Support" } else { ".config" };
+        let support = if cfg!(target_os = "macos") {
+            "Library/Application Support"
+        } else {
+            ".config"
+        };
         Self::new(home.join(support), host_binary, channel)
     }
 
@@ -120,7 +123,10 @@ impl ChromeConnector {
     pub fn resolved_extension_ids(primary: Option<&str>, include_default: bool) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
         let default = include_default.then_some(Self::DEFAULT_EXTENSION_ID);
-        for id in [primary, Self::STORE_EXTENSION_ID, default].into_iter().flatten() {
+        for id in [primary, Self::STORE_EXTENSION_ID, default]
+            .into_iter()
+            .flatten()
+        {
             if !id.is_empty() && !out.iter().any(|o| o == id) {
                 out.push(id.to_owned());
             }
@@ -131,12 +137,18 @@ impl ChromeConnector {
     /// Validates every extension id with `is_valid_extension_id` and returns deduplicated `chrome-extension://<id>/` origins.
     pub fn allowed_origins(extension_ids: &[String]) -> Result<Vec<String>, BankError> {
         if extension_ids.is_empty() {
-            return Err(BankError::new("at least one Chrome extension id is required", None));
+            return Err(BankError::new(
+                "at least one Chrome extension id is required",
+                None,
+            ));
         }
         let mut origins = Vec::new();
         for id in extension_ids {
             if !Self::is_valid_extension_id(id) {
-                return Err(BankError::new(format!("{id} is not a Chrome extension id"), None));
+                return Err(BankError::new(
+                    format!("{id} is not a Chrome extension id"),
+                    None,
+                ));
             }
             let origin = format!("chrome-extension://{id}/");
             if !origins.contains(&origin) {
@@ -150,7 +162,10 @@ impl ChromeConnector {
         let origins = Self::allowed_origins(extension_ids)?;
         // A path that is not UTF-8 cannot be written in the manifest; a mangled one would name nothing.
         let path = self.host_binary.to_str().ok_or_else(|| {
-            BankError::new("the browser helper's path is not valid text; move Vani Apply", None)
+            BankError::new(
+                "the browser helper's path is not valid text; move Vani Apply",
+                None,
+            )
         })?;
         let manifest = json!({
             "allowed_origins": origins,
@@ -177,7 +192,11 @@ impl ChromeConnector {
         let stale = |why: &str| Stale(why.to_owned());
         let Ok(data) = std::fs::read(self.manifest_url(browser)) else {
             let profile = self.application_support.join(browser.profile_directory());
-            return if profile.exists() { NotConnected } else { BrowserNotFound };
+            return if profile.exists() {
+                NotConnected
+            } else {
+                BrowserNotFound
+            };
         };
         let Ok(Value::Object(manifest)) = serde_json::from_slice(&data) else {
             return stale("the host manifest is unreadable");
@@ -237,7 +256,11 @@ impl ChromeConnector {
 pub(crate) fn replace_file(dest: &Path, data: &[u8]) -> std::io::Result<()> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let mut name = dest.file_name().unwrap_or_default().to_owned();
-    name.push(format!(".{}-{}.tmp", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+    name.push(format!(
+        ".{}-{}.tmp",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
     let temp = dest.with_file_name(name);
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);

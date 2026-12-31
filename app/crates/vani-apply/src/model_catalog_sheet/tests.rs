@@ -27,9 +27,15 @@ async fn open(app: &TestApp, cx: &mut TestAppContext) -> (AnyWindowHandle, Chose
     let (chosen, vani) = (Chosen::default(), app.path("vani"));
     let into = Rc::clone(&chosen);
     act(window, cx, |window, cx| {
-        let provider =
-            serde_json::from_str(r#"{"id":"openrouter","label":"OpenRouter","type":"openai_compat"}"#).unwrap();
-        let options = ModelCatalogClientOptions { launcher: None, key: Arc::new(|_| Ok(None)), ..Default::default() };
+        let provider = serde_json::from_str(
+            r#"{"id":"openrouter","label":"OpenRouter","type":"openai_compat"}"#,
+        )
+        .unwrap();
+        let options = ModelCatalogClientOptions {
+            launcher: None,
+            key: Arc::new(|_| Ok(None)),
+            ..Default::default()
+        };
         let client = ModelCatalogClient::new(vani, options);
         let choose = move |m: ModelChoicesLLMModel, _: &mut App| into.borrow_mut().push(m.id);
         let sheet = cx.new(|cx| ModelCatalogSheet::new(provider, client, choose, window, cx));
@@ -39,14 +45,25 @@ async fn open(app: &TestApp, cx: &mut TestAppContext) -> (AnyWindowHandle, Chose
 }
 
 #[gpui_kit::test]
-async fn the_list_is_searched_walked_with_the_arrows_and_chosen_with_return(cx: &mut TestAppContext) {
+async fn the_list_is_searched_walked_with_the_arrows_and_chosen_with_return(
+    cx: &mut TestAppContext,
+) {
     let app = TestApp::new(cx).await;
     fake_vani(&app);
     let (window, chosen) = open(&app, cx).await;
     until_shown(window, "settings.models.catalog.model.2", cx).await;
     let text = said(window, cx);
-    for words in ["OpenRouter models", "Alpha", "a/alpha · ", "b/beta", "Showing 3 of 3 models."] {
-        assert!(text.contains(words) || words == "OpenRouter models", "{words} is not in\n{text}");
+    for words in [
+        "OpenRouter models",
+        "Alpha",
+        "a/alpha · ",
+        "b/beta",
+        "Showing 3 of 3 models.",
+    ] {
+        assert!(
+            text.contains(words) || words == "OpenRouter models",
+            "{words} is not in\n{text}"
+        );
     }
     // Nothing is chosen yet: Return and the button do nothing.
     act(window, cx, |window, cx| window.press("enter", cx));
@@ -77,10 +94,18 @@ async fn a_list_that_could_not_be_read_says_why_and_is_asked_again(cx: &mut Test
     until_shown(window, "settings.models.catalog.problem", cx).await;
     assert!(!shows(window, "settings.models.catalog.search", cx));
     std::fs::remove_file(app.path("refuse")).unwrap();
-    write(&app, "catalog.json", r#"{"provider":"openrouter","models":[{"id":"only"}],"truncated":true}"#);
+    write(
+        &app,
+        "catalog.json",
+        r#"{"provider":"openrouter","models":[{"id":"only"}],"truncated":true}"#,
+    );
     click(window, "feedback.inlineErrorRetry", cx);
-    until_said(window, "Showing 1 of the first 1 models. OpenRouter lists more; type an ID that is not here.", cx)
-        .await;
+    until_said(
+        window,
+        "Showing 1 of the first 1 models. OpenRouter lists more; type an ID that is not here.",
+        cx,
+    )
+    .await;
     act(window, cx, |window, cx| window.press("escape", cx));
     until_gone(window, "settings.models.catalog.use", cx).await;
 }
@@ -89,7 +114,11 @@ async fn a_list_that_could_not_be_read_says_why_and_is_asked_again(cx: &mut Test
 async fn an_empty_list_is_an_empty_state(cx: &mut TestAppContext) {
     let app = TestApp::new(cx).await;
     fake_vani(&app);
-    write(&app, "catalog.json", r#"{"provider":"openrouter","models":[],"truncated":false}"#);
+    write(
+        &app,
+        "catalog.json",
+        r#"{"provider":"openrouter","models":[],"truncated":false}"#,
+    );
     let (window, _) = open(&app, cx).await;
     until_said(window, "No Results", cx).await;
     assert!(said(window, cx).contains("Showing 0 of 0 models."));

@@ -5,8 +5,8 @@ use std::time::Duration;
 use gpui_kit::base::test_support::texts;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, Context, ElementId, Entity, IntoElement, ParentElement as _, Render,
-    ScrollDelta, Styled as _, TestAppContext, Window, div, point, px,
+    AnyWindowHandle, App, AppContext as _, Context, ElementId, Entity, IntoElement,
+    ParentElement as _, Render, ScrollDelta, Styled as _, TestAppContext, Window, div, point, px,
 };
 use serde_json::{Value, json};
 
@@ -26,7 +26,10 @@ struct Page {
 
 impl Render for Page {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().size_full().child(self.detail.clone()).child(self.feedback.clone())
+        div()
+            .size_full()
+            .child(self.detail.clone())
+            .child(self.feedback.clone())
     }
 }
 
@@ -61,7 +64,8 @@ pub(crate) fn first(fields: &Value) -> Value {
 
 /// The first role, with its two addresses and a description, and `fields` over it.
 pub(crate) fn posted(fields: &Value) -> Value {
-    let mut posted = first(&json!({"url": POSTING, "apply_url": APPLY, "description": "A made-up posting."}));
+    let mut posted =
+        first(&json!({"url": POSTING, "apply_url": APPLY, "description": "A made-up posting."}));
     for (key, value) in fields.as_object().unwrap() {
         posted[key] = value.clone();
     }
@@ -111,8 +115,15 @@ impl Detail {
             .await;
         let read = app.models.jobs.update(cx, |m, cx| m.refresh(false, cx));
         read.await;
-        app.models.jobs.read_with(cx, |m, _| assert_eq!((m.error(), m.jobs().len()), (None, rows.len())));
-        let this = Self { app, list, other, window };
+        app.models.jobs.read_with(cx, |m, _| {
+            assert_eq!((m.error(), m.jobs().len()), (None, rows.len()))
+        });
+        let this = Self {
+            app,
+            list,
+            other,
+            window,
+        };
         this.act(cx, |_, _| {});
         this
     }
@@ -121,11 +132,15 @@ impl Detail {
     pub async fn select(&self, key: Option<&str>, cx: &mut TestAppContext) {
         let key = key.map(str::to_owned);
         let selected = key.clone();
-        self.app.models.jobs.update(cx, |m, cx| m.set_selection(selected, cx));
+        self.app
+            .models
+            .jobs
+            .update(cx, |m, cx| m.set_selection(selected, cx));
         if key.is_some() {
             eventually(cx, "the details", |cx| {
                 let m = jobs(cx).read(cx);
-                m.detail().is_some_and(|d| Some(&d.key) == key.as_ref()) || m.detail_error().is_some()
+                m.detail().is_some_and(|d| Some(&d.key) == key.as_ref())
+                    || m.detail_error().is_some()
             })
             .await;
         }
@@ -147,7 +162,11 @@ impl Detail {
         self.act(cx, |window, cx| {
             let (at, height) = (window.find(id).bounds(), window.viewport_size().height);
             let (margin, held) = (px(60.), window.try_find(PANE).is_some());
-            let is_in_pane = window.find(id).path().iter().any(|part| *part == ElementId::from(PANE));
+            let is_in_pane = window
+                .find(id)
+                .path()
+                .iter()
+                .any(|part| *part == ElementId::from(PANE));
             if held && is_in_pane && (at.top() < margin || at.bottom() > height - margin) {
                 let by = ScrollDelta::Pixels(point(px(0.), height / 2. - at.center().y));
                 window.scroll(PANE, by, cx);
@@ -190,7 +209,10 @@ impl Detail {
     pub fn says(&self, wanted: &[&str], cx: &mut TestAppContext) {
         let texts = self.texts(cx);
         for wanted in wanted {
-            assert!(texts.iter().any(|t| t == wanted), "{wanted:?} is not among {texts:#?}");
+            assert!(
+                texts.iter().any(|t| t == wanted),
+                "{wanted:?} is not among {texts:#?}"
+            );
         }
     }
 
@@ -199,7 +221,10 @@ impl Detail {
     pub fn never_says(&self, unwanted: &[&str], cx: &mut TestAppContext) {
         let texts = self.texts(cx);
         for unwanted in unwanted {
-            assert!(!texts.iter().any(|t| t.contains(unwanted)), "{unwanted:?} is among {texts:#?}");
+            assert!(
+                !texts.iter().any(|t| t.contains(unwanted)),
+                "{unwanted:?} is among {texts:#?}"
+            );
         }
     }
 
@@ -210,7 +235,10 @@ impl Detail {
         let mut seen = Vec::new();
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
         while found.is_none() {
-            assert!(std::time::Instant::now() < deadline, "{part:?} is not among {seen:#?}");
+            assert!(
+                std::time::Instant::now() < deadline,
+                "{part:?} is not among {seen:#?}"
+            );
             cx.executor().timer(Duration::from_millis(20)).await;
             act(window, cx, |window, _| {
                 seen = said(window);
@@ -228,7 +256,10 @@ impl Detail {
 
 fn said(window: &Window) -> Vec<String> {
     let shown = texts(window).into_iter().map(|t| t.text().to_owned());
-    let named = window.elements().into_iter().filter_map(|e| e.label().map(str::to_owned));
+    let named = window
+        .elements()
+        .into_iter()
+        .filter_map(|e| e.label().map(str::to_owned));
     shown.chain(named).collect()
 }
 
@@ -237,7 +268,10 @@ macro_rules! in_own_process {
     () => {{
         fn here() {}
         let path = std::any::type_name_of_val(&here);
-        let rest = path.strip_prefix(module_path!()).unwrap().trim_start_matches("::");
+        let rest = path
+            .strip_prefix(module_path!())
+            .unwrap()
+            .trim_start_matches("::");
         let test = rest.split("::").next().unwrap();
         let name = format!("{}::{test}", module_path!().split_once("::").unwrap().1);
         if !crate::test_app::alone_with_a11y_tree(&name) {

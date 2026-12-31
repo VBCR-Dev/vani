@@ -11,11 +11,13 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::label::Label;
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _, h_flex, v_flex,
+};
 use gpui_kit::{
-    Anchor, AnyElement, App, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement, Keystroke,
-    ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
-    div, px,
+    Anchor, AnyElement, App, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
+    Keystroke, ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Window, div, px,
 };
 use vani_kit::audit::{AuditCard, AuditClient, AuditReason, AuditSession, AuditVerdict};
 use vani_kit::user_facing_error::UserFacingError;
@@ -75,11 +77,15 @@ impl KeysTaken {
         let mut letters = key.key.chars();
         let letter = letters.next().filter(|_| letters.next().is_none())?;
         if self.reasons
-            && let Some(reason) = AuditReason::ALL_CASES.into_iter().find(|r| r.shortcut() == letter)
+            && let Some(reason) = AuditReason::ALL_CASES
+                .into_iter()
+                .find(|r| r.shortcut() == letter)
         {
             return Some(AuditKey::Reason(Some(reason)));
         }
-        AuditVerdict::from_shortcut(letter).filter(|_| self.verdicts).map(AuditKey::Verdict)
+        AuditVerdict::from_shortcut(letter)
+            .filter(|_| self.verdicts)
+            .map(AuditKey::Verdict)
     }
 }
 
@@ -106,7 +112,14 @@ impl AuditView {
             drop(model.update(cx, |model, cx| model.start(cx)));
         }
         let observing = cx.observe(&model, |_, _, cx| cx.notify());
-        Self { model, show_draw_options: false, reasons: cx.focus_handle(), takes, _keys: keys, _observing: observing }
+        Self {
+            model,
+            show_draw_options: false,
+            reasons: cx.focus_handle(),
+            takes,
+            _keys: keys,
+            _observing: observing,
+        }
     }
 
     fn keys_taken(&self, window: &Window, cx: &App) -> KeysTaken {
@@ -124,20 +137,32 @@ impl AuditView {
         let mut banners = Vec::new();
         if let Some(error) = model.impressions_error() {
             let (retry, dismiss) = (self.model.clone(), self.model.clone());
-            let error = model.impressions_user_error().cloned().unwrap_or_else(|| retryable(error, true));
+            let error = model
+                .impressions_user_error()
+                .cloned()
+                .unwrap_or_else(|| retryable(error, true));
             banners.push(
                 InlineErrorBanner::new("audit.impressions", error)
-                    .on_retry(move |_, _, cx| drop(retry.update(cx, |m, cx| m.retry_impressions(cx))))
-                    .on_dismiss(move |_, _, cx| dismiss.update(cx, |m, cx| m.dismiss_impressions_error(cx)))
+                    .on_retry(move |_, _, cx| {
+                        drop(retry.update(cx, |m, cx| m.retry_impressions(cx)))
+                    })
+                    .on_dismiss(move |_, _, cx| {
+                        dismiss.update(cx, |m, cx| m.dismiss_impressions_error(cx))
+                    })
                     .into_any_element(),
             );
         }
         // The app's own alert says an answer that was not saved; without one, the pane does.
         if let Some(error) = model.answer_error().filter(|_| model.feedback.is_none()) {
             let dismiss = self.model.clone();
-            let retry = model.answer_retry().map(|retry| (retry, self.model.clone()));
-            let banner = InlineErrorBanner::new("audit.answer_error", retryable(error, retry.is_some()))
-                .on_dismiss(move |_, _, cx| dismiss.update(cx, |m, cx| m.clear_answer_error(cx)));
+            let retry = model
+                .answer_retry()
+                .map(|retry| (retry, self.model.clone()));
+            let banner =
+                InlineErrorBanner::new("audit.answer_error", retryable(error, retry.is_some()))
+                    .on_dismiss(move |_, _, cx| {
+                        dismiss.update(cx, |m, cx| m.clear_answer_error(cx))
+                    });
             banners.push(
                 match retry {
                     Some((retry, model)) => banner.on_retry(move |_, _, cx| {
@@ -157,14 +182,21 @@ impl AuditView {
                     .test_support()
                     .w_full()
                     .gap(px(2.))
-                    .children(model.skipped().iter().take(6).enumerate().map(|(ix, line)| {
-                        Label::new(not_drawn(line))
-                            .id(SharedString::from(format!("audit.skipped.{ix}")))
-                            .font_caption()
-                            .text_secondary(cx)
-                            .line_clamp(2)
-                            .text_ellipsis()
-                    }))
+                    .children(
+                        model
+                            .skipped()
+                            .iter()
+                            .take(6)
+                            .enumerate()
+                            .map(|(ix, line)| {
+                                Label::new(not_drawn(line))
+                                    .id(SharedString::from(format!("audit.skipped.{ix}")))
+                                    .font_caption()
+                                    .text_secondary(cx)
+                                    .line_clamp(2)
+                                    .text_ellipsis()
+                            }),
+                    )
                     .into_any_element(),
             );
         }
@@ -185,7 +217,9 @@ impl AuditView {
                     .outline()
                     .icon(IconName::SlidersHorizontal)
                     .label("Draw options")
-                    .tooltip("Configure disagreement, near-yes, and engineering picks for the next draw"),
+                    .tooltip(
+                        "Configure disagreement, near-yes, and engineering picks for the next draw",
+                    ),
             )
             .content(move |_, _, cx| draw_options(&model, cx))
     }
@@ -198,20 +232,42 @@ impl AuditView {
             .on_click(move |_, _, cx| drop(model.update(cx, |m, cx| m.start(cx))))
     }
 
-    fn message(&self, title: &'static str, detail: String, button: &'static str, cx: &App) -> AnyElement {
+    fn message(
+        &self,
+        title: &'static str,
+        detail: String,
+        button: &'static str,
+        cx: &App,
+    ) -> AnyElement {
         PaneScroll::new("audit.message")
             .column(pane_column_of(COLUMN_WIDTH).gap(px(10.)).items_start())
-            .child(heading("audit.message.title", title, 1).font_title3().font_semibold())
-            .child(Label::new(detail).id("audit.message.detail").selectable(true).max_w_full().text_secondary(cx))
+            .child(
+                heading("audit.message.title", title, 1)
+                    .font_title3()
+                    .font_semibold(),
+            )
+            .child(
+                Label::new(detail)
+                    .id("audit.message.detail")
+                    .selectable(true)
+                    .max_w_full()
+                    .text_secondary(cx),
+            )
             .child(self.start_button(button))
             .into_any_element()
     }
 
     fn done(&self, session: &AuditSession, seed: Option<&str>, cx: &App) -> AnyElement {
-        let draw = seed.map(|seed| format!(" (draw {seed})")).unwrap_or_default();
+        let draw = seed
+            .map(|seed| format!(" (draw {seed})"))
+            .unwrap_or_default();
         PaneScroll::new("audit.done")
             .column(pane_column_of(COLUMN_WIDTH).gap(px(10.)).items_start())
-            .child(heading("audit.done.title", "Audit done", 1).font_title3().font_semibold())
+            .child(
+                heading("audit.done.title", "Audit done", 1)
+                    .font_title3()
+                    .font_semibold(),
+            )
             .child(
                 Label::new(format!("{} answered{draw}", session.answered()))
                     .id("audit.done.answered")
@@ -240,9 +296,11 @@ impl AuditView {
                     .items_start()
                     .gap_2()
                     .child(
-                        Label::new("This posting could not be read, and it cannot be judged unseen.")
-                            .id("audit.card_error.title")
-                            .font_medium(),
+                        Label::new(
+                            "This posting could not be read, and it cannot be judged unseen.",
+                        )
+                        .id("audit.card_error.title")
+                        .font_medium(),
                     )
                     .child(
                         Label::new(error.to_owned())
@@ -256,7 +314,9 @@ impl AuditView {
                         Button::new("audit.card.retry")
                             .outline()
                             .label("Try Again")
-                            .on_click(move |_, _, cx| drop(again.update(cx, |m, cx| m.load_card(cx)))),
+                            .on_click(move |_, _, cx| {
+                                drop(again.update(cx, |m, cx| m.load_card(cx)))
+                            }),
                     )
                     .into_any_element();
             }
@@ -265,7 +325,10 @@ impl AuditView {
                 .min_h_0()
                 .w_full()
                 .justify_center()
-                .child(InlineLoadingStatus::new("audit.card.loading", "Loading posting"))
+                .child(InlineLoadingStatus::new(
+                    "audit.card.loading",
+                    "Loading posting",
+                ))
                 .into_any_element()
         };
         pane_column_of(COLUMN_WIDTH)
@@ -304,20 +367,27 @@ impl AuditView {
     fn verdicts(&self, cx: &App) -> impl IntoElement + use<> {
         let model = self.model.read(cx);
         let off = model.card().is_none() || model.saving();
-        h_flex().id("audit.verdicts").test_support().w_full().flex_shrink_0().gap(px(10.)).children(
-            AuditVerdict::ALL_CASES.map(|v| {
+        h_flex()
+            .id("audit.verdicts")
+            .test_support()
+            .w_full()
+            .flex_shrink_0()
+            .gap(px(10.))
+            .children(AuditVerdict::ALL_CASES.map(|v| {
                 let model = self.model.clone();
                 let key = v.shortcut().to_ascii_uppercase();
-                Button::new(SharedString::from(format!("audit.verdict.{}", v.raw_value())))
-                    .outline()
-                    .large()
-                    .flex_1()
-                    .label(format!("{}  {key}", v.title()))
-                    .tooltip(format!("Keyboard shortcut {key}"))
-                    .disabled(off)
-                    .on_click(move |_, _, cx| drop(model.update(cx, |m, cx| m.choose(v, cx))))
-            }),
-        )
+                Button::new(SharedString::from(format!(
+                    "audit.verdict.{}",
+                    v.raw_value()
+                )))
+                .outline()
+                .large()
+                .flex_1()
+                .label(format!("{}  {key}", v.title()))
+                .tooltip(format!("Keyboard shortcut {key}"))
+                .disabled(off)
+                .on_click(move |_, _, cx| drop(model.update(cx, |m, cx| m.choose(v, cx))))
+            }))
     }
 
     /// What kept a maybe or a no from a yes: one digit each, Return for no reason, Escape to take the verdict back. The
@@ -374,7 +444,9 @@ impl AuditView {
                             .label("Cancel")
                             .tooltip("Keyboard shortcut Escape")
                             .disabled(saving)
-                            .on_click(move |_, _, cx| cancel.update(cx, |m, cx| m.cancel_reason(cx))),
+                            .on_click(move |_, _, cx| {
+                                cancel.update(cx, |m, cx| m.cancel_reason(cx))
+                            }),
                     ),
             )
     }
@@ -382,10 +454,17 @@ impl AuditView {
     fn content(&self, cx: &App) -> AnyElement {
         let model = self.model.read(cx);
         let waiting = |message: &str| {
-            pane_column_of(COLUMN_WIDTH).child(InlineLoadingStatus::new("audit.loading", message)).into_any_element()
+            pane_column_of(COLUMN_WIDTH)
+                .child(InlineLoadingStatus::new("audit.loading", message))
+                .into_any_element()
         };
         if let Some(error) = model.load_error() {
-            return self.message("The audit could not be read", error.to_owned(), "Try Again", cx);
+            return self.message(
+                "The audit could not be read",
+                error.to_owned(),
+                "Try Again",
+                cx,
+            );
         }
         match model.session() {
             None if model.loading() => waiting("Drawing this week's postings…"),
@@ -409,7 +488,14 @@ impl Render for AuditView {
         v_flex()
             .size_full()
             .child(pane_toolbar("Audit", cx).child(self.draw_options(cx)))
-            .children(banners.into_iter().map(|banner| div().w_full().flex_shrink_0().px_5().py(px(6.)).child(banner)))
+            .children(banners.into_iter().map(|banner| {
+                div()
+                    .w_full()
+                    .flex_shrink_0()
+                    .px_5()
+                    .py(px(6.))
+                    .child(banner)
+            }))
             .child(div().flex_1().min_h_0().w_full().child(self.content(cx)))
     }
 }
@@ -419,7 +505,10 @@ pub fn defaults_blocked_reason(model: &AuditModel) -> Option<&'static str> {
     if model.loading() {
         return Some("The audit is being drawn.");
     }
-    model.chosen().is_empty().then_some("The picks are already vani's defaults.")
+    model
+        .chosen()
+        .is_empty()
+        .then_some("The picks are already vani's defaults.")
 }
 
 /// A draw is offered by "Try Again", "Check Again" and "Check for More", never over cards still to answer.
@@ -433,9 +522,12 @@ pub fn draw_blocked_reason(model: &AuditModel) -> Option<&'static str> {
     if model.load_error().is_some() {
         return None;
     }
-    let Some(session) = model.session() else { return Some("The audit is still loading.") };
-    (!session.picks().is_empty() && !session.is_done())
-        .then_some("This draw still has postings to answer; a new one is offered once they are done.")
+    let Some(session) = model.session() else {
+        return Some("The audit is still loading.");
+    };
+    (!session.picks().is_empty() && !session.is_done()).then_some(
+        "This draw still has postings to answer; a new one is offered once they are done.",
+    )
 }
 
 pub fn verdict_blocked_reason(model: &AuditModel) -> Option<String> {
@@ -446,9 +538,16 @@ pub fn verdict_blocked_reason(model: &AuditModel) -> Option<String> {
         return Some("There is no posting to judge.".to_owned());
     }
     if model.card().is_none() {
-        return Some(model.card_error().unwrap_or("The posting is still being read.").to_owned());
+        return Some(
+            model
+                .card_error()
+                .unwrap_or("The posting is still being read.")
+                .to_owned(),
+        );
     }
-    model.saving().then(|| "An answer is being saved.".to_owned())
+    model
+        .saving()
+        .then(|| "An answer is being saved.".to_owned())
 }
 
 fn retryable(message: &str, can_retry: bool) -> UserFacingError {
@@ -457,7 +556,10 @@ fn retryable(message: &str, can_retry: bool) -> UserFacingError {
 
 /// One line vani could not draw, cut to its first 300 characters.
 fn not_drawn(line: &str) -> String {
-    format!("Not drawn: {}", shown(line).chars().take(300).collect::<String>())
+    format!(
+        "Not drawn: {}",
+        shown(line).chars().take(300).collect::<String>()
+    )
 }
 
 fn draw_options(model: &Entity<AuditModel>, cx: &App) -> impl IntoElement + use<> {
@@ -524,18 +626,29 @@ fn stepper(
     let part = |name: &str| SharedString::from(format!("{id}.{name}"));
     let step = |name: &str, label: &str, icon: IconName, to: i64| {
         let model = model.clone();
-        AccessibleIconButton::new(part(name), format!("{label} {}", title.to_lowercase()), icon)
-            .bordered()
-            .disabled(off || !(0..=max).contains(&to))
-            .on_click(move |_, _, cx| model.update(cx, |m, cx| set(m, to, cx)))
+        AccessibleIconButton::new(
+            part(name),
+            format!("{label} {}", title.to_lowercase()),
+            icon,
+        )
+        .bordered()
+        .disabled(off || !(0..=max).contains(&to))
+        .on_click(move |_, _, cx| model.update(cx, |m, cx| set(m, to, cx)))
     };
     h_flex()
         .id(id)
         .test_support()
         .w_full()
         .gap_1()
-        .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(help.clone()).build(window, cx))
-        .child(div().flex_1().min_w_0().child(Label::new(format!("{title}: {value}")).id(part("value"))))
+        .tooltip(move |window, cx| {
+            gpui_kit::component::tooltip::Tooltip::new(help.clone()).build(window, cx)
+        })
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(Label::new(format!("{title}: {value}")).id(part("value"))),
+        )
         .child(step("less", "Fewer", IconName::Minus, value - 1))
         .child(step("more", "More", IconName::Plus, value + 1))
 }
@@ -543,9 +656,13 @@ fn stepper(
 /// Untrusted board text, shown as plain text and never as Markdown or a link. All of it scrolls, the title too: in a low
 /// window the buttons stay on the screen and the card takes what is left.
 fn card_body(card: &AuditCard, cx: &App) -> impl IntoElement + use<> {
-    let description = Label::new(card.description.clone().unwrap_or_else(|| "No description.".to_owned()))
-        .id("audit.card.description")
-        .selectable(true);
+    let description = Label::new(
+        card.description
+            .clone()
+            .unwrap_or_else(|| "No description.".to_owned()),
+    )
+    .id("audit.card.description")
+    .selectable(true);
     let title = div()
         .id("audit.card.title")
         .test_support()
@@ -561,18 +678,40 @@ fn card_body(card: &AuditCard, cx: &App) -> impl IntoElement + use<> {
         .pr_3()
         .gap(px(6.))
         .child(title)
-        .child(Label::new(card.company.clone()).id("audit.card.company").font_title3())
-        .children(card.location.clone().map(|place| Label::new(place).id("audit.card.location").text_secondary(cx)))
+        .child(
+            Label::new(card.company.clone())
+                .id("audit.card.company")
+                .font_title3(),
+        )
+        .children(card.location.clone().map(|place| {
+            Label::new(place)
+                .id("audit.card.location")
+                .text_secondary(cx)
+        }))
         .child(divider(cx))
-        .child(if card.description.is_none() { description.text_secondary(cx) } else { description });
-    div().id("audit.card").test_support().role(Role::Group).flex_1().min_h_0().w_full().child(
-        // Another posting starts at its top.
-        div()
-            .id(SharedString::from(format!("audit.card.scroll.{}", card.key)))
-            .size_full()
-            .overflow_y_scrollbar()
-            .child(body),
-    )
+        .child(if card.description.is_none() {
+            description.text_secondary(cx)
+        } else {
+            description
+        });
+    div()
+        .id("audit.card")
+        .test_support()
+        .role(Role::Group)
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .child(
+            // Another posting starts at its top.
+            div()
+                .id(SharedString::from(format!(
+                    "audit.card.scroll.{}",
+                    card.key
+                )))
+                .size_full()
+                .overflow_y_scrollbar()
+                .child(body),
+        )
 }
 
 #[cfg(test)]

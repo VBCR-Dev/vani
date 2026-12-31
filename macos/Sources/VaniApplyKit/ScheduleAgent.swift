@@ -182,7 +182,7 @@ public enum ScheduleAgent {
         case .absent:
             return "absent\t\(marker)"
         case let .configured(loc):
-            return "configured\t\(marker)\t\(loc.binary)\t\(loc.root)\t\(loc.bank)"
+            return "configured\t\(marker)\t\(loc.binary)\t\(loc.root)\t\(loc.bank)\t\(loc.socket)"
         case let .broken(reason):
             return "broken\t\(marker)\t\(reason)"
         }

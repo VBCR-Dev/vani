@@ -2,7 +2,9 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use gpui_kit::{App, Context, Entity};
-use vani_kit::audit::{AuditCard, AuditClient, AuditOverlays, AuditPick, AuditReason, AuditSession, AuditVerdict};
+use vani_kit::audit::{
+    AuditCard, AuditClient, AuditOverlays, AuditPick, AuditReason, AuditSession, AuditVerdict,
+};
 use vani_kit::impressions::{ImpressionSurface, ImpressionsOptions};
 use vani_kit::preferences::Preferences;
 use vani_kit::user_facing_error::UserFacingError;
@@ -48,10 +50,16 @@ impl AuditModel {
 
     pub fn new(client: Rc<dyn Fn(&App) -> AuditClient>, defaults: Preferences) -> Self {
         // A key never written is vani's default, not 0.
-        let stored =
-            [Self::DISAGREE_KEY, Self::NEIGHBOURS_KEY, Self::ENGINEERING_KEY].map(|key| (key, defaults.integer(key)));
+        let stored = [
+            Self::DISAGREE_KEY,
+            Self::NEIGHBOURS_KEY,
+            Self::ENGINEERING_KEY,
+        ]
+        .map(|key| (key, defaults.integer(key)));
         let [(_, sd), (_, sn), (_, se)] = stored;
-        let disagree = sd.unwrap_or(AuditClient::DEFAULT_DISAGREE).clamp(0, AuditClient::MAX_DISAGREE);
+        let disagree = sd
+            .unwrap_or(AuditClient::DEFAULT_DISAGREE)
+            .clamp(0, AuditClient::MAX_DISAGREE);
         let neighbours = sn.unwrap_or(AuditClient::DEFAULT_NEIGHBOURS);
         Self {
             session: None,
@@ -67,8 +75,14 @@ impl AuditModel {
             feedback: None,
             disagree,
             neighbours: neighbours.clamp(0, AuditClient::MAX_DISAGREE - disagree),
-            engineering: se.unwrap_or(AuditClient::DEFAULT_ENGINEERING).clamp(0, AuditClient::MAX_ENGINEERING),
-            chosen: stored.iter().filter(|(_, v)| v.is_some()).map(|(k, _)| *k).collect(),
+            engineering: se
+                .unwrap_or(AuditClient::DEFAULT_ENGINEERING)
+                .clamp(0, AuditClient::MAX_ENGINEERING),
+            chosen: stored
+                .iter()
+                .filter(|(_, v)| v.is_some())
+                .map(|(k, _)| *k)
+                .collect(),
             skipped: Vec::new(),
             pending_verdict: None,
             client,
@@ -190,7 +204,11 @@ impl AuditModel {
         self.disagree = AuditClient::DEFAULT_DISAGREE;
         self.neighbours = AuditClient::DEFAULT_NEIGHBOURS;
         self.engineering = AuditClient::DEFAULT_ENGINEERING;
-        for key in [Self::DISAGREE_KEY, Self::NEIGHBOURS_KEY, Self::ENGINEERING_KEY] {
+        for key in [
+            Self::DISAGREE_KEY,
+            Self::NEIGHBOURS_KEY,
+            Self::ENGINEERING_KEY,
+        ] {
             self.defaults.set(key, None, cx);
         }
         self.chosen.clear();
@@ -200,11 +218,25 @@ impl AuditModel {
     /// What the next draw asks for: a stepper the owner set, or one clamped
     /// away from vani's default, is sent; any other is left to vani.
     pub fn overlays(&self) -> AuditOverlays {
-        let send = |value: i64, key: &str, vani: i64| (self.chosen.contains(key) || value != vani).then_some(value);
+        let send = |value: i64, key: &str, vani: i64| {
+            (self.chosen.contains(key) || value != vani).then_some(value)
+        };
         AuditOverlays {
-            disagree: send(self.disagree, Self::DISAGREE_KEY, AuditClient::DEFAULT_DISAGREE),
-            neighbours: send(self.neighbours, Self::NEIGHBOURS_KEY, AuditClient::DEFAULT_NEIGHBOURS),
-            engineering: send(self.engineering, Self::ENGINEERING_KEY, AuditClient::DEFAULT_ENGINEERING),
+            disagree: send(
+                self.disagree,
+                Self::DISAGREE_KEY,
+                AuditClient::DEFAULT_DISAGREE,
+            ),
+            neighbours: send(
+                self.neighbours,
+                Self::NEIGHBOURS_KEY,
+                AuditClient::DEFAULT_NEIGHBOURS,
+            ),
+            engineering: send(
+                self.engineering,
+                Self::ENGINEERING_KEY,
+                AuditClient::DEFAULT_ENGINEERING,
+            ),
         }
     }
 
@@ -217,7 +249,9 @@ impl AuditModel {
     /// The most yes-neighbour picks the stepper allows with the disagreement
     /// picks as set (vani caps the two together).
     pub fn max_neighbours(&self) -> i64 {
-        AuditClient::MAX_NEIGHBOURS.min(AuditClient::MAX_DISAGREE - self.disagree).max(0)
+        AuditClient::MAX_NEIGHBOURS
+            .min(AuditClient::MAX_DISAGREE - self.disagree)
+            .max(0)
     }
 
     /// The most disagreement picks the stepper allows with the neighbours as set.
@@ -319,7 +353,10 @@ impl AuditModel {
         if self.retrying_impressions {
             return Completion::ready(());
         }
-        let last = self.last_impression_pick.clone().filter(|(_, g)| *g == self.card_generation);
+        let last = self
+            .last_impression_pick
+            .clone()
+            .filter(|(_, g)| *g == self.card_generation);
         let Some((pick, generation)) = last else {
             self.dismiss_impressions_error(cx);
             return Completion::ready(());
@@ -342,20 +379,29 @@ impl AuditModel {
     /// Tells vani this card is on screen (key, position, stratum and inclusion
     /// probability), one slate per draw, so the audit's cards count as seen.
     /// A card shown again is not logged twice.
-    fn report_impression(&mut self, pick: AuditPick, generation: u64, cx: &mut Context<Self>) -> Completion<()> {
+    fn report_impression(
+        &mut self,
+        pick: AuditPick,
+        generation: u64,
+        cx: &mut Context<Self>,
+    ) -> Completion<()> {
         let (Some(seed), Some(session)) = (self.seed.clone(), &self.session) else {
             return Completion::ready(());
         };
         let options = ImpressionsOptions {
             section: pick.stratum.clone(),
-            first_position: i64::try_from(session.index()).unwrap_or(i64::MAX).saturating_add(1),
+            first_position: i64::try_from(session.index())
+                .unwrap_or(i64::MAX)
+                .saturating_add(1),
             source: Some(pick.stratum.clone()),
             p_select: Some(pick.p_select),
         };
         let keys = [pick.key.clone()];
         self.last_impression_pick = Some((pick, generation));
         let jobs = (self.client)(cx).jobs;
-        let work = blocking(cx, move || jobs.log_impressions(ImpressionSurface::Audit, &seed, &keys, &options));
+        let work = blocking(cx, move || {
+            jobs.log_impressions(ImpressionSurface::Audit, &seed, &keys, &options)
+        });
         run(cx, async move |this, cx| {
             let result = work.await;
             let _ = this.update(cx, |m, cx| {
@@ -374,7 +420,10 @@ impl AuditModel {
     /// or a no waits for its reason (`give_reason`), so the owner can say what
     /// kept it from a yes in one more key.
     pub fn choose(&mut self, verdict: AuditVerdict, cx: &mut Context<Self>) -> Completion<()> {
-        if self.saving || self.card.is_none() || self.session.as_ref().is_none_or(|s| s.current().is_none()) {
+        if self.saving
+            || self.card.is_none()
+            || self.session.as_ref().is_none_or(|s| s.current().is_none())
+        {
             return Completion::ready(());
         }
         cx.notify();
@@ -387,7 +436,11 @@ impl AuditModel {
     }
 
     /// Writes the pending maybe or no with reason (`None`: no reason given).
-    pub fn give_reason(&mut self, reason: Option<AuditReason>, cx: &mut Context<Self>) -> Completion<()> {
+    pub fn give_reason(
+        &mut self,
+        reason: Option<AuditReason>,
+        cx: &mut Context<Self>,
+    ) -> Completion<()> {
         match self.pending_verdict {
             Some(verdict) => self.answer(verdict, reason, cx),
             None => Completion::ready(()),
@@ -420,7 +473,10 @@ impl AuditModel {
     ) -> Completion<()> {
         let shown = self.card.as_ref().map(|c| c.key.as_str());
         let current = self.session.as_ref().and_then(|s| s.current());
-        let Some(pick) = current.filter(|p| !self.saving && shown == Some(p.key.as_str())).cloned() else {
+        let Some(pick) = current
+            .filter(|p| !self.saving && shown == Some(p.key.as_str()))
+            .cloned()
+        else {
             return Completion::ready(());
         };
         let generation = self.card_generation;
@@ -470,7 +526,8 @@ impl AuditModel {
             let retry: Action = Rc::new(move |cx| {
                 let again = weak.update(cx, |m, cx| {
                     let current = m.session.as_ref().and_then(|s| s.current());
-                    if generation != m.card_generation || current.is_none_or(|p| p.key != pick_key) {
+                    if generation != m.card_generation || current.is_none_or(|p| p.key != pick_key)
+                    {
                         return Completion::ready(());
                     }
                     m.perform_answer(verdict, reason, true, cx)

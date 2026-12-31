@@ -4,7 +4,8 @@ use std::collections::BTreeMap;
 
 use crate::model_price::nano_usd;
 use crate::model_switch::{
-    ModelChoices, ModelChoicesLLMModel, ModelChoicesLLMProvider, ModelSelection, SavedModel, WorkflowSelection,
+    ModelChoices, ModelChoicesLLMModel, ModelChoicesLLMProvider, ModelSelection, SavedModel,
+    WorkflowSelection,
 };
 
 /// The edits in Settings > Models before they are saved: what the person chose, and the one
@@ -37,15 +38,23 @@ impl ModelSettingsDraft {
     pub fn new(choices: &ModelChoices) -> Self {
         let mut decision_models = BTreeMap::new();
         for c in &choices.decision.choices {
-            decision_models.entry(c.id.clone()).or_insert_with(|| c.model.clone());
+            decision_models
+                .entry(c.id.clone())
+                .or_insert_with(|| c.model.clone());
         }
         // The configured model, also when it is empty: decide.openrouter_model "" is off.
-        decision_models.insert(choices.decision.provider.clone(), choices.decision.model.clone());
+        decision_models.insert(
+            choices.decision.provider.clone(),
+            choices.decision.model.clone(),
+        );
         let mut workflows = BTreeMap::new();
         for w in &choices.workflows {
             workflows.entry(w.workflow.clone()).or_insert_with(|| {
                 if w.overridden {
-                    ModelSettingsDraftWorkflow { provider: w.provider.clone(), model: w.model.clone() }
+                    ModelSettingsDraftWorkflow {
+                        provider: w.provider.clone(),
+                        model: w.model.clone(),
+                    }
                 } else {
                     ModelSettingsDraftWorkflow::default()
                 }
@@ -78,7 +87,13 @@ impl ModelSettingsDraft {
                 d.decision_models.insert(id.clone(), model.clone());
             }
         }
-        let llm = |d: &Self| (d.llm_provider.clone(), d.draft_model.clone(), d.triage_model.clone());
+        let llm = |d: &Self| {
+            (
+                d.llm_provider.clone(),
+                d.draft_model.clone(),
+                d.triage_model.clone(),
+            )
+        };
         if llm(self) != llm(&before) {
             (d.llm_provider, d.draft_model, d.triage_model) = llm(self);
         }
@@ -100,11 +115,14 @@ impl ModelSettingsDraft {
     }
 
     pub fn decision_model(&self) -> &str {
-        self.decision_models.get(&self.decision_provider).map_or("", String::as_str)
+        self.decision_models
+            .get(&self.decision_provider)
+            .map_or("", String::as_str)
     }
 
     pub fn set_decision_model(&mut self, model: impl Into<String>) {
-        self.decision_models.insert(self.decision_provider.clone(), model.into());
+        self.decision_models
+            .insert(self.decision_provider.clone(), model.into());
     }
 
     pub fn choose_decision_provider(&mut self, id: &str) {
@@ -118,7 +136,11 @@ impl ModelSettingsDraft {
     }
 
     pub fn active_llm(&self) -> Option<&ModelChoicesLLMProvider> {
-        self.saved.llm.choices.iter().find(|p| p.id == self.llm_provider)
+        self.saved
+            .llm
+            .choices
+            .iter()
+            .find(|p| p.id == self.llm_provider)
     }
 
     /// Switching provider brings that provider's own models, and a triage model that differs
@@ -149,16 +171,22 @@ impl ModelSettingsDraft {
 
     /// Remembers a model taken from provider `provider`'s live list.
     pub fn remember(&mut self, model: ModelChoicesLLMModel, provider: &str) {
-        self.picked.entry(provider.into()).or_default().insert(model.id.clone(), model);
+        self.picked
+            .entry(provider.into())
+            .or_default()
+            .insert(model.id.clone(), model);
     }
 
     /// What is known about a model: the live list's row, else the provider's saved entry.
     pub fn model(&self, id: &str, provider: &str) -> Option<&ModelChoicesLLMModel> {
         let id = id.trim();
-        self.picked.get(provider).and_then(|models| models.get(id)).or_else(|| {
-            let p = self.saved.llm.choices.iter().find(|p| p.id == provider)?;
-            p.models.iter().find(|m| m.id == id)
-        })
+        self.picked
+            .get(provider)
+            .and_then(|models| models.get(id))
+            .or_else(|| {
+                let p = self.saved.llm.choices.iter().find(|p| p.id == provider)?;
+                p.models.iter().find(|m| m.id == id)
+            })
     }
 
     /// Why the draft model needs a price, or `None` when one is known or was typed.
@@ -167,7 +195,10 @@ impl ModelSettingsDraft {
         if self.draft_model.trim().is_empty() || self.typed_prices().is_some() {
             return None;
         }
-        if self.model(&self.draft_model, &p.id).is_some_and(|m| m.input_nano_usd > 0 && m.output_nano_usd > 0) {
+        if self
+            .model(&self.draft_model, &p.id)
+            .is_some_and(|m| m.input_nano_usd > 0 && m.output_nano_usd > 0)
+        {
             return None;
         }
         if p.input_nano_usd > 0 && p.output_nano_usd > 0 {
@@ -183,12 +214,15 @@ impl ModelSettingsDraft {
     /// vani refuses a model it cannot meter: a provider of the person's own needs a price, its
     /// own or the model's, unless it runs on this Mac.
     fn lacks_price(&self, id: &str, provider: &str) -> bool {
-        let Some(p) = self.saved.llm.choices.iter().find(|p| p.id == provider) else { return false };
+        let Some(p) = self.saved.llm.choices.iter().find(|p| p.id == provider) else {
+            return false;
+        };
         let priced = p.input_nano_usd != 0 && p.output_nano_usd != 0;
         if !p.custom || p.r#type == "anthropic" || p.is_on_this_mac() || priced {
             return false;
         }
-        self.model(id, provider).is_none_or(|m| m.input_nano_usd == 0 || m.output_nano_usd == 0)
+        self.model(id, provider)
+            .is_none_or(|m| m.input_nano_usd == 0 || m.output_nano_usd == 0)
     }
 
     /// Both prices as typed, or `None` when either is not a price.
@@ -210,7 +244,13 @@ impl ModelSettingsDraft {
             .find(|w| w.workflow == id)
             .and_then(|w| w.choices.iter().find(|c| c.provider == provider))
             .map_or_else(String::new, |c| c.default_model.clone());
-        self.workflows.insert(id.into(), ModelSettingsDraftWorkflow { provider: provider.into(), model });
+        self.workflows.insert(
+            id.into(),
+            ModelSettingsDraftWorkflow {
+                provider: provider.into(),
+                model,
+            },
+        );
     }
 
     pub fn set_workflow_model(&mut self, model: &str, id: &str) {
@@ -233,7 +273,10 @@ impl ModelSettingsDraft {
     /// The first thing that stops these edits from being saved, in words for the person.
     pub fn problem(&self) -> Option<String> {
         let decision_model = self.decision_model().trim();
-        if !self.decision_provider.is_empty() && self.decision_changed() && decision_model.is_empty() {
+        if !self.decision_provider.is_empty()
+            && self.decision_changed()
+            && decision_model.is_empty()
+        {
             return Some("Enter the decision model's ID.".into());
         }
         let (draft, triage) = (self.draft_model.trim(), self.triage_model.trim());
@@ -242,19 +285,27 @@ impl ModelSettingsDraft {
         }
         for (name, text) in [("input", &self.input_price), ("output", &self.output_price)] {
             if !text.trim().is_empty() && nano_usd(text).is_none() {
-                return Some(format!("The {name} price must be US dollars per 1M tokens, such as 4 or 0.25."));
+                return Some(format!(
+                    "The {name} price must be US dollars per 1M tokens, such as 4 or 0.25."
+                ));
             }
         }
-        let mut ids = [decision_model, draft, triage].into_iter().chain(self.workflows.values().map(|w| w.model.trim()));
+        let mut ids = [decision_model, draft, triage]
+            .into_iter()
+            .chain(self.workflows.values().map(|w| w.model.trim()));
         if ids.any(|id| id.contains(char::is_whitespace)) {
             return Some("A model ID cannot contain spaces.".into());
         }
         // What is already saved is metered as it was saved; only a change needs a price.
         if self.llm_changed()
             && self.typed_prices().is_none()
-            && let Some(id) = [draft, triage].into_iter().find(|id| !id.is_empty() && self.lacks_price(id, &self.llm_provider))
+            && let Some(id) = [draft, triage]
+                .into_iter()
+                .find(|id| !id.is_empty() && self.lacks_price(id, &self.llm_provider))
         {
-            return Some(format!("Enter the price of {id} per 1M tokens, so the daily cap can measure it."));
+            return Some(format!(
+                "Enter the price of {id} per 1M tokens, so the daily cap can measure it."
+            ));
         }
         for w in &self.saved.workflows {
             let now = self.workflow(&w.workflow);
@@ -284,28 +335,42 @@ impl ModelSettingsDraft {
         }
         let mut used: Vec<(String, String)> = Vec::new();
         let (input, output) = (nano_usd(&self.input_price), nano_usd(&self.output_price));
-        if !self.llm_provider.is_empty() && (self.llm_changed() || input.is_some() || output.is_some()) {
+        if !self.llm_provider.is_empty()
+            && (self.llm_changed() || input.is_some() || output.is_some())
+        {
             s.llm_provider.clone_from(&self.llm_provider);
             s.model = self.draft_model.trim().into();
             s.triage_model = self.triage_model.trim().into();
             s.input_nano_usd = input;
             s.output_nano_usd = output;
-            used.extend([&s.model, &s.triage_model].map(|m| (self.llm_provider.clone(), m.clone())));
+            used.extend(
+                [&s.model, &s.triage_model].map(|m| (self.llm_provider.clone(), m.clone())),
+            );
         }
         for w in &self.saved.workflows {
             let now = self.workflow(&w.workflow);
             let model = now.model.trim();
             if now.provider.is_empty() {
                 if w.overridden {
-                    s.workflows.push(WorkflowSelection::new(&w.workflow, "", "", true));
+                    s.workflows
+                        .push(WorkflowSelection::new(&w.workflow, "", "", true));
                 }
             } else if !w.overridden || now.provider != w.provider || model != w.model {
-                s.workflows.push(WorkflowSelection::new(&w.workflow, &now.provider, model, false));
+                s.workflows.push(WorkflowSelection::new(
+                    &w.workflow,
+                    &now.provider,
+                    model,
+                    false,
+                ));
                 used.push((now.provider.clone(), model.to_owned()));
             }
         }
         for (provider, id) in used {
-            if let Some(m) = self.picked.get(&provider).and_then(|models| models.get(&id)) {
+            if let Some(m) = self
+                .picked
+                .get(&provider)
+                .and_then(|models| models.get(&id))
+            {
                 let entry = SavedModel::new(provider, m.clone());
                 if !s.save_models.contains(&entry) {
                     s.save_models.push(entry);

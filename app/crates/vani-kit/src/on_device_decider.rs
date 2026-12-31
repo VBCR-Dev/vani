@@ -144,7 +144,11 @@ pub fn parse(data: &[u8]) -> Result<OnDeviceDeciderRequest, OnDeviceDeciderReply
     if req.question.trim().is_empty() || req.question.len() > MAX_QUESTION_BYTES {
         return refuse("bad_request_question");
     }
-    if req.instructions.as_ref().is_some_and(|i| i.len() > MAX_INSTRUCTIONS_BYTES) {
+    if req
+        .instructions
+        .as_ref()
+        .is_some_and(|i| i.len() > MAX_INSTRUCTIONS_BYTES)
+    {
         return refuse("bad_request_instructions");
     }
     if !(1..=MAX_OPTIONS).contains(&req.options.len()) {
@@ -283,7 +287,12 @@ pub fn session_instructions(req: &OnDeviceDeciderRequest) -> String {
             "You sort one job-application form field into exactly one of the given kinds. Use only the field label and type. {untrusted}Choose \"{ABSTAIN_CHOICE}\" if no kind clearly fits."
         )
     };
-    if let Some(extra) = req.instructions.as_deref().map(str::trim).filter(|e| !e.is_empty()) {
+    if let Some(extra) = req
+        .instructions
+        .as_deref()
+        .map(str::trim)
+        .filter(|e| !e.is_empty())
+    {
         s.push('\n');
         s.push_str(extra);
     }

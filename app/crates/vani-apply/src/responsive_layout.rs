@@ -8,9 +8,9 @@ use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::{ActiveTheme, Disableable, ElementExt, WindowExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    AnyElement, AnyWindowHandle, App, Context, Div, ElementId, Entity, EntityId, Global, InteractiveElement,
-    IntoElement, ParentElement, Pixels, Render, RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window,
-    div, px,
+    AnyElement, AnyWindowHandle, App, Context, Div, ElementId, Entity, EntityId, Global,
+    InteractiveElement, IntoElement, ParentElement, Pixels, Render, RenderOnce, SharedString,
+    StatefulInteractiveElement, Styled, Window, div, px,
 };
 
 use crate::accessibility_controls::{AccessibleSectionCard, heading};
@@ -20,11 +20,23 @@ use crate::vani_chrome::{TextStyles, divider};
 /// A row that wraps at the width it gets, each row centred on its own height. Give its children
 /// `flex_shrink_0` when they must not be squeezed.
 pub fn wrap_layout(spacing: f32) -> Div {
-    div().flex().flex_row().flex_wrap().items_center().w_full().min_w_0().gap(px(spacing))
+    div()
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .w_full()
+        .min_w_0()
+        .gap(px(spacing))
 }
 
 /// How many columns fit. Four step down to two and one, never three, so no tile is left alone on a second row.
-pub fn column_count(available_width: f32, min_item_width: f32, max_columns: usize, spacing: f32) -> usize {
+pub fn column_count(
+    available_width: f32,
+    min_item_width: f32,
+    max_columns: usize,
+    spacing: f32,
+) -> usize {
     let cap = max_columns.max(1);
     if !available_width.is_finite() {
         return cap;
@@ -50,7 +62,13 @@ pub struct AdaptiveMetricGrid {
 
 impl AdaptiveMetricGrid {
     pub fn new(id: impl Into<ElementId>) -> Self {
-        Self { id: id.into(), min_item_width: 140., max_columns: 4, spacing: 12., children: Vec::new() }
+        Self {
+            id: id.into(),
+            min_item_width: 140.,
+            max_columns: 4,
+            spacing: 12.,
+            children: Vec::new(),
+        }
     }
 
     pub fn min_item_width(mut self, width: f32) -> Self {
@@ -90,7 +108,11 @@ impl RenderOnce for AdaptiveMetricGrid {
             .grid()
             .grid_cols(count as u16)
             .gap(px(spacing))
-            .children(self.children.into_iter().map(|child| v_flex().min_w_0().h_full().child(child)))
+            .children(
+                self.children
+                    .into_iter()
+                    .map(|child| v_flex().min_w_0().h_full().child(child)),
+            )
             .on_prepaint(move |bounds, _, cx| {
                 let now = column_count(bounds.size.width.into(), min, max, spacing);
                 if *columns.read(cx) != now {
@@ -121,7 +143,11 @@ pub struct ScaledAnalyticsCard {
 }
 
 impl ScaledAnalyticsCard {
-    pub fn new(id: impl Into<SharedString>, title: impl Into<SharedString>, help: impl Into<SharedString>) -> Self {
+    pub fn new(
+        id: impl Into<SharedString>,
+        title: impl Into<SharedString>,
+        help: impl Into<SharedString>,
+    ) -> Self {
         Self {
             id: id.into(),
             title: title.into(),
@@ -166,14 +192,22 @@ impl RenderOnce for ScaledAnalyticsCard {
         let help = self.help;
         let (width, height) = self.strip;
         let (min, max) = self.expanded_height;
-        let content = v_flex().min_w_0().overflow_hidden().children(self.children).map(|this| {
-            if self.expanded {
-                this.w_full().min_h(px(min)).when_some(max, |this, max| this.max_h(px(max)))
-            } else {
-                this.w(px(width)).h(px(height))
-            }
-        });
-        let card = AccessibleSectionCard::new(self.id.clone(), self.title).heading_level(3).child(content);
+        let content = v_flex()
+            .min_w_0()
+            .overflow_hidden()
+            .children(self.children)
+            .map(|this| {
+                if self.expanded {
+                    this.w_full()
+                        .min_h(px(min))
+                        .when_some(max, |this, max| this.max_h(px(max)))
+                } else {
+                    this.w(px(width)).h(px(height))
+                }
+            });
+        let card = AccessibleSectionCard::new(self.id.clone(), self.title)
+            .heading_level(3)
+            .child(content);
         let card = match self.trailing {
             Some(trailing) => card.trailing(trailing),
             None => card,
@@ -200,7 +234,10 @@ pub struct SheetSize {
 
 impl Default for SheetSize {
     fn default() -> Self {
-        Self { width: 560., height: 460. }
+        Self {
+            width: 560.,
+            height: 460.,
+        }
     }
 }
 
@@ -215,7 +252,10 @@ impl SheetSize {
     /// What it gets in a window of this size.
     pub(crate) fn fitting(self, viewport: gpui_kit::Size<Pixels>) -> gpui_kit::Size<Pixels> {
         let fit = |ask: f32, room: Pixels| px(ask).min(room - px(SHEET_MARGIN * 2.)).max(px(0.));
-        gpui_kit::size(fit(self.width, viewport.width), fit(self.height, viewport.height))
+        gpui_kit::size(
+            fit(self.width, viewport.width),
+            fit(self.height, viewport.height),
+        )
     }
 }
 
@@ -284,32 +324,42 @@ pub fn open_sheet<V: Sheet>(view: &Entity<V>, window: &mut Window, cx: &mut App)
             .child(div().w_full().h(size.height).child(shown.clone()))
     });
     let has_slot = view.update(cx, |v, _| v.error_slot().is_some());
-    let error_scope = feedback_coordinator::shared(cx).filter(|_| has_slot).map(|feedback| {
-        let view = view.downgrade();
-        feedback.update(cx, |f, _| {
-            f.push_error_scope(move |message, cx| {
-                view.update(cx, |v, cx| {
-                    if let Some(slot) = v.error_slot() {
-                        *slot = Some(message.to_owned());
-                        cx.notify();
-                    }
+    let error_scope = feedback_coordinator::shared(cx)
+        .filter(|_| has_slot)
+        .map(|feedback| {
+            let view = view.downgrade();
+            feedback.update(cx, |f, _| {
+                f.push_error_scope(move |message, cx| {
+                    view.update(cx, |v, cx| {
+                        if let Some(slot) = v.error_slot() {
+                            *slot = Some(message.to_owned());
+                            cx.notify();
+                        }
+                    })
+                    .is_ok()
                 })
-                .is_ok()
             })
-        })
-    });
+        });
     let window = window.window_handle();
-    cx.default_global::<OpenSheets>().0.push(OpenSheet { view: id, window, dialog, error_scope });
+    cx.default_global::<OpenSheets>().0.push(OpenSheet {
+        view: id,
+        window,
+        dialog,
+        error_scope,
+    });
 }
 
 pub fn is_sheet_open(view: EntityId, cx: &App) -> bool {
-    cx.try_global::<OpenSheets>().is_some_and(|open| open.0.iter().any(|s| s.view == view))
+    cx.try_global::<OpenSheets>()
+        .is_some_and(|open| open.0.iter().any(|s| s.view == view))
 }
 
 /// Closes the sheet of this view (`cx.entity_id()` from inside it), whatever is above it.
 pub fn close_sheet(view: EntityId, window: &mut Window, cx: &mut App) {
     let open = &mut cx.default_global::<OpenSheets>().0;
-    let Some(ix) = open.iter().position(|s| s.view == view) else { return };
+    let Some(ix) = open.iter().position(|s| s.view == view) else {
+        return;
+    };
     let sheet = open.remove(ix);
     if let (Some(scope), Some(feedback)) = (sheet.error_scope, feedback_coordinator::shared(cx)) {
         feedback.update(cx, |f, _| f.pop_error_scope(scope));
@@ -318,7 +368,9 @@ pub fn close_sheet(view: EntityId, window: &mut Window, cx: &mut App) {
         window.close_dialog_by_id(sheet.dialog, cx);
     } else {
         // A window that is gone took its sheet with it.
-        let _ = sheet.window.update(cx, |_, window, cx| window.close_dialog_by_id(sheet.dialog, cx));
+        let _ = sheet.window.update(cx, |_, window, cx| {
+            window.close_dialog_by_id(sheet.dialog, cx)
+        });
     }
 }
 
@@ -327,12 +379,16 @@ pub(crate) fn window_closed(window: gpui_kit::WindowId, cx: &mut App) {
     if !cx.has_global::<OpenSheets>() {
         return;
     }
-    let (gone, kept): (Vec<_>, Vec<_>) =
-        std::mem::take(&mut cx.global_mut::<OpenSheets>().0).into_iter().partition(|s| s.window.window_id() == window);
+    let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut cx.global_mut::<OpenSheets>().0)
+        .into_iter()
+        .partition(|s| s.window.window_id() == window);
     cx.global_mut::<OpenSheets>().0 = kept;
     if let Some(feedback) = feedback_coordinator::shared(cx) {
-        feedback
-            .update(cx, |f, _| gone.iter().filter_map(|s| s.error_scope).for_each(|scope| f.pop_error_scope(scope)));
+        feedback.update(cx, |f, _| {
+            gone.iter()
+                .filter_map(|s| s.error_scope)
+                .for_each(|scope| f.pop_error_scope(scope))
+        });
     }
 }
 
@@ -370,7 +426,10 @@ impl AdaptiveModalSheet {
         view: &mut V,
         cx: &Context<V>,
     ) -> Self {
-        let error = view.error_slot().and_then(|slot| slot.clone()).map(SharedString::from);
+        let error = view
+            .error_slot()
+            .and_then(|slot| slot.clone())
+            .map(SharedString::from);
         let (dismissed, cleared) = (cx.entity(), cx.entity());
         Self {
             id: id.into(),
@@ -456,20 +515,35 @@ impl RenderOnce for AdaptiveModalSheet {
             let clear = self.on_clear_error;
             InlineErrorBanner::message(part("error"), message).on_dismiss(move |_, _, cx| clear(cx))
         });
-        let body = div().id(part("body")).test_support().flex_1().min_h_0().w_full();
+        let body = div()
+            .id(part("body"))
+            .test_support()
+            .flex_1()
+            .min_h_0()
+            .w_full();
         let body = if self.scrolls_body {
             body.child(
-                div()
-                    .id("scroll")
-                    .size_full()
-                    .overflow_y_scrollbar()
-                    .child(v_flex().w_full().flex_shrink_0().gap_3().px_5().py_3().children(self.children)),
+                div().id("scroll").size_full().overflow_y_scrollbar().child(
+                    v_flex()
+                        .w_full()
+                        .flex_shrink_0()
+                        .gap_3()
+                        .px_5()
+                        .py_3()
+                        .children(self.children),
+                ),
             )
         } else {
             body.flex().flex_col().children(self.children)
         };
-        let label =
-            self.dismiss_label.unwrap_or_else(|| if self.primary_action.is_some() { "Cancel" } else { "Done" }.into());
+        let label = self.dismiss_label.unwrap_or_else(|| {
+            if self.primary_action.is_some() {
+                "Cancel"
+            } else {
+                "Done"
+            }
+            .into()
+        });
         let on_dismiss = self.on_dismiss;
         v_flex()
             .id(self.id.clone())
@@ -487,11 +561,12 @@ impl RenderOnce for AdaptiveModalSheet {
                     .pt_4()
                     .pb_3()
                     .child(heading(part("title"), self.title, 1).font_headline())
-                    .children(
-                        self.subtitle
-                            .filter(|s| !s.is_empty())
-                            .map(|s| Label::new(s).id(part("subtitle")).font_callout().text_secondary(cx)),
-                    )
+                    .children(self.subtitle.filter(|s| !s.is_empty()).map(|s| {
+                        Label::new(s)
+                            .id(part("subtitle"))
+                            .font_callout()
+                            .text_secondary(cx)
+                    }))
                     .children(self.header_accessory),
             )
             .child(divider(cx))

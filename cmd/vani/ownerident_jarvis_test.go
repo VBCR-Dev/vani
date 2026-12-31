@@ -24,6 +24,7 @@ func TestOwnerIdentityAndContactMapShareFailClosedRules(t *testing.T) {
 		t.Setenv("VANI_JARVIS_BINARY", "")
 		t.Setenv("VANI_JARVIS_ROOT", "")
 		t.Setenv("VANI_JARVIS_BANK", "")
+		t.Setenv("VANI_JARVIS_SOCKET", "")
 
 		if _, err := loadOwnerIdentity(context.Background(), cfg, stateDir, jarvisFromEnv()); err != nil {
 			t.Fatalf("loadOwnerIdentity with absent Jarvis failed: %v", err)

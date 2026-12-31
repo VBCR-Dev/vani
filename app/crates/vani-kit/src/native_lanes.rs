@@ -31,7 +31,7 @@
 // Every request gets exactly one reply.
 
 use std::collections::HashMap;
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::sync::mpsc::{self, SendError, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -83,6 +83,9 @@ type Work = Box<dyn FnOnce() + Send>;
 /// piece of work later and in order, never inside the call: no lane ever waits on it.
 pub type ReplyQueue = Arc<dyn Fn(Box<dyn FnOnce() + Send>) + Send + Sync>;
 
+/// Synchronous handler for one native-messaging request.
+pub type RequestHandler = Arc<dyn Fn(&Value) -> Map<String, Value> + Send + Sync>;
+
 /// Asynchronous Preview launcher used when `prepare` returns `DeferredOpen`. Calls its completion with
 /// `true` if Preview opened the file, or `false` on error. The completion is `FnOnce`, so a deferred
 /// reply is delivered at most once.
@@ -113,7 +116,12 @@ impl Queue {
             std::thread::spawn(move || waiting.into_iter().for_each(|work| work()));
             Runs::Thread(work)
         };
-        Self { runs, limit: limit.max(1), max_wait, held: Mutex::new(0) }
+        Self {
+            runs,
+            limit: limit.max(1),
+            max_wait,
+            held: Mutex::new(0),
+        }
     }
 
     fn admit(&self) -> bool {
@@ -246,7 +254,7 @@ impl NativeLanes {
         limits: HashMap<NativeLanesLane, usize>,
         max_waits: HashMap<NativeLanesLane, Duration>,
         reply_queue: Option<ReplyQueue>,
-        handle: Arc<dyn Fn(&Value) -> Map<String, Value> + Send + Sync>,
+        handle: RequestHandler,
     ) -> Self {
         Self::from_prepare(
             limits,
@@ -274,10 +282,18 @@ impl NativeLanes {
         let queues = all_limits
             .into_iter()
             .map(|(lane, limit)| {
-                (lane, Arc::new(Queue::new(lane, limit, all_waits.get(&lane).copied())))
+                (
+                    lane,
+                    Arc::new(Queue::new(lane, limit, all_waits.get(&lane).copied())),
+                )
             })
             .collect();
-        Self { queues, prepare, async_open: open_resume, reply_queue }
+        Self {
+            queues,
+            prepare,
+            async_open: open_resume,
+            reply_queue,
+        }
     }
 
     /// The reply to a request its lane had no room for.
@@ -299,14 +315,13 @@ impl NativeLanes {
 
     /// Answer `request` through `reply`, exactly once. A store request and a refused one are answered on the
     /// caller's thread before this returns; any other is answered later on `reply_queue` (or its lane's queue).
-    pub fn submit(
-        &self,
-        request: Value,
-        reply: impl FnOnce(Map<String, Value>) + Send + 'static,
-    ) {
+    pub fn submit(&self, request: Value, reply: impl FnOnce(Map<String, Value>) + Send + 'static) {
         let lane = Self::lane(&request);
         let Some(q) = self.queues.get(&lane) else {
-            return reply(Map::from_iter([("error".to_owned(), "no lane for this request".into())]));
+            return reply(Map::from_iter([(
+                "error".to_owned(),
+                "no lane for this request".into(),
+            )]));
         };
         if !q.admit() {
             return reply(Self::busy(lane, q.limit));
@@ -315,7 +330,13 @@ impl NativeLanes {
             Runs::Inline(turns) => {
                 let outcome = turns.take(|| answer(&self.prepare, &request));
                 q.leave();
-                finish(outcome, self.async_open.as_ref(), None, self.reply_queue.as_ref(), Box::new(reply));
+                finish(
+                    outcome,
+                    self.async_open.as_ref(),
+                    None,
+                    self.reply_queue.as_ref(),
+                    Box::new(reply),
+                );
             }
             Runs::Thread(work) => {
                 let admitted = Instant::now();
@@ -330,7 +351,13 @@ impl NativeLanes {
                         answer(&prepare, &request)
                     };
                     held.leave();
-                    finish(outcome, open.as_ref(), queue.as_ref(), queue.as_ref(), Box::new(reply));
+                    finish(
+                        outcome,
+                        open.as_ref(),
+                        queue.as_ref(),
+                        queue.as_ref(),
+                        Box::new(reply),
+                    );
                 });
                 // A lane whose thread is gone (a reply panicked on it) still answers, here.
                 if let Err(SendError(run)) = work.send(run) {

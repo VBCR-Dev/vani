@@ -72,13 +72,17 @@ const BUDGET_BYTES: Readonly<Record<string, number>> = {
   // reconcileDynamicHostScripts into background.ts (dropped by 0ddc9887), dist-chrome and dist-safari identical:
   // content.js 536,367 B (523.8 KB), popup.js 212,601 B (207.6 KB), background.js 226,564 B (221.3 KB),
   // crawler.js 162,509 B (158.7 KB), total of the four 1,138,041 B (1,111.4 KB). Only background.js was over, so only it moved.
+  // Measured after PRs #868 to #882 landed together (frame coordinator, sign-in roots, reconcile guard, multi-frame
+  // capture, JSONL export) with their review fixes, dist-chrome and dist-safari identical: content.js 557,637 B
+  // (544.6 KB), popup.js 213,797 B (208.8 KB), background.js 234,844 B (229.3 KB), crawler.js 162,379 B (158.6 KB),
+  // total of the four 1,168,657 B (1,141.3 KB). content.js, background.js and the total moved.
   // Each ceiling is the measurement plus ~8 KB, rounded up to a whole KB; the total is the measured total plus ~10 KB.
-  "content.js": 536 * KB,
+  "content.js": 553 * KB,
   "popup.js": 216 * KB,
-  "background.js": 230 * KB,
+  "background.js": 238 * KB,
   "crawler.js": 168 * KB,
 };
-const TOTAL_BUDGET_BYTES = 1132 * KB;
+const TOTAL_BUDGET_BYTES = 1152 * KB;
 
 /** Distinctive markers from src/store.ts and src/nativeport.ts (must stay in background.js only). */
 const STORE_NATIVE_MARKERS = [

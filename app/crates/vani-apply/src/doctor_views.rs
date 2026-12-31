@@ -5,19 +5,24 @@ use std::path::{Path, PathBuf};
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{InputEvent, InputState, NumberInput, NumberInputEvent, NumberStep, StepAction};
+use gpui_kit::component::input::{
+    InputEvent, InputState, NumberInput, NumberInputEvent, NumberStep, StepAction,
+};
 use gpui_kit::component::label::Label;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, ClickEvent, Context, Div, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, RenderOnce, SharedString, Styled, Subscription, Window, div, px, rems,
+    AnyElement, App, AppContext as _, ClickEvent, Context, Div, Entity, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, RenderOnce, SharedString, Styled, Subscription,
+    Window, div, px, rems,
 };
 use vani_kit::doctor::{
-    self, DoctorBoardFinding, DoctorClient, DoctorDropFinding, DoctorPart, DoctorPattern, DoctorPresentationTone,
-    DoctorReply, DoctorReport, DoctorSampledDrop, DoctorSignal,
+    self, DoctorBoardFinding, DoctorClient, DoctorDropFinding, DoctorPart, DoctorPattern,
+    DoctorPresentationTone, DoctorReply, DoctorReport, DoctorSampledDrop, DoctorSignal,
 };
 use vani_kit::pipeline::local_date_time;
 
@@ -42,7 +47,11 @@ impl DoctorSection {
         let doctor = cx.global::<AppModels>().doctor.clone();
         // The read goes on whether or not its completion is kept.
         drop(doctor.update(cx, |doctor, cx| doctor.load_last(cx)));
-        Self { _doctor: cx.observe_in(&doctor, window, Self::follow), confirming: None, doctor }
+        Self {
+            _doctor: cx.observe_in(&doctor, window, Self::follow),
+            confirming: None,
+            doctor,
+        }
     }
 
     /// Shows the confirmation while the doctor waits for one, and closes it when it no longer does.
@@ -66,7 +75,12 @@ impl DoctorSection {
     /// Opens the whole report. Only once there is one: the sheet would otherwise open empty.
     pub fn show_report(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let doctor = self.doctor.read(cx);
-        let Some((report, path)) = doctor.report().map(|(r, p)| (r.clone(), p.map(PathBuf::from))) else { return };
+        let Some((report, path)) = doctor
+            .report()
+            .map(|(r, p)| (r.clone(), p.map(PathBuf::from)))
+        else {
+            return;
+        };
         let sheet = cx.new(|_| DoctorReportSheet::new(report, path));
         open_sheet(&sheet, window, cx);
     }
@@ -81,12 +95,18 @@ impl DoctorSection {
 
     fn phase(&self, cx: &mut Context<Self>) -> AnyElement {
         let doctor = self.doctor.read(cx);
-        let button = |id: &'static str, label: &'static str| Button::new(id).outline().small().label(label);
+        let button =
+            |id: &'static str, label: &'static str| Button::new(id).outline().small().label(label);
         let working = |id: &'static str, words: &str, button: Button| {
             h_flex()
                 .w_full()
                 .gap_2()
-                .child(div().flex_1().min_w_0().child(InlineLoadingStatus::new(id, words)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(InlineLoadingStatus::new(id, words)),
+                )
                 .child(button)
                 .into_any_element()
         };
@@ -183,14 +203,24 @@ impl DoctorSection {
             .p(px(10.))
             .rounded(px(8.))
             .semantic_surface(tone, false, cx)
-            .child(Icon::new(icon).small().mt(px(3.)).flex_shrink_0().text_color(tone.foreground(cx)))
+            .child(
+                Icon::new(icon)
+                    .small()
+                    .mt(px(3.))
+                    .flex_shrink_0()
+                    .text_color(tone.foreground(cx)),
+            )
             .child(
                 v_flex()
                     .flex_1()
                     .min_w_0()
                     .gap_1()
                     .child(Label::new(title).font_semibold())
-                    .child(Label::new(message).id("pipeline.doctor.noteMessage").selectable(true))
+                    .child(
+                        Label::new(message)
+                            .id("pipeline.doctor.noteMessage")
+                            .selectable(true),
+                    )
                     .children(detail.map(|d| Label::new(d).font_callout().text_secondary(cx))),
             )
             .when(can_price_again, |this| {
@@ -213,11 +243,19 @@ impl DoctorSection {
     }
 
     /// The shown report's one-line summary, its gaps, and the ways to read it.
-    fn headline(&self, report: &DoctorReport, path: Option<&str>, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn headline(
+        &self,
+        report: &DoctorReport,
+        path: Option<&str>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let (icon, tint) = if report.complete() {
             (IconName::Stethoscope, cx.theme().muted_foreground)
         } else {
-            (IconName::TriangleAlert, SemanticTone::Warning.foreground(cx))
+            (
+                IconName::TriangleAlert,
+                SemanticTone::Warning.foreground(cx),
+            )
         };
         v_flex()
             .w_full()
@@ -227,17 +265,31 @@ impl DoctorSection {
                     .w_full()
                     .items_start()
                     .gap_2()
-                    .child(Icon::new(icon).small().mt(px(3.)).flex_shrink_0().text_color(tint))
+                    .child(
+                        Icon::new(icon)
+                            .small()
+                            .mt(px(3.))
+                            .flex_shrink_0()
+                            .text_color(tint),
+                    )
                     .child(
                         v_flex()
                             .flex_1()
                             .min_w_0()
                             .gap(px(2.))
-                            .child(Label::new(doctor::headline(report)).id("pipeline.doctor.headline").font_medium())
                             .child(
-                                Label::new(format!("Report of {} by {}", local_date_time(report.at), report.model))
-                                    .font_caption()
-                                    .text_secondary(cx),
+                                Label::new(doctor::headline(report))
+                                    .id("pipeline.doctor.headline")
+                                    .font_medium(),
+                            )
+                            .child(
+                                Label::new(format!(
+                                    "Report of {} by {}",
+                                    local_date_time(report.at),
+                                    report.model
+                                ))
+                                .font_caption()
+                                .text_secondary(cx),
                             ),
                     )
                     .child(
@@ -245,7 +297,9 @@ impl DoctorSection {
                             .outline()
                             .small()
                             .label("Show Report…")
-                            .on_click(cx.listener(|this, _, window, cx| this.show_report(window, cx))),
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.show_report(window, cx)),
+                            ),
                     )
                     .children(path.map(|path| {
                         let path = PathBuf::from(path);
@@ -269,13 +323,18 @@ impl DoctorSection {
                             })
                     })),
             )
-            .children(doctor::gaps(report).into_iter().enumerate().map(|(i, gap)| {
-                Label::new(gap)
-                    .id(("pipeline.doctor.gap", i))
-                    .selectable(true)
-                    .font_callout()
-                    .semantic_foreground(SemanticTone::Problem, cx)
-            }))
+            .children(
+                doctor::gaps(report)
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, gap)| {
+                        Label::new(gap)
+                            .id(("pipeline.doctor.gap", i))
+                            .selectable(true)
+                            .font_callout()
+                            .semantic_foreground(SemanticTone::Problem, cx)
+                    }),
+            )
     }
 }
 
@@ -300,7 +359,9 @@ impl Render for DoctorSection {
                 format!("The newest report could not be read: {err}")
             }
         });
-        let shown = doctor.report().map(|(report, path)| (report.clone(), path.map(str::to_owned)));
+        let shown = doctor
+            .report()
+            .map(|(report, path)| (report.clone(), path.map(str::to_owned)));
         let has_none = shown.is_none() && error.is_none() && doctor.last_loaded();
         let says_none = has_none && matches!(doctor.phase(), DoctorModelPhase::Idle);
         AccessibleSectionCard::new("pipeline.doctor", "Pipeline doctor")
@@ -355,7 +416,13 @@ fn icon_line(icon: IconName, tone: SemanticTone, text: Label, cx: &App) -> Div {
         .w_full()
         .items_start()
         .gap_1p5()
-        .child(Icon::new(icon).small().mt(px(2.)).flex_shrink_0().text_color(tone.foreground(cx)))
+        .child(
+            Icon::new(icon)
+                .small()
+                .mt(px(2.))
+                .flex_shrink_0()
+                .text_color(tone.foreground(cx)),
+        )
         .child(text.flex_1().min_w_0())
 }
 
@@ -364,7 +431,10 @@ const BUDGET_STEP: f64 = 0.25;
 /// The amount typed, with or without its "$". Nothing for text that is no amount.
 fn parse_budget(text: &str) -> Option<f64> {
     let text = text.trim().trim_start_matches('$').replace(',', "");
-    text.trim().parse::<f64>().ok().filter(|v| v.is_finite() && *v >= 0.)
+    text.trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|v| v.is_finite() && *v >= 0.)
 }
 
 /// The estimate and the budget: nothing is sent until Run Review.
@@ -376,7 +446,12 @@ pub struct DoctorConfirmSheet {
 }
 
 impl DoctorConfirmSheet {
-    fn new(doctor: Entity<DoctorModel>, plan: DoctorReply, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(
+        doctor: Entity<DoctorModel>,
+        plan: DoctorReply,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let amount = format!("{:.2}", doctor.read(cx).budget());
         let budget = cx.new(|cx| {
             let mut budget = InputState::new(window, cx).default_value(amount);
@@ -407,9 +482,12 @@ impl DoctorConfirmSheet {
             // What is no amount covers nothing, so the review cannot run on the budget of before.
             InputEvent::Change => {
                 let usd = parse_budget(&self.budget.read(cx).value()).unwrap_or(0.);
-                self.doctor.update(cx, |doctor, cx| doctor.set_budget(usd, cx));
+                self.doctor
+                    .update(cx, |doctor, cx| doctor.set_budget(usd, cx));
             }
-            InputEvent::Blur if parse_budget(&self.budget.read(cx).value()).is_some() => self.show_budget(window, cx),
+            InputEvent::Blur if parse_budget(&self.budget.read(cx).value()).is_some() => {
+                self.show_budget(window, cx)
+            }
             _ => {}
         }
     }
@@ -427,14 +505,18 @@ impl DoctorConfirmSheet {
             StepAction::Decrement => -BUDGET_STEP,
         };
         self.doctor.update(cx, |doctor, cx| {
-            doctor.set_budget((doctor.budget() + by).clamp(BUDGET_STEP, DoctorClient::MAX_BUDGET_USD), cx);
+            doctor.set_budget(
+                (doctor.budget() + by).clamp(BUDGET_STEP, DoctorClient::MAX_BUDGET_USD),
+                cx,
+            );
         });
         self.show_budget(window, cx);
     }
 
     fn show_budget(&self, window: &mut Window, cx: &mut Context<Self>) {
         let amount = format!("{:.2}", self.doctor.read(cx).budget());
-        self.budget.update(cx, |budget, cx| budget.set_value(amount, window, cx));
+        self.budget
+            .update(cx, |budget, cx| budget.set_value(amount, window, cx));
     }
 
     fn rows(&self) -> Vec<(String, String)> {
@@ -442,22 +524,42 @@ impl DoctorConfirmSheet {
         let mut rows = vec![("Run records read".to_owned(), plan.runs_read.to_string())];
         if plan.recovered_from_logs > 0 {
             let n = plan.recovered_from_logs;
-            rows.push(("Board reads from logs".to_owned(), format!("{n} the records left unnamed")));
+            rows.push((
+                "Board reads from logs".to_owned(),
+                format!("{n} the records left unnamed"),
+            ));
         }
-        rows.push(("Boards to judge".to_owned(), format!("{} tripped a signal", plan.boards_signaled)));
-        let seed = plan.seed.as_ref().map(|s| format!(" (seed {s})")).unwrap_or_default();
+        rows.push((
+            "Boards to judge".to_owned(),
+            format!("{} tripped a signal", plan.boards_signaled),
+        ));
+        let seed = plan
+            .seed
+            .as_ref()
+            .map(|s| format!(" (seed {s})"))
+            .unwrap_or_default();
         rows.push((
             "Drops to judge".to_owned(),
-            format!("{} sampled from {} drop classes{seed}", plan.drops_sampled, plan.strata.len()),
+            format!(
+                "{} sampled from {} drop classes{seed}",
+                plan.drops_sampled,
+                plan.strata.len()
+            ),
         ));
-        rows.extend(plan.requests.iter().map(|(part, size)| (format!("{} request", capitalized(part)), size.clone())));
+        rows.extend(
+            plan.requests
+                .iter()
+                .map(|(part, size)| (format!("{} request", capitalized(part)), size.clone())),
+        );
         rows
     }
 }
 
 fn capitalized(word: &str) -> String {
     let mut letters = word.chars();
-    letters.next().map_or_else(String::new, |first| first.to_uppercase().chain(letters).collect())
+    letters.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(letters).collect()
+    })
 }
 
 impl Sheet for DoctorConfirmSheet {
@@ -466,7 +568,8 @@ impl Sheet for DoctorConfirmSheet {
     }
 
     fn dismiss(&mut self, _: &mut Window, cx: &mut Context<Self>) -> bool {
-        self.doctor.update(cx, |doctor, cx| doctor.dismiss_confirmation(cx));
+        self.doctor
+            .update(cx, |doctor, cx| doctor.dismiss_confirmation(cx));
         true
     }
 
@@ -485,13 +588,19 @@ impl Render for DoctorConfirmSheet {
         let blocker = self.doctor.read(cx).run_blocker(&self.plan);
         let is_blocked = blocker.is_some() || !is_waiting;
         let nothing_to_ask = self.plan.nothing_to_ask();
-        let has_budget = !nothing_to_ask && doctor::suggested_budget(self.plan.worst_case_usd).is_some();
+        let has_budget =
+            !nothing_to_ask && doctor::suggested_budget(self.plan.worst_case_usd).is_some();
         let row = |label: String, value: Label| {
             h_flex()
                 .w_full()
                 .items_start()
                 .gap_4()
-                .child(Label::new(label).w(rems(10.)).flex_shrink_0().text_secondary(cx))
+                .child(
+                    Label::new(label)
+                        .w(rems(10.))
+                        .flex_shrink_0()
+                        .text_secondary(cx),
+                )
                 .child(value.flex_1().min_w_0())
         };
         let title = format!("Review the pipeline with {}?", self.plan.model);
@@ -562,7 +671,11 @@ const DROPS: usize = 1;
 
 impl DoctorReportSheet {
     pub fn new(report: DoctorReport, path: Option<PathBuf>) -> Self {
-        Self { report, path, shows_raw: [false; 2] }
+        Self {
+            report,
+            path,
+            shows_raw: [false; 2],
+        }
     }
 
     fn boards(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -597,7 +710,10 @@ impl DoctorReportSheet {
                         .semantic_foreground(SemanticTone::Problem, cx),
                 )
             })
-            .child(DoctorPatterns { id: "doctor.report.boardPatterns", patterns: report.boards.patterns.clone() })
+            .child(DoctorPatterns {
+                id: "doctor.report.boardPatterns",
+                patterns: report.boards.patterns.clone(),
+            })
             .children(self.raw(BOARDS, &report.boards, cx))
     }
 
@@ -638,7 +754,12 @@ impl DoctorReportSheet {
     }
 
     /// A reply that was paid for but could not be read, kept as received.
-    fn raw(&self, part: usize, of: &DoctorPart, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+    fn raw(
+        &self,
+        part: usize,
+        of: &DoctorPart,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
         let raw = of.raw_reply.clone()?;
         let is_open = self.shows_raw[part];
         let toggle = cx.listener(move |this, _, _, cx| {
@@ -653,14 +774,19 @@ impl DoctorReportSheet {
                 toggle,
             )
             .child(
-                div().id(("doctor.report.rawText", part)).w_full().max_h(px(200.)).overflow_y_scrollbar().child(
-                    Label::new(raw)
-                        .id(("doctor.report.rawLabel", part))
-                        .selectable(true)
-                        .font_caption()
-                        .monospaced(cx)
-                        .pr_3(),
-                ),
+                div()
+                    .id(("doctor.report.rawText", part))
+                    .w_full()
+                    .max_h(px(200.))
+                    .overflow_y_scrollbar()
+                    .child(
+                        Label::new(raw)
+                            .id(("doctor.report.rawLabel", part))
+                            .selectable(true)
+                            .font_caption()
+                            .monospaced(cx)
+                            .pr_3(),
+                    ),
             ),
         )
     }
@@ -668,7 +794,11 @@ impl DoctorReportSheet {
     fn logs(&self, cx: &App) -> impl IntoElement + use<> {
         let report = &self.report;
         let l = &report.logs;
-        let left_out = if l.left_out > 0 { format!(", {} left out past the cap", l.left_out) } else { String::new() };
+        let left_out = if l.left_out > 0 {
+            format!(", {} left out past the cap", l.left_out)
+        } else {
+            String::new()
+        };
         let mut lines = vec![(
             format!(
                 "{} run logs; {} trouble lines, {} distinct, {} sent{left_out}.",
@@ -679,33 +809,69 @@ impl DoctorReportSheet {
             ),
             false,
         )];
-        let counted = |n: i64, noun: &str, rest: &str| (n > 0).then(|| (format!("{} {rest}", count(n, noun)), false));
+        let counted = |n: i64, noun: &str, rest: &str| {
+            (n > 0).then(|| (format!("{} {rest}", count(n, noun)), false))
+        };
         let recovered = report.recovered_from_logs;
         lines.extend(counted(
             recovered,
             "board read",
-            &format!("the run records left unnamed {} read back from the logs.", were(recovered)),
+            &format!(
+                "the run records left unnamed {} read back from the logs.",
+                were(recovered)
+            ),
         ));
         lines.extend(counted(
             l.withheld,
             "trouble line",
-            &format!("{} withheld for an identifying word (not sent).", were(l.withheld)),
+            &format!(
+                "{} withheld for an identifying word (not sent).",
+                were(l.withheld)
+            ),
         ));
-        lines.extend(counted(l.too_long, "log line", &format!("{} too long to read.", were(l.too_long))));
+        lines.extend(counted(
+            l.too_long,
+            "log line",
+            &format!("{} too long to read.", were(l.too_long)),
+        ));
         if !l.unreadable.is_empty() {
-            lines.push((format!("Unreadable logs: {}", l.unreadable.join(", ")), true));
+            lines.push((
+                format!("Unreadable logs: {}", l.unreadable.join(", ")),
+                true,
+            ));
         }
         let tail_only = l.tail_only_for.len() as i64;
-        lines.extend(counted(tail_only, "log", &format!("{} read from their end only.", were(tail_only))));
+        lines.extend(counted(
+            tail_only,
+            "log",
+            &format!("{} read from their end only.", were(tail_only)),
+        ));
         if !report.run_problems.is_empty() {
-            lines.push((format!("Unreadable run records: {}", report.run_problems.join("; ")), true));
+            lines.push((
+                format!("Unreadable run records: {}", report.run_problems.join("; ")),
+                true,
+            ));
         }
-        v_flex().w_full().gap_1().child(heading("doctor.report.logs", "What was read", 2).font_headline()).children(
-            lines.into_iter().enumerate().map(|(i, (line, is_warning))| {
-                let text = Label::new(line).id(("doctor.report.log", i)).selectable(true).font_callout();
-                if is_warning { text.semantic_foreground(SemanticTone::Warning, cx) } else { text.text_secondary(cx) }
-            }),
-        )
+        v_flex()
+            .w_full()
+            .gap_1()
+            .child(heading("doctor.report.logs", "What was read", 2).font_headline())
+            .children(
+                lines
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, (line, is_warning))| {
+                        let text = Label::new(line)
+                            .id(("doctor.report.log", i))
+                            .selectable(true)
+                            .font_callout();
+                        if is_warning {
+                            text.semantic_foreground(SemanticTone::Warning, cx)
+                        } else {
+                            text.text_secondary(cx)
+                        }
+                    }),
+            )
     }
 }
 
@@ -722,7 +888,11 @@ impl Sheet for DoctorReportSheet {
 impl Render for DoctorReportSheet {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let report = &self.report;
-        let seed = report.seed.as_ref().map(|s| format!(" · seed {s}")).unwrap_or_default();
+        let seed = report
+            .seed
+            .as_ref()
+            .map(|s| format!(" · seed {s}"))
+            .unwrap_or_default();
         let subtitle = format!("{} · {}{seed}", local_date_time(report.at), report.model);
         let gaps = doctor::gaps(report);
         let open = self.path.clone().map(|path| {
@@ -735,13 +905,17 @@ impl Render for DoctorReportSheet {
         sheet
             .subtitle(subtitle)
             .dismiss_label("Done")
-            .when_some(open, |sheet, open| sheet.footer_leading(h_flex().child(open)))
+            .when_some(open, |sheet, open| {
+                sheet.footer_leading(h_flex().child(open))
+            })
             .child(
                 v_flex()
                     .w_full()
                     .gap(px(18.))
                     .children(gaps.into_iter().enumerate().map(|(i, gap)| {
-                        let text = Label::new(gap).id(("doctor.report.gap", i)).selectable(true);
+                        let text = Label::new(gap)
+                            .id(("doctor.report.gap", i))
+                            .selectable(true);
                         icon_line(IconName::OctagonAlert, SemanticTone::Problem, text, cx)
                     }))
                     .child(self.boards(cx))
@@ -752,7 +926,12 @@ impl Render for DoctorReportSheet {
 }
 
 fn finding_card(cx: &App) -> Div {
-    v_flex().w_full().gap_1().p(px(10.)).rounded(px(8.)).bg(cx.theme().muted.opacity(0.5))
+    v_flex()
+        .w_full()
+        .gap_1()
+        .p(px(10.))
+        .rounded(px(8.))
+        .bg(cx.theme().muted.opacity(0.5))
 }
 
 /// The first line of a finding: the verdict, what it is of, and a quiet note at the end.
@@ -784,7 +963,12 @@ fn finding_line(
         .child(name.min_w_0().font_medium())
         .children(company.map(|c| Label::new(c.to_owned()).min_w_0().text_secondary(cx)))
         .child(div().flex_1())
-        .children(note.map(|note| Label::new(note).flex_shrink_0().font_caption().text_secondary(cx)))
+        .children(note.map(|note| {
+            Label::new(note)
+                .flex_shrink_0()
+                .font_caption()
+                .text_secondary(cx)
+        }))
 }
 
 fn board_row(
@@ -797,28 +981,48 @@ fn board_row(
     finding_card(cx)
         .child(finding_line(
             doctor::board_verdict(&finding.verdict),
-            Label::new(finding.board.clone()).id(id("name")).selectable(true),
+            Label::new(finding.board.clone())
+                .id(id("name"))
+                .selectable(true),
             signal.and_then(|s| s.company.as_deref()),
             Some(format!("{} confidence", finding.confidence)),
             cx,
         ))
-        .children(
-            signal.map(|s| {
-                Label::new(signal_line(s)).id(id("signal")).selectable(true).font_caption().text_secondary(cx)
-            }),
+        .children(signal.map(|s| {
+            Label::new(signal_line(s))
+                .id(id("signal"))
+                .selectable(true)
+                .font_caption()
+                .text_secondary(cx)
+        }))
+        .child(
+            Label::new(finding.evidence.clone())
+                .id(id("evidence"))
+                .selectable(true),
         )
-        .child(Label::new(finding.evidence.clone()).id(id("evidence")).selectable(true))
         .when(!finding.next_step.is_empty(), |this| {
             this.child(
-                Label::new(format!("Next: {}", finding.next_step)).id(id("next")).selectable(true).font_callout(),
+                Label::new(format!("Next: {}", finding.next_step))
+                    .id(id("next"))
+                    .selectable(true)
+                    .font_callout(),
             )
         })
 }
 
 fn signal_line(s: &DoctorSignal) -> String {
     let signals: Vec<&str> = s.signals.iter().map(|name| doctor::signal(name)).collect();
-    let series: Vec<String> =
-        s.listed_series.iter().map(|n| if *n < 0 { "–".to_owned() } else { n.to_string() }).collect();
+    let series: Vec<String> = s
+        .listed_series
+        .iter()
+        .map(|n| {
+            if *n < 0 {
+                "–".to_owned()
+            } else {
+                n.to_string()
+            }
+        })
+        .collect();
     let mut parts = vec![signals.join(", ")];
     if !series.is_empty() {
         parts.push(format!("listed, oldest first: {}", series.join(" ")));
@@ -850,8 +1054,18 @@ fn drop_row(
             doctor::cause(&finding.cause).map(|cause| format!("Cause: {cause}")),
             cx,
         ))
-        .child(Label::new(finding.why.clone()).id(id("why")).selectable(true))
-        .child(Label::new(from).id(id("from")).selectable(true).font_caption().text_secondary(cx))
+        .child(
+            Label::new(finding.why.clone())
+                .id(id("why"))
+                .selectable(true),
+        )
+        .child(
+            Label::new(from)
+                .id(id("from"))
+                .selectable(true)
+                .font_caption()
+                .text_secondary(cx),
+        )
 }
 
 #[derive(IntoElement)]
@@ -869,17 +1083,30 @@ impl RenderOnce for DoctorPatterns {
         v_flex()
             .w_full()
             .gap_1p5()
-            .child(heading(self.id, "Patterns", 3).font_subheadline().font_semibold())
+            .child(
+                heading(self.id, "Patterns", 3)
+                    .font_subheadline()
+                    .font_semibold(),
+            )
             .children(self.patterns.iter().enumerate().map(|(i, p)| {
-                let text = |part: &str, words: String| Label::new(words).id(id(i, part)).selectable(true);
+                let text =
+                    |part: &str, words: String| Label::new(words).id(id(i, part)).selectable(true);
                 v_flex()
                     .w_full()
                     .gap(px(2.))
                     .child(text("title", p.title.clone()).font_medium())
-                    .when(!p.detail.is_empty(), |this| this.child(text("detail", p.detail.clone())))
-                    .when(!p.fix.is_empty(), |this| this.child(text("fix", format!("Fix: {}", p.fix)).font_callout()))
+                    .when(!p.detail.is_empty(), |this| {
+                        this.child(text("detail", p.detail.clone()))
+                    })
+                    .when(!p.fix.is_empty(), |this| {
+                        this.child(text("fix", format!("Fix: {}", p.fix)).font_callout())
+                    })
                     .when(!p.refs.is_empty(), |this| {
-                        this.child(text("refs", p.refs.join(", ")).font_caption().text_secondary(cx))
+                        this.child(
+                            text("refs", p.refs.join(", "))
+                                .font_caption()
+                                .text_secondary(cx),
+                        )
                     })
             }))
             .into_any_element()

@@ -58,13 +58,21 @@ impl DedupCluster {
     }
 
     pub fn preselected_value_key(&self) -> &str {
-        self.value_choices.iter().find(|c| c.preselected).map_or(&self.survivor, |c| &c.from_key)
+        self.value_choices
+            .iter()
+            .find(|c| c.preselected)
+            .map_or(&self.survivor, |c| &c.from_key)
     }
 
     pub fn plan(&self, allow_cross_kind: bool) -> DedupMergePlan {
         DedupMergePlan {
             survivor: self.survivor.clone(),
-            merged: self.keys.iter().filter(|k| **k != self.survivor).cloned().collect(),
+            merged: self
+                .keys
+                .iter()
+                .filter(|k| **k != self.survivor)
+                .cloned()
+                .collect(),
             value_from: self.preselected_value_key().to_owned(),
             allow_cross_kind,
         }
@@ -86,7 +94,12 @@ impl DedupMergePlan {
         value_from: impl Into<String>,
         allow_cross_kind: bool,
     ) -> Self {
-        Self { survivor: survivor.into(), merged, value_from: value_from.into(), allow_cross_kind }
+        Self {
+            survivor: survivor.into(),
+            merged,
+            value_from: value_from.into(),
+            allow_cross_kind,
+        }
     }
 }
 
@@ -111,11 +124,19 @@ pub fn offered(a: &Answer, settings: &Settings) -> bool {
 pub fn clusters(bank: &Bank, similar: &[SimilarPair]) -> Vec<DedupCluster> {
     let settings = &bank.settings;
     // In key order, as the bank holds them.
-    let rows: Vec<&Answer> = bank.answers.values().filter(|a| offered(a, settings)).collect();
+    let rows: Vec<&Answer> = bank
+        .answers
+        .values()
+        .filter(|a| offered(a, settings))
+        .collect();
     if rows.len() < 2 {
         return Vec::new();
     }
-    let at: HashMap<&str, usize> = rows.iter().enumerate().map(|(i, r)| (r.key.as_str(), i)).collect();
+    let at: HashMap<&str, usize> = rows
+        .iter()
+        .enumerate()
+        .map(|(i, r)| (r.key.as_str(), i))
+        .collect();
     let mut uf = UnionFind::new(rows.len());
 
     // Same intent or concept key, over a row's key and each wording.
@@ -153,8 +174,15 @@ pub fn clusters(bank: &Bank, similar: &[SimilarPair]) -> Vec<DedupCluster> {
     }
     let mut reasons: HashMap<usize, BTreeSet<String>> = HashMap::new();
     for (concept, members) in &buckets {
-        let what = if intents.contains(concept) { "intent" } else { "concept" };
-        reasons.entry(uf.find(members[0])).or_default().insert(format!("same {what}: {concept}"));
+        let what = if intents.contains(concept) {
+            "intent"
+        } else {
+            "concept"
+        };
+        reasons
+            .entry(uf.find(members[0]))
+            .or_default()
+            .insert(format!("same {what}: {concept}"));
     }
 
     let group_of: Vec<usize> = (0..rows.len()).map(|i| uf.find(i)).collect();
@@ -176,7 +204,11 @@ pub fn clusters(bank: &Bank, similar: &[SimilarPair]) -> Vec<DedupCluster> {
     for i in &order {
         let group = &groups[&group_of[*i]];
         if group.len() > 1 {
-            claims.claim(group, false, reasons.remove(&group_of[*i]).unwrap_or_default());
+            claims.claim(
+                group,
+                false,
+                reasons.remove(&group_of[*i]).unwrap_or_default(),
+            );
         }
     }
     for possible in [false, true] {
@@ -184,21 +216,45 @@ pub fn clusters(bank: &Bank, similar: &[SimilarPair]) -> Vec<DedupCluster> {
             claims.claim(&[*i], possible, BTreeSet::new());
         }
     }
-    let Claims { assigned, mut out, .. } = claims;
+    let Claims {
+        assigned, mut out, ..
+    } = claims;
 
     // The same answer under different questions, among rows nothing else groups.
     let mut by_value: BTreeMap<(&str, bool, String), Vec<&Answer>> = BTreeMap::new();
-    for r in rows.iter().zip(&assigned).filter(|(_, assigned)| !**assigned).map(|(r, _)| *r) {
-        let words = |v: &String| v.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+    for r in rows
+        .iter()
+        .zip(&assigned)
+        .filter(|(_, assigned)| !**assigned)
+        .map(|(r, _)| *r)
+    {
+        let words = |v: &String| {
+            v.split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .to_lowercase()
+        };
         let value = r.value.iter().map(words).collect::<Vec<_>>().join("\n");
         if value.encode_utf16().count() >= MIN_VALUE_CHARS {
-            by_value.entry((r.sensitivity.raw_value(), r.kind.is_choice(), value)).or_default().push(r);
+            by_value
+                .entry((r.sensitivity.raw_value(), r.kind.is_choice(), value))
+                .or_default()
+                .push(r);
         }
     }
     for same in by_value.values().filter(|same| same.len() > 1) {
-        out.push(cluster(same, vec!["same answer, different question".to_owned()], settings, false));
+        out.push(cluster(
+            same,
+            vec!["same answer, different question".to_owned()],
+            settings,
+            false,
+        ));
     }
-    out.sort_by(|l, r| r.default_selected.cmp(&l.default_selected).then_with(|| l.keys.cmp(&r.keys)));
+    out.sort_by(|l, r| {
+        r.default_selected
+            .cmp(&l.default_selected)
+            .then_with(|| l.keys.cmp(&r.keys))
+    });
     out
 }
 
@@ -215,11 +271,21 @@ fn edges(similar: &[SimilarPair], at: &HashMap<&str, usize>, rows: usize) -> Vec
     let mut seen = HashSet::new();
     let mut edges: Vec<Vec<Edge>> = (0..rows).map(|_| Vec::new()).collect();
     for p in similar.iter().filter(|p| p.cos.is_finite() && p.a != p.b) {
-        let (Some(&i), Some(&j)) = (at.get(p.a.as_str()), at.get(p.b.as_str())) else { continue };
+        let (Some(&i), Some(&j)) = (at.get(p.a.as_str()), at.get(p.b.as_str())) else {
+            continue;
+        };
         if seen.insert((i.min(j), i.max(j))) {
             let possible = p.tier.as_deref() == Some("possible");
-            edges[i].push(Edge { to: j, cos: p.cos, possible });
-            edges[j].push(Edge { to: i, cos: p.cos, possible });
+            edges[i].push(Edge {
+                to: j,
+                cos: p.cos,
+                possible,
+            });
+            edges[j].push(Edge {
+                to: i,
+                cos: p.cos,
+                possible,
+            });
         }
     }
     edges
@@ -260,26 +326,45 @@ impl Claims<'_> {
             reasons.insert(format!("similar wording {cos:.2}"));
         }
         let rows: Vec<&Answer> = members.iter().map(|m| self.rows[*m]).collect();
-        self.out.push(cluster(&rows, reasons.into_iter().collect(), self.settings, !possible));
+        self.out.push(cluster(
+            &rows,
+            reasons.into_iter().collect(),
+            self.settings,
+            !possible,
+        ));
     }
 }
 
 /// The survivor order: most used, then newest, then the smaller key.
 fn rank(l: &Answer, r: &Answer) -> Ordering {
-    r.uses.cmp(&l.uses).then_with(|| r.updated_at.cmp(&l.updated_at)).then_with(|| l.key.cmp(&r.key))
+    r.uses
+        .cmp(&l.uses)
+        .then_with(|| r.updated_at.cmp(&l.updated_at))
+        .then_with(|| l.key.cmp(&r.key))
 }
 
-fn cluster(rows: &[&Answer], reasons: Vec<String>, settings: &Settings, selected: bool) -> DedupCluster {
+fn cluster(
+    rows: &[&Answer],
+    reasons: Vec<String>,
+    settings: &Settings,
+    selected: bool,
+) -> DedupCluster {
     let mut ranked = rows.to_vec();
     ranked.sort_by(|l, r| rank(l, r));
     let survivor = ranked[0];
     let mut by_key = rows.to_vec();
     by_key.sort_by(|l, r| l.key.cmp(&r.key));
-    let others: Vec<Answer> = by_key.iter().filter(|a| a.key != survivor.key).map(|a| (*a).clone()).collect();
+    let others: Vec<Answer> = by_key
+        .iter()
+        .filter(|a| a.key != survivor.key)
+        .map(|a| (*a).clone())
+        .collect();
     // Newest value first; on a tie the survivor's, then the smaller key.
     let mut by_newest = by_key.clone();
     by_newest.sort_by(|l, r| {
-        r.updated_at.cmp(&l.updated_at).then_with(|| (l.key != survivor.key).cmp(&(r.key != survivor.key)))
+        r.updated_at
+            .cmp(&l.updated_at)
+            .then_with(|| (l.key != survivor.key).cmp(&(r.key != survivor.key)))
     });
     let mut seen = HashSet::new();
     let mut value_choices: Vec<DedupValueChoice> = Vec::new();
@@ -296,7 +381,9 @@ fn cluster(rows: &[&Answer], reasons: Vec<String>, settings: &Settings, selected
         value_choices,
         reasons,
         blocked: guard_reason(survivor, &others, settings, false),
-        cross_kind: rows.iter().any(|a| a.kind.is_choice() != survivor.kind.is_choice()),
+        cross_kind: rows
+            .iter()
+            .any(|a| a.kind.is_choice() != survivor.kind.is_choice()),
         default_selected: selected,
     }
 }
@@ -316,7 +403,10 @@ pub(crate) fn guard_reason(
 ) -> Option<String> {
     let mut all = std::iter::once(survivor).chain(others);
     if let Some(a) = all.clone().find(|a| a.sensitivity == Sensitivity::Secret) {
-        return Some(format!("“{}” looks like a secret; secrets are never merged.", a.key));
+        return Some(format!(
+            "“{}” looks like a secret; secrets are never merged.",
+            a.key
+        ));
     }
     if !settings.capture_self_id
         && let Some(a) = all.find(|a| a.sensitivity == Sensitivity::SelfID)
@@ -326,7 +416,10 @@ pub(crate) fn guard_reason(
             a.key
         ));
     }
-    if let Some(a) = others.iter().find(|a| a.sensitivity != survivor.sensitivity) {
+    if let Some(a) = others
+        .iter()
+        .find(|a| a.sensitivity != survivor.sensitivity)
+    {
         return Some(format!(
             "“{}” is {} but “{}” is {}.",
             a.key,
@@ -336,7 +429,9 @@ pub(crate) fn guard_reason(
         ));
     }
     if !allow_cross_kind
-        && let Some(a) = others.iter().find(|a| a.kind.is_choice() != survivor.kind.is_choice())
+        && let Some(a) = others
+            .iter()
+            .find(|a| a.kind.is_choice() != survivor.kind.is_choice())
     {
         return Some(format!(
             "“{}” is a {} answer and “{}” is {}: choice and text answers are not merged unless you allow it.",
@@ -346,11 +441,18 @@ pub(crate) fn guard_reason(
             survivor.kind.raw_value()
         ));
     }
-    let reclassified = |others: &[Answer]| classify(survivor, &merged_labels(survivor, others).0) != survivor.sensitivity;
+    let reclassified = |others: &[Answer]| {
+        classify(survivor, &merged_labels(survivor, others).0) != survivor.sensitivity
+    };
     if reclassified(others) {
-        let culprit = others.iter().find(|a| reclassified(std::slice::from_ref(a)));
+        let culprit = others
+            .iter()
+            .find(|a| reclassified(std::slice::from_ref(a)));
         let named = culprit.map_or("these rows".to_owned(), |a| format!("“{}”", a.key));
-        return Some(format!("Merging {named} into “{}” would change its sensitivity.", survivor.key));
+        return Some(format!(
+            "Merging {named} into “{}” would change its sensitivity.",
+            survivor.key
+        ));
     }
     None
 }
@@ -372,7 +474,11 @@ pub(crate) fn merged_labels(survivor: &Answer, others: &[Answer]) -> (Vec<String
         }
         order[i].1 |= must;
     }
-    let musts = order.iter().filter(|(_, must)| *must).count().min(MAX_LABELS);
+    let musts = order
+        .iter()
+        .filter(|(_, must)| *must)
+        .count()
+        .min(MAX_LABELS);
     let mut room = (musts, MAX_LABELS - musts);
     let labels: Vec<String> = order
         .iter()
@@ -391,10 +497,17 @@ pub(crate) fn merged_labels(survivor: &Answer, others: &[Answer]) -> (Vec<String
 // Merging
 
 /// The row a plan would produce, or why it cannot. Reads only.
-pub fn merged(bank: &Bank, plan: &DedupMergePlan, now: OffsetDateTime) -> Result<DedupMerged, BankError> {
+pub fn merged(
+    bank: &Bank,
+    plan: &DedupMergePlan,
+    now: OffsetDateTime,
+) -> Result<DedupMerged, BankError> {
     let refused = |why: String| BankError::new(why, None);
     if plan.merged.is_empty() {
-        return Err(refused(format!("Choose at least one row to merge into “{}”.", plan.survivor)));
+        return Err(refused(format!(
+            "Choose at least one row to merge into “{}”.",
+            plan.survivor
+        )));
     }
     let distinct: HashSet<&String> = plan.merged.iter().collect();
     if distinct.len() != plan.merged.len() || distinct.contains(&plan.survivor) {
@@ -404,22 +517,30 @@ pub fn merged(bank: &Bank, plan: &DedupMergePlan, now: OffsetDateTime) -> Result
         )));
     }
     let row = |key: &String| {
-        let gone = || refused(format!("“{key}” is no longer in the bank; nothing was merged."));
+        let gone = || {
+            refused(format!(
+                "“{key}” is no longer in the bank; nothing was merged."
+            ))
+        };
         bank.answers.get(key).cloned().ok_or_else(gone)
     };
     let survivor = row(&plan.survivor)?;
     let others = plan.merged.iter().map(row).collect::<Result<Vec<_>, _>>()?;
     let all = || std::iter::once(&survivor).chain(&others);
-    let source = all()
-        .find(|a| a.key == plan.value_from)
-        .ok_or_else(|| refused("The chosen answer must come from one of the merged rows.".to_owned()))?;
+    let source = all().find(|a| a.key == plan.value_from).ok_or_else(|| {
+        refused("The chosen answer must come from one of the merged rows.".to_owned())
+    })?;
     if let Some(why) = guard_reason(&survivor, &others, &bank.settings, plan.allow_cross_kind) {
         return Err(refused(why));
     }
 
     let (labels, dropped_labels) = merged_labels(&survivor, &others);
     let mut seen = HashSet::new();
-    let mut signatures: Vec<String> = all().flat_map(|a| &a.signatures).filter(|s| seen.insert(*s)).cloned().collect();
+    let mut signatures: Vec<String> = all()
+        .flat_map(|a| &a.signatures)
+        .filter(|s| seen.insert(*s))
+        .cloned()
+        .collect();
     let dropped_signatures = signatures.len().saturating_sub(MAX_SIGNATURES);
     signatures.truncate(MAX_SIGNATURES);
     let answer = Answer {
@@ -432,11 +553,19 @@ pub fn merged(bank: &Bank, plan: &DedupMergePlan, now: OffsetDateTime) -> Result
         updated_at: iso_now(now),
         ..survivor.clone()
     };
-    Ok(DedupMerged { answer, dropped_labels, dropped_signatures })
+    Ok(DedupMerged {
+        answer,
+        dropped_labels,
+        dropped_signatures,
+    })
 }
 
 /// Apply plans in order, all or nothing: on any refusal `bank` is left as it was.
-pub fn merge(bank: &mut Bank, plans: &[DedupMergePlan], now: OffsetDateTime) -> Result<(), BankError> {
+pub fn merge(
+    bank: &mut Bank,
+    plans: &[DedupMergePlan],
+    now: OffsetDateTime,
+) -> Result<(), BankError> {
     let mut work = bank.clone();
     for plan in plans {
         let merged = merged(&work, plan, now)?;
@@ -450,7 +579,9 @@ pub fn merge(bank: &mut Bank, plans: &[DedupMergePlan], now: OffsetDateTime) -> 
 }
 
 fn saturating_sum(counts: impl Iterator<Item = i64>) -> i64 {
-    counts.fold(0_i64, |total, n| total.saturating_add(n.max(0)).min(MAX_COUNT))
+    counts.fold(0_i64, |total, n| {
+        total.saturating_add(n.max(0)).min(MAX_COUNT)
+    })
 }
 
 // A new wording
@@ -458,13 +589,21 @@ fn saturating_sum(counts: impl Iterator<Item = i64>) -> i64 {
 /// `key`'s row with `label` added as another wording of the same question.
 ///
 /// Refusals are `EditError` (empty or duplicate wording) or `BankError`.
-pub fn adding_wording(label: &str, key: &str, bank: &Bank, now: OffsetDateTime) -> anyhow::Result<Answer> {
+pub fn adding_wording(
+    label: &str,
+    key: &str,
+    bank: &Bank,
+    now: OffsetDateTime,
+) -> anyhow::Result<Answer> {
     let refused = |why: String| anyhow::Error::from(BankError::new(why, None));
     let text = classifier::normalize_label(label);
     if text.encode_utf16().count() < 2 {
         return Err(EditError::EmptyQuestion.into());
     }
-    let a = bank.answers.get(key).ok_or_else(|| refused(format!("“{key}” is no longer in the bank.")))?;
+    let a = bank
+        .answers
+        .get(key)
+        .ok_or_else(|| refused(format!("“{key}” is no longer in the bank.")))?;
     if !offered(a, &bank.settings) {
         return Err(refused(format!(
             "“{key}” is a {} answer and cannot take new wordings here.",
@@ -478,7 +617,9 @@ pub fn adding_wording(label: &str, key: &str, bank: &Bank, now: OffsetDateTime) 
         return Err(EditError::Duplicate(text).into());
     }
     if a.labels.len() >= MAX_LABELS {
-        return Err(refused(format!("“{key}” already has {MAX_LABELS} wordings.")));
+        return Err(refused(format!(
+            "“{key}” already has {MAX_LABELS} wordings."
+        )));
     }
     let mut out = a.clone();
     out.labels.push(text);
@@ -497,7 +638,9 @@ struct UnionFind {
 
 impl UnionFind {
     fn new(count: usize) -> Self {
-        Self { parent: (0..count).collect() }
+        Self {
+            parent: (0..count).collect(),
+        }
     }
 
     fn find(&mut self, x: usize) -> usize {

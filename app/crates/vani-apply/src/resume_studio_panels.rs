@@ -17,9 +17,9 @@ use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable as _, InteractiveElement as _,
-    IntoElement, KeyDownEvent, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Window, div, px,
+    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable as _,
+    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
 };
 use time::OffsetDateTime;
 use time::macros::format_description;
@@ -37,12 +37,13 @@ use crate::accessibility_controls::{
 use crate::external;
 use crate::responsive_layout::{AdaptiveModalSheet, Sheet, SheetSize, wrap_layout};
 use crate::resume_phase_view::{
-    chip, group, help_tooltip, line, note, part_heading, plain_button, toned_line, toned_note, warning_line,
+    chip, group, help_tooltip, line, note, part_heading, plain_button, toned_line, toned_note,
+    warning_line,
 };
 use crate::resume_studio_editor::{
-    ResumeStudioEditor, ResumeStudioEditorComparison as Comparison, ResumeStudioEditorCoverageState as Coverage,
-    ResumeStudioEditorHandOff as HandOff, ResumeStudioEditorLoading as Loading,
-    ResumeStudioEditorRightPane as RightPane,
+    ResumeStudioEditor, ResumeStudioEditorComparison as Comparison,
+    ResumeStudioEditorCoverageState as Coverage, ResumeStudioEditorHandOff as HandOff,
+    ResumeStudioEditorLoading as Loading, ResumeStudioEditorRightPane as RightPane,
 };
 use crate::resume_studio_model::{ResumeStudioModel, ResumeStudioModelPhase as Phase};
 use crate::resume_studio_views::preview_banner;
@@ -94,8 +95,15 @@ impl ResumeRightPane {
             this.follow(cx);
             cx.notify();
         });
-        let mut this =
-            Self { editor, expanded: HashSet::new(), measured: None, pdf, html, open_problem: None, _editor: observed };
+        let mut this = Self {
+            editor,
+            expanded: HashSet::new(),
+            measured: None,
+            pdf,
+            html,
+            open_problem: None,
+            _editor: observed,
+        };
         this.follow(cx);
         this
     }
@@ -107,10 +115,12 @@ impl ResumeRightPane {
         let (pane, version) = (editor.right_pane(), editor.shown_version());
         let loaded = *editor.loading() != Loading::Loading;
         if let Some(html) = editor.html().cloned() {
-            self.html.update(cx, |view, cx| view.show(html.id, &html.page, cx));
+            self.html
+                .update(cx, |view, cx| view.show(html.id, &html.page, cx));
         } else if let Some(pdf) = editor.pdf().cloned() {
             let token = format!("v{}-{}", pdf.version, pdf.data.len());
-            self.pdf.update(cx, |view, cx| view.show(token, &pdf.data, cx));
+            self.pdf
+                .update(cx, |view, cx| view.show(token, &pdf.data, cx));
         }
         if pane != RightPane::Coverage {
             self.measured = None;
@@ -140,23 +150,31 @@ impl ResumeRightPane {
 
     fn picker(&self, cx: &App) -> impl IntoElement + use<> {
         let shown = self.editor.read(cx).right_pane();
-        let index = RightPane::ALL_CASES.iter().position(|p| *p == shown).unwrap_or(0);
+        let index = RightPane::ALL_CASES
+            .iter()
+            .position(|p| *p == shown)
+            .unwrap_or(0);
         let editor = self.editor.clone();
         let help = "The page as drawn, how well the version covers the posting's keywords, or the saved versions and \
                     what changed between them.";
         h_flex().w_full().justify_center().p_2().child(
-            div().id("studio.rightPane.help").tooltip(move |window, cx| help_tooltip(help, window, cx)).child(
-                TabBar::new("studio.rightPane")
-                    .segmented()
-                    .small()
-                    .selected_index(index)
-                    .children(RightPane::ALL_CASES.map(|p| Tab::new().label(p.raw_value()).px_4()))
-                    .on_click(move |ix, _, cx| {
-                        if let Some(pane) = RightPane::ALL_CASES.get(*ix) {
-                            editor.update(cx, |e, cx| e.set_right_pane(*pane, cx));
-                        }
-                    }),
-            ),
+            div()
+                .id("studio.rightPane.help")
+                .tooltip(move |window, cx| help_tooltip(help, window, cx))
+                .child(
+                    TabBar::new("studio.rightPane")
+                        .segmented()
+                        .small()
+                        .selected_index(index)
+                        .children(
+                            RightPane::ALL_CASES.map(|p| Tab::new().label(p.raw_value()).px_4()),
+                        )
+                        .on_click(move |ix, _, cx| {
+                            if let Some(pane) = RightPane::ALL_CASES.get(*ix) {
+                                editor.update(cx, |e, cx| e.set_right_pane(*pane, cx));
+                            }
+                        }),
+                ),
         )
     }
 
@@ -187,11 +205,13 @@ impl ResumeRightPane {
             .min_h_0()
             .bg(cx.theme().group_box)
             .children(preview_banner(&self.editor, cx))
-            .children(
-                self.open_problem
-                    .clone()
-                    .map(|m| div().w_full().px(px(10.)).pb(px(6.)).child(toned_note(m, SemanticTone::Warning, cx))),
-            )
+            .children(self.open_problem.clone().map(|m| {
+                div().w_full().px(px(10.)).pb(px(6.)).child(toned_note(
+                    m,
+                    SemanticTone::Warning,
+                    cx,
+                ))
+            }))
             .child(div().flex_1().min_h_0().w_full().child(shown))
             .into_any_element()
     }
@@ -227,7 +247,14 @@ impl Render for ResumeRightPane {
             .min_h_0()
             .child(self.picker(cx))
             .child(divider(cx))
-            .child(div().id("studio.pane.content").flex_1().min_h_0().w_full().child(content))
+            .child(
+                div()
+                    .id("studio.pane.content")
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(content),
+            )
     }
 }
 
@@ -240,7 +267,13 @@ fn scrolled(id: &'static str, content: gpui_kit::Div, cx: &App) -> AnyElement {
                 .id(SharedString::from(format!("{id}.scroll")))
                 .size_full()
                 .overflow_y_scrollbar()
-                .child(group(id).flex_shrink_0().p(px(14.)).pr(px(18.)).child(content.w_full().min_w_0().gap_3())),
+                .child(
+                    group(id)
+                        .flex_shrink_0()
+                        .p(px(14.))
+                        .pr(px(18.))
+                        .child(content.w_full().min_w_0().gap_3()),
+                ),
         )
         .into_any_element()
 }
@@ -259,13 +292,18 @@ impl ResumeRightPane {
                 group("studio.coverage.error")
                     .gap(px(6.))
                     .child(warning_line(message, cx))
-                    .child(note("No coverage is shown: a measurement that did not run is not a pass.", cx))
-                    .child(h_flex().child(plain_button("studio.coverage.retry", "Try again", "").on_click(on_editor(
-                        &self.editor,
-                        |e, cx| {
-                            drop(e.load_coverage(true, cx));
-                        },
-                    ))))
+                    .child(note(
+                        "No coverage is shown: a measurement that did not run is not a pass.",
+                        cx,
+                    ))
+                    .child(h_flex().child(
+                        plain_button("studio.coverage.retry", "Try again", "").on_click(on_editor(
+                            &self.editor,
+                            |e, cx| {
+                                drop(e.load_coverage(true, cx));
+                            },
+                        )),
+                    ))
             })),
             Coverage::Loaded(_) => match editor.coverage_view() {
                 Some(view) => self.covered(&view, cx),
@@ -275,9 +313,15 @@ impl ResumeRightPane {
     }
 
     fn covered(&self, v: &ResumeCoverageView, cx: &mut Context<Self>) -> gpui_kit::Div {
-        let refresh = AccessibleIconButton::new("studio.coverage.refresh", "Refresh coverage", IconName::RotateCw)
-            .help("Measure again.")
-            .on_click(on_editor(&self.editor, |e, cx| drop(e.load_coverage(true, cx))));
+        let refresh = AccessibleIconButton::new(
+            "studio.coverage.refresh",
+            "Refresh coverage",
+            IconName::RotateCw,
+        )
+        .help("Measure again.")
+        .on_click(on_editor(&self.editor, |e, cx| {
+            drop(e.load_coverage(true, cx))
+        }));
         let top = v_flex()
             .w_full()
             .gap_1()
@@ -287,18 +331,29 @@ impl ResumeRightPane {
                     .items_start()
                     .gap_2()
                     .child(
-                        heading("studio.coverage.headline", v.headline.clone(), 2).flex_1().min_w_0().font_headline(),
+                        heading("studio.coverage.headline", v.headline.clone(), 2)
+                            .flex_1()
+                            .min_w_0()
+                            .font_headline(),
                     )
                     .child(refresh),
             )
             .child(note(v.scope_line.clone(), cx))
             .child(note(v.source_line.clone(), cx))
-            .children(
-                v.notes.iter().map(|n| toned_line(IconName::Info, SemanticTone::Warning, n.clone(), cx).font_caption()),
-            );
+            .children(v.notes.iter().map(|n| {
+                toned_line(IconName::Info, SemanticTone::Warning, n.clone(), cx).font_caption()
+            }));
         let hits = (!v.hits.is_empty()).then(|| {
             let rows: Vec<_> = v.hits.iter().map(|hit| self.hit(hit, cx)).collect();
-            part("covered", IconName::CircleCheck, "Covered", Some(SemanticTone::Healthy), None, cx).children(rows)
+            part(
+                "covered",
+                IconName::CircleCheck,
+                "Covered",
+                Some(SemanticTone::Healthy),
+                None,
+                cx,
+            )
+            .children(rows)
         });
         let missed = [
             (
@@ -306,7 +361,9 @@ impl ResumeRightPane {
                 IconName::ArrowLeftRight,
                 "Missed, and a swap could fix it",
                 Some(SemanticTone::Warning),
-                Some("Your knowledge base has an eligible bullet that says these. Swap one in from the outline."),
+                Some(
+                    "Your knowledge base has an eligible bullet that says these. Swap one in from the outline.",
+                ),
                 &v.swappable,
             ),
             (
@@ -330,10 +387,19 @@ impl ResumeRightPane {
                 IconName::TriangleAlert,
                 "Chosen bullets no longer offered",
                 Some(SemanticTone::Warning),
-                Some("These cover nothing here (the knowledge base changed). Revalidate the version."),
+                Some(
+                    "These cover nothing here (the knowledge base changed). Revalidate the version.",
+                ),
                 &v.unresolved,
             ),
-            ("gapMissing", IconName::Flag, "Flagged missing by DevPrism", None, None, &v.gap_missing),
+            (
+                "gapMissing",
+                IconName::Flag,
+                "Flagged missing by DevPrism",
+                None,
+                None,
+                &v.gap_missing,
+            ),
         ];
         let missed: Vec<_> = missed
             .into_iter()
@@ -342,7 +408,12 @@ impl ResumeRightPane {
                 part(id, icon, title, tone, said, cx).child(term_chips(terms, cx))
             })
             .collect();
-        v_flex().child(top).children(hits).children(missed).child(divider(cx)).child(self.hand_off(cx))
+        v_flex()
+            .child(top)
+            .children(hits)
+            .children(missed)
+            .child(divider(cx))
+            .child(self.hand_off(cx))
     }
 
     fn hit(&self, hit: &ResumeCoverageHitRow, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -354,7 +425,12 @@ impl ResumeRightPane {
             cx.notify();
         });
         let bullets = i64::try_from(hit.bullets.len()).unwrap_or(i64::MAX);
-        let title = format!("{} · {} bullet{}", hit.term, hit.count, if hit.count == 1 { "" } else { "s" });
+        let title = format!(
+            "{} · {} bullet{}",
+            hit.term,
+            hit.count,
+            if hit.count == 1 { "" } else { "s" }
+        );
         Disclosure::new(
             SharedString::from(format!("studio.coverage.hit.{}", hit.term)),
             title,
@@ -364,12 +440,16 @@ impl ResumeRightPane {
         .children(hit.bullets.iter().map(|b| {
             let id = b.id.clone();
             let text = b.text.clone();
-            let text = text.unwrap_or_else(|| format!("{} (no longer offered by your knowledge base)", b.id));
+            let text = text
+                .unwrap_or_else(|| format!("{} (no longer offered by your knowledge base)", b.id));
             let hover = cx.theme().muted;
             let help = "Show this bullet in the outline.";
             // A button whose text wraps, which the stock one does not.
             div()
-                .id(SharedString::from(format!("studio.coverage.bullet.{}.{}", hit.term, b.id)))
+                .id(SharedString::from(format!(
+                    "studio.coverage.bullet.{}.{}",
+                    hit.term, b.id
+                )))
                 .test_support()
                 .role(gpui_kit::Role::Button)
                 .aria_label(SharedString::from(text.clone()))
@@ -385,10 +465,15 @@ impl ResumeRightPane {
                 .font_callout()
                 .tooltip(move |window, cx| help_tooltip(help, window, cx))
                 .child(Label::new(text).min_w_0())
-                .on_click(on_editor(&self.editor, move |e, cx| e.select_bullet(&id, cx)))
+                .on_click(on_editor(&self.editor, move |e, cx| {
+                    e.select_bullet(&id, cx)
+                }))
         }))
         .when(hit.count > bullets, |this| {
-            this.child(div().pl_2().child(note(format!("and {} more bullets", hit.count - bullets), cx)))
+            this.child(div().pl_2().child(note(
+                format!("and {} more bullets", hit.count - bullets),
+                cx,
+            )))
         })
     }
 
@@ -396,7 +481,8 @@ impl ResumeRightPane {
     fn hand_off(&self, cx: &App) -> impl IntoElement + use<> {
         let editor = self.editor.read(cx);
         let dismiss = |id: &'static str, label: &'static str| {
-            plain_button(id, label, "").on_click(on_editor(&self.editor, |e, cx| e.dismiss_hand_off(cx)))
+            plain_button(id, label, "")
+                .on_click(on_editor(&self.editor, |e, cx| e.dismiss_hand_off(cx)))
         };
         let block = v_flex().w_full().gap_2();
         match editor.hand_off() {
@@ -488,7 +574,11 @@ fn part(
 }
 
 fn term_chips(terms: &[String], cx: &App) -> gpui_kit::Div {
-    wrap_layout(6.).children(terms.iter().map(|t| chip(t.clone(), SemanticTone::Neutral, cx)))
+    wrap_layout(6.).children(
+        terms
+            .iter()
+            .map(|t| chip(t.clone(), SemanticTone::Neutral, cx)),
+    )
 }
 
 // MARK: - Versions
@@ -506,7 +596,9 @@ impl ResumeRightPane {
     fn versions(&self, cx: &App) -> gpui_kit::Div {
         let editor = self.editor.read(cx);
         let dismiss = |id: &'static str, label: &'static str| {
-            quiet_button(id, label).on_click(on_editor(&self.editor, |e, cx| e.dismiss_versions_message(cx)))
+            quiet_button(id, label).on_click(on_editor(&self.editor, |e, cx| {
+                e.dismiss_versions_message(cx)
+            }))
         };
         let rows = editor.version_rows();
         v_flex()
@@ -516,27 +608,46 @@ impl ResumeRightPane {
                         .w_full()
                         .items_start()
                         .gap_2()
-                        .child(line(IconName::CircleCheck, SemanticTone::Healthy, said.to_owned(), cx).flex_1())
+                        .child(
+                            line(
+                                IconName::CircleCheck,
+                                SemanticTone::Healthy,
+                                said.to_owned(),
+                                cx,
+                            )
+                            .flex_1(),
+                        )
                         .child(dismiss("studio.versions.ok", "OK")),
                 )
             }))
-            .children(editor.versions_failure().and_then(failure_words).map(|message| {
-                group("studio.versions.error").child(
-                    h_flex()
-                        .w_full()
-                        .items_start()
-                        .gap_2()
-                        .child(warning_line(message, cx).flex_1())
-                        .child(dismiss("studio.versions.dismiss", "Dismiss")),
-                )
-            }))
+            .children(
+                editor
+                    .versions_failure()
+                    .and_then(failure_words)
+                    .map(|message| {
+                        group("studio.versions.error").child(
+                            h_flex()
+                                .w_full()
+                                .items_start()
+                                .gap_2()
+                                .child(warning_line(message, cx).flex_1())
+                                .child(dismiss("studio.versions.dismiss", "Dismiss")),
+                        )
+                    }),
+            )
             .when(rows.is_empty(), |this| {
                 let said = if *editor.loading() == Loading::Loading {
                     "Loading…"
                 } else {
                     "No saved version yet. Fit a draft, or build one from the Jobs tab."
                 };
-                this.child(Label::new(said).id("studio.versions.none").min_w_0().font_callout().text_secondary(cx))
+                this.child(
+                    Label::new(said)
+                        .id("studio.versions.none")
+                        .min_w_0()
+                        .font_callout()
+                        .text_secondary(cx),
+                )
             })
             .children(rows.iter().map(|row| self.version(row, cx)))
             .children(self.comparison(cx))
@@ -557,13 +668,22 @@ impl ResumeRightPane {
             .flex_wrap()
             .gap(px(6.))
             .child(
-                Label::new(row.title.clone()).min_w_0().font_subheadline().font_weight(gpui_kit::FontWeight::SEMIBOLD),
+                Label::new(row.title.clone())
+                    .min_w_0()
+                    .font_subheadline()
+                    .font_weight(gpui_kit::FontWeight::SEMIBOLD),
             )
             .children(row.badges.iter().map(|badge| {
-                let tone = if badge == "current" { SemanticTone::Info } else { SemanticTone::Healthy };
+                let tone = if badge == "current" {
+                    SemanticTone::Info
+                } else {
+                    SemanticTone::Healthy
+                };
                 chip(badge.clone(), tone, cx)
             }))
-            .when(is_shown, |this| this.child(chip("shown", SemanticTone::Neutral, cx)))
+            .when(is_shown, |this| {
+                this.child(chip("shown", SemanticTone::Neutral, cx))
+            })
             .child(div().flex_1())
             .child(note(created_text(row.created), cx).flex_shrink_0());
         let instruction = row.instruction.as_ref().map(|said| {
@@ -585,7 +705,10 @@ impl ResumeRightPane {
                 )
         });
         let compare_help = if has_parent {
-            format!("What this version changed against v{}, the one it was made from.", row.parent)
+            format!(
+                "What this version changed against v{}, the one it was made from.",
+                row.parent
+            )
         } else {
             "This version was not made from another one.".to_owned()
         };
@@ -634,7 +757,9 @@ impl ResumeRightPane {
             .gap_1()
             .card_style_with(10., 8., cx)
             .child(title)
-            .when(row.parent >= 1, |this| this.child(note(format!("made from v{}", row.parent), cx)))
+            .when(row.parent >= 1, |this| {
+                this.child(note(format!("made from v{}", row.parent), cx))
+            })
             .children(row.kept.clone().map(|kept| note(kept, cx)))
             .children(instruction)
             // The buttons' own inset, so their words stand under the lines above.
@@ -644,15 +769,19 @@ impl ResumeRightPane {
     fn comparison(&self, cx: &App) -> Option<AnyElement> {
         let editor = self.editor.read(cx);
         Some(match editor.comparison()? {
-            Comparison::Loading { from, to } => {
-                InlineLoadingStatus::new("studio.compare.loading", &format!("Comparing v{from} with v{to}…"))
-                    .into_any_element()
-            }
+            Comparison::Loading { from, to } => InlineLoadingStatus::new(
+                "studio.compare.loading",
+                &format!("Comparing v{from} with v{to}…"),
+            )
+            .into_any_element(),
             Comparison::Failed { from, to, failure } => {
                 let message = failure_words(failure)?;
                 group("studio.compare.error")
                     .gap_1()
-                    .child(warning_line(format!("v{from} and v{to} could not be compared: {message}"), cx))
+                    .child(warning_line(
+                        format!("v{from} and v{to} could not be compared: {message}"),
+                        cx,
+                    ))
                     .child(
                         h_flex().child(
                             plain_button("studio.compare.close", "Close", "")
@@ -668,13 +797,18 @@ impl ResumeRightPane {
     fn diff(&self, view: &ResumeDiffView, cx: &App) -> impl IntoElement + use<> {
         let text = |s: &str| Label::new(s.to_owned()).min_w_0().font_callout();
         let part = |id: &'static str, icon, title: &'static str, tone| {
-            v_flex().w_full().gap_1().child(part_heading(id, icon, title, tone, cx))
+            v_flex()
+                .w_full()
+                .gap_1()
+                .child(part_heading(id, icon, title, tone, cx))
         };
         let bullets = |id, icon, title, tone, list: &[ResumeDiffBullet]| {
             (!list.is_empty()).then(|| {
                 part(id, icon, title, Some(tone)).children(list.iter().map(|b| {
                     let gone = || format!("{} (not offered by your knowledge base now)", b.id);
-                    v_flex().child(text(&b.text.clone().unwrap_or_else(gone))).child(note(b.place.clone(), cx))
+                    v_flex()
+                        .child(text(&b.text.clone().unwrap_or_else(gone)))
+                        .child(note(b.place.clone(), cx))
                 }))
             })
         };
@@ -685,7 +819,12 @@ impl ResumeRightPane {
                 h_flex()
                     .w_full()
                     .gap_2()
-                    .child(heading("studio.compare.title", view.title.clone(), 2).flex_1().min_w_0().font_headline())
+                    .child(
+                        heading("studio.compare.title", view.title.clone(), 2)
+                            .flex_1()
+                            .min_w_0()
+                            .font_headline(),
+                    )
                     .child(
                         quiet_button("studio.compare.close", "Close")
                             .on_click(on_editor(&self.editor, |e, cx| e.clear_comparison(cx))),
@@ -709,28 +848,55 @@ impl ResumeRightPane {
                 &view.removed,
             ))
             .when(!view.moved.is_empty(), |this| {
-                let moved = part("studio.compare.moved", IconName::ArrowUpDown, "Moved", Some(SemanticTone::Warning));
-                this.child(moved.children(
-                    view.moved.iter().map(|m| {
-                        v_flex().child(text(m.text.as_ref().unwrap_or(&m.id))).child(note(m.change.clone(), cx))
-                    }),
-                ))
+                let moved = part(
+                    "studio.compare.moved",
+                    IconName::ArrowUpDown,
+                    "Moved",
+                    Some(SemanticTone::Warning),
+                );
+                this.child(moved.children(view.moved.iter().map(|m| {
+                    v_flex()
+                        .child(text(m.text.as_ref().unwrap_or(&m.id)))
+                        .child(note(m.change.clone(), cx))
+                })))
             })
             .when(!view.overrides.is_empty(), |this| {
-                let part = part("studio.compare.overrides", IconName::SlidersHorizontal, "Overrides", None);
+                let part = part(
+                    "studio.compare.overrides",
+                    IconName::SlidersHorizontal,
+                    "Overrides",
+                    None,
+                );
                 this.child(part.children(view.overrides.iter().map(|o| text(o))))
             })
             .children(view.section_order.as_ref().map(|order| {
-                part("studio.compare.order", IconName::ListOrdered, "Section order", None).child(text(order))
-            }))
-            .when(!view.keywords_added.is_empty() || !view.keywords_removed.is_empty(), |this| {
-                let added = view.keywords_added.iter().map(|k| (format!("+ {k}"), SemanticTone::Healthy));
-                let removed = view.keywords_removed.iter().map(|k| (format!("− {k}"), SemanticTone::Problem));
-                this.child(
-                    part("studio.compare.keywords", IconName::Tag, "Keywords", None)
-                        .child(wrap_layout(6.).children(added.chain(removed).map(|(k, tone)| chip(k, tone, cx)))),
+                part(
+                    "studio.compare.order",
+                    IconName::ListOrdered,
+                    "Section order",
+                    None,
                 )
-            })
+                .child(text(order))
+            }))
+            .when(
+                !view.keywords_added.is_empty() || !view.keywords_removed.is_empty(),
+                |this| {
+                    let added = view
+                        .keywords_added
+                        .iter()
+                        .map(|k| (format!("+ {k}"), SemanticTone::Healthy));
+                    let removed = view
+                        .keywords_removed
+                        .iter()
+                        .map(|k| (format!("− {k}"), SemanticTone::Problem));
+                    this.child(
+                        part("studio.compare.keywords", IconName::Tag, "Keywords", None).child(
+                            wrap_layout(6.)
+                                .children(added.chain(removed).map(|(k, tone)| chip(k, tone, cx))),
+                        ),
+                    )
+                },
+            )
     }
 }
 
@@ -753,17 +919,28 @@ pub struct RedraftSheet {
 const ENTER_REPEAT_GAP: Duration = Duration::from_millis(600);
 
 impl RedraftSheet {
-    pub fn new(editor: Entity<ResumeStudioEditor>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        editor: Entity<ResumeStudioEditor>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let written = editor.read(cx).redraft_form().instruction.clone();
         let instruction = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("One line, e.g. lead with the serving work").default_value(written)
+            InputState::new(window, cx)
+                .placeholder("One line, e.g. lead with the serving work")
+                .default_value(written)
         });
-        let typed = cx.subscribe(&instruction, |this: &mut Self, input, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::Change) {
-                let text = input.read(cx).value().to_string();
-                this.editor.update(cx, |e, cx| e.set_redraft_form(|form| form.instruction = text, cx));
-            }
-        });
+        let typed = cx.subscribe(
+            &instruction,
+            |this: &mut Self, input, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    let text = input.read(cx).value().to_string();
+                    this.editor.update(cx, |e, cx| {
+                        e.set_redraft_form(|form| form.instruction = text, cx)
+                    });
+                }
+            },
+        );
         let resume = editor.read(cx).resume().clone();
         let kept = vec![
             typed,
@@ -776,35 +953,60 @@ impl RedraftSheet {
                 cx.notify();
             }),
         ];
-        Self { editor, instruction, focus: cx.focus_handle(), is_confirming: false, last_enter: None, _kept: kept }
+        Self {
+            editor,
+            instruction,
+            focus: cx.focus_handle(),
+            is_confirming: false,
+            last_enter: None,
+            _kept: kept,
+        }
     }
 
     /// Enter works at once: from the instruction, or from the sheet while it shows the cost.
     pub fn take_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let focus = if self.is_confirming { self.focus.clone() } else { self.instruction.focus_handle(cx) };
+        let focus = if self.is_confirming {
+            self.focus.clone()
+        } else {
+            self.instruction.focus_handle(cx)
+        };
         window.defer(cx, move |window, cx| window.focus(&focus, cx));
     }
 
     fn confirming(&self, cx: &App) -> bool {
         let editor = self.editor.read(cx);
-        editor.resume().read(cx).confirming_in_studio(editor.key()).is_some()
+        editor
+            .resume()
+            .read(cx)
+            .confirming_in_studio(editor.key())
+            .is_some()
     }
 
     /// Enter: the button that is highlighted, when it may be pressed.
     fn press_primary(&mut self, cx: &mut Context<Self>) {
         let now = cx.background_executor().now();
-        if self.last_enter.replace(now).is_some_and(|at| now.saturating_duration_since(at) < ENTER_REPEAT_GAP) {
+        if self
+            .last_enter
+            .replace(now)
+            .is_some_and(|at| now.saturating_duration_since(at) < ENTER_REPEAT_GAP)
+        {
             return;
         }
         let resume = self.resume(cx);
         if self.confirming(cx) {
             let model = resume.read(cx);
-            let can =
-                model.confirming().is_some_and(|(_, dry)| words::confirmation(dry, model.active_redraft()).can_confirm);
+            let can = model.confirming().is_some_and(|(_, dry)| {
+                words::confirmation(dry, model.active_redraft()).can_confirm
+            });
             if can {
                 resume.update(cx, |m, cx| m.confirm(cx));
             }
-        } else if self.editor.read(cx).redraft_ask_blocked_reason(cx).is_none() {
+        } else if self
+            .editor
+            .read(cx)
+            .redraft_ask_blocked_reason(cx)
+            .is_none()
+        {
             self.editor.update(cx, |e, cx| e.ask_redraft_cost(cx));
         }
     }
@@ -832,9 +1034,9 @@ impl RedraftSheet {
             .primary()
             .label("Estimate cost…")
             .disabled(blocked.is_some())
-            .tooltip(
-                blocked.unwrap_or_else(|| "Ask Vani what the redraft would cost at most. Nothing is spent yet.".into()),
-            )
+            .tooltip(blocked.unwrap_or_else(|| {
+                "Ask Vani what the redraft would cost at most. Nothing is spent yet.".into()
+            }))
             .on_click(on_editor(&self.editor, |e, cx| e.ask_redraft_cost(cx)));
         let about = format!(
             "{} picks the bullets again, starting from this version as saved. The cost is shown next; nothing is spent \
@@ -848,10 +1050,18 @@ impl RedraftSheet {
         };
         AdaptiveModalSheet::new("redraft", title, self, cx)
             .when_some(name, AdaptiveModalSheet::subtitle)
-            .header_accessory(Label::new(about).min_w_0().font_callout().text_secondary(cx))
+            .header_accessory(
+                Label::new(about)
+                    .min_w_0()
+                    .font_callout()
+                    .text_secondary(cx),
+            )
             .dismiss_id("redraft.cancel")
             .when(is_estimating, |this| {
-                this.footer_leading(InlineLoadingStatus::new("redraft.asking", "Asking Vani what this would cost…"))
+                this.footer_leading(InlineLoadingStatus::new(
+                    "redraft.asking",
+                    "Asking Vani what this would cost…",
+                ))
             })
             .primary_action(ask)
             .when_some(refusal, |this, text| {
@@ -861,17 +1071,26 @@ impl RedraftSheet {
                     group("redraft.refusal")
                         .gap_1()
                         .child(warning_line(text.message, cx))
-                        .children(text.cost_note.map(|cost| Label::new(cost).min_w_0().font_caption()))
+                        .children(
+                            text.cost_note
+                                .map(|cost| Label::new(cost).min_w_0().font_caption()),
+                        )
                         .child(h_flex().child(dismiss)),
                 )
             })
             .when_some(targets, |this, targets| {
-                this.child(self.scope_picker(&targets, cx)).child(self.locks(&targets, cx))
+                this.child(self.scope_picker(&targets, cx))
+                    .child(self.locks(&targets, cx))
             })
             .child(self.instruction(cx))
             .children(problems.into_iter().enumerate().map(|(ix, problem)| {
                 group(("redraft.problem", ix))
-                    .child(toned_line(IconName::CircleAlert, SemanticTone::Problem, problem, cx))
+                    .child(toned_line(
+                        IconName::CircleAlert,
+                        SemanticTone::Problem,
+                        problem,
+                        cx,
+                    ))
                     .font_caption()
             }))
             .into_any_element()
@@ -881,13 +1100,22 @@ impl RedraftSheet {
         let mut choices = vec![("The whole page".to_owned(), Scope::Whole)];
         for section in &targets.sections {
             let title = &section.title;
-            choices.push((format!("Only the section “{title}”"), Scope::Section(title.clone())));
+            choices.push((
+                format!("Only the section “{title}”"),
+                Scope::Section(title.clone()),
+            ));
             choices.extend(section.entries.iter().map(|entry| {
-                (format!("Only the entry “{}” (in {title})", entry.title), Scope::Entry(entry.id.clone()))
+                (
+                    format!("Only the entry “{}” (in {title})", entry.title),
+                    Scope::Entry(entry.id.clone()),
+                )
             }));
         }
         let scope = self.editor.read(cx).redraft_form().scope.clone();
-        let chosen = choices.iter().find(|(_, s)| *s == scope).map_or_else(String::new, |(label, _)| label.clone());
+        let chosen = choices
+            .iter()
+            .find(|(_, s)| *s == scope)
+            .map_or_else(String::new, |(label, _)| label.clone());
         let editor = self.editor.clone();
         v_flex()
             .w_full()
@@ -901,23 +1129,35 @@ impl RedraftSheet {
                     .label(chosen)
                     .max_w_full()
                     .dropdown_menu(move |menu, _, _| {
-                        choices.iter().fold(menu.scrollable(true).max_h(px(280.)), |menu, (label, choice)| {
-                            let (editor, choice) = (editor.clone(), choice.clone());
-                            let item = PopupMenuItem::new(label.clone()).checked(choice == scope);
-                            menu.item(item.on_click(move |_, _, cx| {
-                                let choice = choice.clone();
-                                editor.update(cx, |e, cx| e.set_redraft_form(|form| form.scope = choice, cx));
-                            }))
-                        })
+                        choices.iter().fold(
+                            menu.scrollable(true).max_h(px(280.)),
+                            |menu, (label, choice)| {
+                                let (editor, choice) = (editor.clone(), choice.clone());
+                                let item =
+                                    PopupMenuItem::new(label.clone()).checked(choice == scope);
+                                menu.item(item.on_click(move |_, _, cx| {
+                                    let choice = choice.clone();
+                                    editor.update(cx, |e, cx| {
+                                        e.set_redraft_form(|form| form.scope = choice, cx)
+                                    });
+                                }))
+                            },
+                        )
                     }),
             )
-            .child(note("The rest of the page stays exactly as it is in this version.", cx))
+            .child(note(
+                "The rest of the page stays exactly as it is in this version.",
+                cx,
+            ))
     }
 
     fn locks(&self, targets: &ResumeRedraftTargets, cx: &App) -> impl IntoElement + use<> {
         let form = self.editor.read(cx).redraft_form();
-        v_flex().w_full().gap_1().child(small_heading("redraft.locks.title", "Keep as it is")).children(
-            targets.sections.iter().map(|section| {
+        v_flex()
+            .w_full()
+            .gap_1()
+            .child(small_heading("redraft.locks.title", "Keep as it is"))
+            .children(targets.sections.iter().map(|section| {
                 let title = section.title.clone();
                 let lockable = form.is_lockable(&title, targets);
                 let help = if lockable {
@@ -946,16 +1186,20 @@ impl RedraftSheet {
                             );
                         });
                     })
-            }),
-        )
+            }))
     }
 
     fn instruction(&self, cx: &App) -> impl IntoElement + use<> {
         let text = &self.editor.read(cx).redraft_form().instruction;
         let is_long = versions::instruction_count(text) > versions::MAX_INSTRUCTION;
-        let counter = Label::new(versions::counter(text)).id("redraft.counter").font_caption();
-        let counter =
-            if is_long { counter.semantic_foreground(SemanticTone::Problem, cx) } else { counter.text_secondary(cx) };
+        let counter = Label::new(versions::counter(text))
+            .id("redraft.counter")
+            .font_caption();
+        let counter = if is_long {
+            counter.semantic_foreground(SemanticTone::Problem, cx)
+        } else {
+            counter.text_secondary(cx)
+        };
         let about = format!(
             "Sent to {} with the posting and saved with the version, never printed on the page. Leave out your name, \
              email address, phone number and address: Vani refuses an email address or a phone number.",
@@ -969,7 +1213,10 @@ impl RedraftSheet {
                     .field_identifier("redraft.instruction")
                     .trailing_label(counter),
             )
-            .children(versions::instruction_problem(text).map(|p| toned_note(p, SemanticTone::Problem, cx)))
+            .children(
+                versions::instruction_problem(text)
+                    .map(|p| toned_note(p, SemanticTone::Problem, cx)),
+            )
             .child(note(about, cx))
     }
 
@@ -989,12 +1236,15 @@ impl RedraftSheet {
             words::display_model(dry.model.as_deref())
         );
         let subtitle = editor.job(cx).map(|job| {
-            let parts: Vec<&str> = [&*job.title, &*job.company].into_iter().filter(|s| !s.is_empty()).collect();
+            let parts: Vec<&str> = [&*job.title, &*job.company]
+                .into_iter()
+                .filter(|s| !s.is_empty())
+                .collect();
             parts.join(" · ")
         });
         let act = |f: fn(&mut ResumeStudioModel, &mut Context<ResumeStudioModel>)| {
             let resume = resume.clone();
-            move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut App| resume.update(cx, |m, cx| f(m, cx))
+            move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut App| resume.update(cx, f)
         };
         let buttons = h_flex()
             .gap_2()
@@ -1015,7 +1265,11 @@ impl RedraftSheet {
                     .on_click(act(|m, cx| m.confirm(cx))),
             );
         let quiet = |text: String| Label::new(text).min_w_0().font_callout().text_secondary(cx);
-        let title = if is_redraft { "Redraft this resume" } else { "Build a tailored resume" };
+        let title = if is_redraft {
+            "Redraft this resume"
+        } else {
+            "Build a tailored resume"
+        };
         let source = said.price_source.clone().unwrap_or_default();
         Some(
             AdaptiveModalSheet::new("resume.sheet", title, self, cx)
@@ -1051,7 +1305,9 @@ impl RedraftSheet {
 }
 
 fn small_heading(id: &'static str, title: &'static str) -> impl IntoElement {
-    heading(id, title, 2).font_subheadline().font_weight(gpui_kit::FontWeight::SEMIBOLD)
+    heading(id, title, 2)
+        .font_subheadline()
+        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
 }
 
 impl Sheet for RedraftSheet {

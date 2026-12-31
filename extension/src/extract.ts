@@ -378,7 +378,7 @@ export interface ScanOptions {
    */
   shadowHosts?: (root: ParentNode) => readonly Element[] | undefined;
   /** Optional callback receiving shadow hosts discovered under `root` during a cold walk. */
-  onShadowHosts?: (root: ParentNode, hosts: readonly Element[]) => void;
+  onShadowHosts?: (root: ParentNode, hosts: readonly Element[], latent: readonly Element[]) => void;
 }
 
 /**
@@ -956,7 +956,7 @@ interface Walk {
   capped: boolean;
   t0: number;
   shadowHosts?: (root: ParentNode) => readonly Element[] | undefined;
-  onShadowHosts?: (root: ParentNode, hosts: readonly Element[]) => void;
+  onShadowHosts?: (root: ParentNode, hosts: readonly Element[], latent: readonly Element[]) => void;
 }
 
 function frameDoc(el: Element): Document | null {
@@ -987,15 +987,20 @@ function timeBudgetExpired(w: Walk): boolean {
 /**
  * Discover elements with an open `shadowRoot` strictly inside `root`, in document order,
  * without allocating `querySelectorAll("*")` or running CSS selectors per node.
+ * `latent` collects the custom elements that have no shadow root yet: one can be attached later with no mutation record.
  */
-export function collectShadowHosts(root: ParentNode, isExpired?: () => boolean): Element[] {
+export function collectShadowHosts(root: ParentNode, isExpired?: () => boolean, latent?: Element[]): Element[] {
   const hosts: Element[] = [];
+  const take = (el: Element): void => {
+    if (shadowOf(el)) hosts.push(el);
+    else if (latent && el.localName?.includes("-")) latent.push(el);
+  };
   // Real DOM fast path: iterative pre-order traversal via firstElementChild / nextElementSibling.
   if ("firstElementChild" in root) {
     let cur = (root as Document | ShadowRoot | Element).firstElementChild;
     while (cur) {
       if (isExpired?.()) return hosts;
-      if (shadowOf(cur)) hosts.push(cur);
+      take(cur);
       if (cur.firstElementChild) {
         cur = cur.firstElementChild;
       } else {
@@ -1021,7 +1026,7 @@ export function collectShadowHosts(root: ParentNode, isExpired?: () => boolean):
   while (stack.length > 0) {
     if (isExpired?.()) return hosts;
     const el = stack.pop()!;
-    if (shadowOf(el)) hosts.push(el);
+    take(el);
     const kids = (el as { children?: ArrayLike<Element> }).children;
     if (kids) {
       for (let i = kids.length - 1; i >= 0; i--) stack.push(kids[i]!);
@@ -1098,9 +1103,10 @@ function walk(root: ParentNode, w: Walk, depth: number): void {
       for (const h of known) if (hostBelongsToRoot(h, root)) hosts.push(h);
       if (hosts.length > 1) hosts.sort(compareDocOrder);
     } else {
-      hosts = collectShadowHosts(root, () => timeBudgetExpired(w));
+      const latent: Element[] = [];
+      hosts = collectShadowHosts(root, () => timeBudgetExpired(w), latent);
       if (w.capped) return;
-      w.onShadowHosts?.(root, hosts);
+      w.onShadowHosts?.(root, hosts, latent);
 
     }
   }

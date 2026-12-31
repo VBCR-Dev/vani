@@ -1,0 +1,27 @@
+<!-- Synthetic sign-in fixture with an active sibling CAPTCHA widget outside the form element, created 2026-12-29. Scripts, remote URLs, CSRF tokens, and personal data omitted. -->
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Northstar Careers - Sign In with Sibling CAPTCHA</title>
+</head>
+<body>
+  <main class="signin-flow">
+    <h1>Sign In</h1>
+    <form id="portal-signin-form" action="#" method="post">
+      <div class="field">
+        <label for="cap-email">Email Address</label>
+        <input id="cap-email" name="email" type="email" autocomplete="username" value="">
+      </div>
+      <div class="field">
+        <label for="cap-password">Password</label>
+        <input id="cap-password" name="password" type="password" autocomplete="current-password" value="">
+      </div>
+      <button type="submit" id="cap-submit">Sign In</button>
+    </form>
+    <section class="challenge-panel" aria-label="Security Verification">
+      <div class="g-recaptcha" id="sibling-recaptcha"></div>
+    </section>
+  </main>
+</body>
+</html>

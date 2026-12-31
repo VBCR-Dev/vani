@@ -14,16 +14,16 @@ use gpui_kit::component::label::Label;
 use gpui_kit::component::{Disableable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, SharedString,
-    Styled as _, Window, div, px,
+    AnyElement, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render,
+    SharedString, Styled as _, Window, div, px,
 };
 use vani_kit::drafting::{KEY_STORE, LOGIN_KEY_STORE, validated_model_key};
 use vani_kit::model_catalog::ModelCatalogClient;
 use vani_kit::model_price;
 use vani_kit::model_settings_draft::ModelSettingsDraft;
 use vani_kit::model_switch::{
-    ModelChoices, ModelChoicesLLMModel, ModelChoicesLLMProvider, ModelChoicesWorkflowStatus, ModelKeyItem,
-    ModelKeyStore, ModelSwitchClient,
+    ModelChoices, ModelChoicesLLMModel, ModelChoicesLLMProvider, ModelChoicesWorkflowStatus,
+    ModelKeyItem, ModelKeyStore, ModelSwitchClient,
 };
 use vani_kit::provider_draft::ProviderDraft;
 use vani_kit::user_facing_error::UserFacingError;
@@ -38,7 +38,8 @@ use crate::model_work::{Action, Completion, blocking, mapped, run};
 use crate::provider_editor_sheet::ProviderEditorSheet;
 use crate::responsive_layout::{open_sheet, wrap_layout};
 use crate::settings_view::form::{
-    FormSection, Picker, THIS_COMPUTER, caption, icon_line, in_words, labeled_row, set_text, text_input,
+    FormSection, Picker, THIS_COMPUTER, caption, icon_line, in_words, labeled_row, set_text,
+    text_input,
 };
 
 /// The field a model picked from a live list goes to.
@@ -114,7 +115,9 @@ impl ModelSettingsSection {
     ) -> Self {
         let app = cx.global::<AppModels>().app.clone();
         let mut field = |prompt: &'static str, set: fn(&mut ModelSettingsDraft, String)| {
-            text_input("", prompt, window, cx, move |this: &mut Self, text, cx| this.edit(|edits| set(edits, text), cx))
+            text_input("", prompt, window, cx, move |this: &mut Self, text, cx| {
+                this.edit(|edits| set(edits, text), cx)
+            })
         };
         let fields = Fields {
             decision_model: field("", |e, v| e.set_decision_model(v)),
@@ -224,11 +227,18 @@ impl ModelSettingsSection {
     fn refresh_keys(&mut self, cx: &mut Context<Self>) {
         self.key_generation += 1;
         let generation = self.key_generation;
-        let services: Vec<String> =
-            self.choices.iter().flat_map(ModelChoices::key_items).map(|item| item.service).collect();
+        let services: Vec<String> = self
+            .choices
+            .iter()
+            .flat_map(ModelChoices::key_items)
+            .map(|item| item.service)
+            .collect();
         let keys = Arc::clone(&self.keys);
         let looking = blocking(cx, move || {
-            services.into_iter().filter_map(|s| keys.exists(&s).map(|is_saved| (s, is_saved))).collect()
+            services
+                .into_iter()
+                .filter_map(|s| keys.exists(&s).map(|is_saved| (s, is_saved)))
+                .collect()
         });
         drop(run(cx, async move |this, cx| {
             let stored = looking.await;
@@ -263,7 +273,9 @@ impl ModelSettingsSection {
     }
 
     fn save_key(&mut self, service: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(field) = self.fields.keys.get(service).cloned() else { return };
+        let Some(field) = self.fields.keys.get(service).cloned() else {
+            return;
+        };
         let pasted = field.read(cx).value().to_string();
         if pasted.trim().is_empty() {
             return;
@@ -276,7 +288,9 @@ impl ModelSettingsSection {
         cx.spawn_in(window, async move |_, cx| {
             if saving.await {
                 // No copy of a saved key stays in the field.
-                let _ = cx.update(|window, cx| field.update(cx, |field, cx| field.set_value("", window, cx)));
+                let _ = cx.update(|window, cx| {
+                    field.update(cx, |field, cx| field.set_value("", window, cx))
+                });
             }
         })
         .detach();
@@ -285,7 +299,9 @@ impl ModelSettingsSection {
     fn confirm_remove_key(&mut self, item: &ModelKeyItem, cx: &mut Context<Self>) {
         let used_by = item.used_by.join(", ");
         let message = if used_by.is_empty() {
-            format!("This deletes the saved key from your {LOGIN_KEY_STORE} until you paste a key again.")
+            format!(
+                "This deletes the saved key from your {LOGIN_KEY_STORE} until you paste a key again."
+            )
         } else {
             format!(
                 "This deletes the saved key from your {LOGIN_KEY_STORE}. {used_by} will stop working until you paste \
@@ -295,14 +311,22 @@ impl ModelSettingsSection {
         let (view, service) = (cx.entity(), item.service.clone());
         let action: Action = Rc::new(move |cx| {
             let removing = view.update(cx, |this, cx| {
-                let remove = |keys: &dyn ModelKeyStore, service: &str| keys.remove(service).map_err(|e| in_words(&e));
+                let remove = |keys: &dyn ModelKeyStore, service: &str| {
+                    keys.remove(service).map_err(|e| in_words(&e))
+                };
                 this.change_key(service.clone(), remove, cx)
             });
             crate::model_work::run_app(cx, async move |_| {
                 removing.await;
             })
         });
-        self.confirm(format!("Remove {}?", item.title()), message, "Remove Key", action, cx);
+        self.confirm(
+            format!("Remove {}?", item.title()),
+            message,
+            "Remove Key",
+            action,
+            cx,
+        );
     }
 
     fn confirm_remove_provider(&mut self, id: String, label: &str, cx: &mut Context<Self>) {
@@ -312,13 +336,28 @@ impl ModelSettingsSection {
         );
         let view = cx.entity();
         let action: Action = Rc::new(move |cx| {
-            view.update(cx, |this, cx| this.call(Call::RemoveProvider(id.clone()), cx));
+            view.update(cx, |this, cx| {
+                this.call(Call::RemoveProvider(id.clone()), cx)
+            });
             Completion::ready(())
         });
-        self.confirm(format!("Remove {label}?"), message, "Remove Provider", action, cx);
+        self.confirm(
+            format!("Remove {label}?"),
+            message,
+            "Remove Provider",
+            action,
+            cx,
+        );
     }
 
-    fn confirm(&self, title: String, message: String, label: &str, action: Action, cx: &mut Context<Self>) {
+    fn confirm(
+        &self,
+        title: String,
+        message: String,
+        label: &str,
+        action: Action,
+        cx: &mut Context<Self>,
+    ) {
         let feedback = cx.global::<AppModels>().feedback.clone();
         feedback.update(cx, |f, cx| f.confirm(title, message, label, action, cx));
     }
@@ -356,8 +395,9 @@ impl ModelSettingsSection {
                 let rebased = pending.map(|edits| edits.rebased(&choices));
                 this.show(choices, cx);
                 this.edits = rebased.or(this.edits.take());
-                let save =
-                    move |keys: &dyn ModelKeyStore, service: &str| keys.save(&key, service).map_err(|e| in_words(&e));
+                let save = move |keys: &dyn ModelKeyStore, service: &str| {
+                    keys.save(&key, service).map_err(|e| in_words(&e))
+                };
                 Ok(has_key.then(|| this.save_new_key(service, save, cx)))
             });
             match problem {
@@ -385,7 +425,13 @@ impl ModelSettingsSection {
         })
     }
 
-    fn use_model(&mut self, model: ModelChoicesLLMModel, provider: &str, slot: &ModelSlot, cx: &mut Context<Self>) {
+    fn use_model(
+        &mut self,
+        model: ModelChoicesLLMModel,
+        provider: &str,
+        slot: &ModelSlot,
+        cx: &mut Context<Self>,
+    ) {
         self.edit(
             |edits| {
                 let id = model.id.clone();
@@ -410,7 +456,9 @@ impl ModelSettingsSection {
         cx: &mut Context<Self>,
     ) {
         let (client, view, id) = ((self.catalog)(cx), cx.entity(), provider.id.clone());
-        let choose = move |model, cx: &mut App| view.update(cx, |this, cx| this.use_model(model, &id, &slot, cx));
+        let choose = move |model, cx: &mut App| {
+            view.update(cx, |this, cx| this.use_model(model, &id, &slot, cx))
+        };
         let sheet = cx.new(|cx| ModelCatalogSheet::new(provider, client, choose, window, cx));
         open_sheet(&sheet, window, cx);
     }
@@ -436,7 +484,9 @@ impl ModelSettingsSection {
 
     /// Puts the edits in the fields, and makes the fields the choices ask for.
     fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(choices), Some(edits)) = (&self.choices, &self.edits) else { return };
+        let (Some(choices), Some(edits)) = (&self.choices, &self.edits) else {
+            return;
+        };
         for (field, value) in [
             (&self.fields.decision_model, edits.decision_model()),
             (&self.fields.draft_model, &edits.draft_model),
@@ -449,13 +499,24 @@ impl ModelSettingsSection {
         if let Some(provider) = edits.active_llm() {
             let known = edits.model(&edits.draft_model, &provider.id);
             for (field, model, default) in [
-                (&self.fields.input_price, known.map(|m| m.input_nano_usd), provider.input_nano_usd),
-                (&self.fields.output_price, known.map(|m| m.output_nano_usd), provider.output_nano_usd),
+                (
+                    &self.fields.input_price,
+                    known.map(|m| m.input_nano_usd),
+                    provider.input_nano_usd,
+                ),
+                (
+                    &self.fields.output_price,
+                    known.map(|m| m.output_nano_usd),
+                    provider.output_nano_usd,
+                ),
             ] {
                 // The draft model's known price, else the provider's default.
                 let price = model.filter(|p| *p > 0).unwrap_or(default);
-                let prompt =
-                    if price > 0 { format!("${}", model_price::dollars_per_million(price)) } else { "US$".to_owned() };
+                let prompt = if price > 0 {
+                    format!("${}", model_price::dollars_per_million(price))
+                } else {
+                    "US$".to_owned()
+                };
                 field.update(cx, |field, cx| field.set_placeholder(prompt, window, cx));
             }
         }
@@ -466,16 +527,26 @@ impl ModelSettingsSection {
                 Some(field) => set_text(field, &route.model, window, cx),
                 None => {
                     let set = id.clone();
-                    let field = text_input(&route.model, "", window, cx, move |this: &mut Self, text, cx| {
-                        this.edit(|edits| edits.set_workflow_model(&text, &set), cx);
-                    });
+                    let field = text_input(
+                        &route.model,
+                        "",
+                        window,
+                        cx,
+                        move |this: &mut Self, text, cx| {
+                            this.edit(|edits| edits.set_workflow_model(&text, &set), cx);
+                        },
+                    );
                     self.fields.workflows.insert(id, field);
                 }
             }
         }
         for item in choices.key_items() {
             self.fields.keys.entry(item.service).or_insert_with(|| {
-                let field = cx.new(|cx| InputState::new(window, cx).placeholder("Paste key").masked(true));
+                let field = cx.new(|cx| {
+                    InputState::new(window, cx)
+                        .placeholder("Paste key")
+                        .masked(true)
+                });
                 // The Save button follows what is pasted.
                 cx.observe(&field, |_, _, cx| cx.notify()).detach();
                 field
@@ -494,10 +565,16 @@ impl ModelSettingsSection {
         cx: &Context<Self>,
     ) -> Picker {
         let view = cx.entity().downgrade();
-        Picker::new(id.into(), label, selected.to_owned(), options, move |picked, _, cx| {
-            // The pane may be gone.
-            let _ = view.update(cx, |this, cx| this.edit(|edits| choose(edits, picked), cx));
-        })
+        Picker::new(
+            id.into(),
+            label,
+            selected.to_owned(),
+            options,
+            move |picked, _, cx| {
+                // The pane may be gone.
+                let _ = view.update(cx, |this, cx| this.edit(|edits| choose(edits, picked), cx));
+            },
+        )
     }
 
     /// A model field with the provider's known models and its live list.
@@ -510,13 +587,15 @@ impl ModelSettingsSection {
         slot: ModelSlot,
         cx: &Context<Self>,
     ) -> ModelIDField {
-        self.known_field(id, title, state, provider.models.clone(), slot.clone(), cx).browse({
-            let (view, provider) = (cx.entity().downgrade(), provider.clone());
-            move |window, cx| {
-                let (provider, slot) = (provider.clone(), slot.clone());
-                let _ = view.update(cx, |this, cx| this.open_catalog(provider, slot, window, cx));
-            }
-        })
+        self.known_field(id, title, state, provider.models.clone(), slot.clone(), cx)
+            .browse({
+                let (view, provider) = (cx.entity().downgrade(), provider.clone());
+                move |window, cx| {
+                    let (provider, slot) = (provider.clone(), slot.clone());
+                    let _ =
+                        view.update(cx, |this, cx| this.open_catalog(provider, slot, window, cx));
+                }
+            })
     }
 
     fn known_field(
@@ -545,8 +624,18 @@ impl ModelSettingsSection {
 
     // MARK: sections
 
-    fn decision_section(&self, c: &ModelChoices, edits: &ModelSettingsDraft, cx: &mut Context<Self>) -> FormSection {
-        let options = c.decision.choices.iter().map(|p| (p.id.clone().into(), p.label.clone().into())).collect();
+    fn decision_section(
+        &self,
+        c: &ModelChoices,
+        edits: &ModelSettingsDraft,
+        cx: &mut Context<Self>,
+    ) -> FormSection {
+        let options = c
+            .decision
+            .choices
+            .iter()
+            .map(|p| (p.id.clone().into(), p.label.clone().into()))
+            .collect();
         FormSection::new("settings.models", "Decision model")
             .footer(
                 "Answers each posting\u{2019}s triage questions. The drop floor was tuned on Liquid\u{2019}s \
@@ -566,10 +655,23 @@ impl ModelSettingsSection {
             .child(ModelIDField::new("settings.models.decision_model", "Model ID", &self.fields.decision_model))
     }
 
-    fn language_section(&self, c: &ModelChoices, edits: &ModelSettingsDraft, cx: &mut Context<Self>) -> FormSection {
-        let not_set = c.llm.provider.is_empty().then(|| ("".into(), "Not set".into()));
-        let options =
-            not_set.into_iter().chain(c.llm.choices.iter().map(|p| (p.id.clone().into(), p.label.clone().into())));
+    fn language_section(
+        &self,
+        c: &ModelChoices,
+        edits: &ModelSettingsDraft,
+        cx: &mut Context<Self>,
+    ) -> FormSection {
+        let not_set = c
+            .llm
+            .provider
+            .is_empty()
+            .then(|| ("".into(), "Not set".into()));
+        let options = not_set.into_iter().chain(
+            c.llm
+                .choices
+                .iter()
+                .map(|p| (p.id.clone().into(), p.label.clone().into())),
+        );
         let section = FormSection::new("settings.models.language", "Language model")
             .footer("Writes drafts, and re-reads postings the decision model was unsure about with the triage model.")
             .child(labeled_row(
@@ -583,12 +685,15 @@ impl ModelSettingsSection {
                     cx,
                 ),
             ));
-        let Some(provider) = edits.active_llm() else { return section };
+        let Some(provider) = edits.active_llm() else {
+            return section;
+        };
         let price = |id: &'static str, label: &str, state: &Entity<InputState>| {
-            div()
-                .w(px(92.))
-                .flex_shrink_0()
-                .child(Input::new(state).id(id).aria_label(format!("{label}, US dollars per million tokens")))
+            div().w(px(92.)).flex_shrink_0().child(
+                Input::new(state)
+                    .id(id)
+                    .aria_label(format!("{label}, US dollars per million tokens")),
+            )
         };
         let fields = &self.fields;
         section
@@ -612,18 +717,37 @@ impl ModelSettingsSection {
                 "Price per 1M tokens",
                 h_flex()
                     .gap_1p5()
-                    .child(price("settings.models.input_price", "Input price", &fields.input_price))
+                    .child(price(
+                        "settings.models.input_price",
+                        "Input price",
+                        &fields.input_price,
+                    ))
                     .child("in")
-                    .child(price("settings.models.output_price", "Output price", &fields.output_price))
+                    .child(price(
+                        "settings.models.output_price",
+                        "Output price",
+                        &fields.output_price,
+                    ))
                     .child("out"),
             ))
-            .children(edits.price_notice().map(|notice| caption("settings.models.price_notice", notice, cx)))
+            .children(
+                edits
+                    .price_notice()
+                    .map(|notice| caption("settings.models.price_notice", notice, cx)),
+            )
     }
 
-    fn workflow_section(&self, c: &ModelChoices, edits: &ModelSettingsDraft, cx: &mut Context<Self>) -> FormSection {
+    fn workflow_section(
+        &self,
+        c: &ModelChoices,
+        edits: &ModelSettingsDraft,
+        cx: &mut Context<Self>,
+    ) -> FormSection {
         let (primary, others): (Vec<_>, Vec<_>) = c.workflows.iter().partition(|w| w.primary);
         let rows = |of: Vec<&ModelChoicesWorkflowStatus>, cx: &mut Context<Self>| {
-            of.into_iter().map(|w| self.workflow_row(w, c, edits, cx)).collect::<Vec<_>>()
+            of.into_iter()
+                .map(|w| self.workflow_row(w, c, edits, cx))
+                .collect::<Vec<_>>()
         };
         let section = FormSection::new("settings.models.workflows", "Models per workflow")
             .footer("A workflow set to Default follows the models above.")
@@ -637,8 +761,13 @@ impl ModelSettingsSection {
         });
         let others = rows(others, cx);
         section.child(
-            Disclosure::new("settings.models.workflows_shown", "Other workflows", self.shows_all_workflows, toggle)
-                .child(v_flex().w_full().gap_3().pt_2().children(others)),
+            Disclosure::new(
+                "settings.models.workflows_shown",
+                "Other workflows",
+                self.shows_all_workflows,
+                toggle,
+            )
+            .child(v_flex().w_full().gap_3().pt_2().children(others)),
         )
     }
 
@@ -653,10 +782,21 @@ impl ModelSettingsSection {
         let default = if w.provider.is_empty() || w.overridden {
             "Default".to_owned()
         } else {
-            format!("Default ({})", if w.model.is_empty() { &w.provider } else { &w.model })
+            format!(
+                "Default ({})",
+                if w.model.is_empty() {
+                    &w.provider
+                } else {
+                    &w.model
+                }
+            )
         };
         let options = std::iter::once(("".into(), default.into()))
-            .chain(w.choices.iter().map(|p| (p.provider.clone().into(), p.label.clone().into())))
+            .chain(
+                w.choices
+                    .iter()
+                    .map(|p| (p.provider.clone().into(), p.label.clone().into())),
+            )
             .collect();
         let set = w.workflow.clone();
         let picker = self.picker(
@@ -677,11 +817,9 @@ impl ModelSettingsSection {
                 let title = format!("{} model ID", w.label);
                 let slot = ModelSlot::Workflow(w.workflow.clone());
                 // On a workflow that takes both kinds, "openrouter" is its decision model, which has no list.
-                let listed = c
-                    .llm
-                    .choices
-                    .iter()
-                    .find(|p| p.id == choice.provider && (p.id != "openrouter" || w.workflow_class == "llm"));
+                let listed = c.llm.choices.iter().find(|p| {
+                    p.id == choice.provider && (p.id != "openrouter" || w.workflow_class == "llm")
+                });
                 match listed {
                     Some(provider) => self.model_field(id, title, state, provider, slot, cx),
                     None => {
@@ -689,16 +827,28 @@ impl ModelSettingsSection {
                             .models
                             .iter()
                             .filter(|m| !m.is_empty())
-                            .map(|m| ModelChoicesLLMModel { id: m.clone(), ..Default::default() })
+                            .map(|m| ModelChoicesLLMModel {
+                                id: m.clone(),
+                                ..Default::default()
+                            })
                             .collect();
                         self.known_field(id, title, state, known, slot, cx)
                     }
                 }
             });
-        v_flex().w_full().gap_2().child(labeled_row(w.label.clone(), picker)).children(model).into_any_element()
+        v_flex()
+            .w_full()
+            .gap_2()
+            .child(labeled_row(w.label.clone(), picker))
+            .children(model)
+            .into_any_element()
     }
 
-    fn problem_banner(&self, always_retries: bool, cx: &mut Context<Self>) -> Option<InlineErrorBanner> {
+    fn problem_banner(
+        &self,
+        always_retries: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<InlineErrorBanner> {
         let problem = self.problem.clone()?;
         let can_retry = always_retries || problem.can_retry;
         Some(
@@ -718,10 +868,22 @@ impl ModelSettingsSection {
 
     fn save_section(&self, edits: &ModelSettingsDraft, cx: &mut Context<Self>) -> AnyElement {
         let status = match edits.problem() {
-            Some(issue) => Some(icon_line("settings.models.issue", IconName::TriangleAlert, issue, None, cx)),
+            Some(issue) => Some(icon_line(
+                "settings.models.issue",
+                IconName::TriangleAlert,
+                issue,
+                None,
+                cx,
+            )),
             None if self.shows_saved => {
                 let text = "Saved. Used from the next run or draft; nothing to reinstall.";
-                Some(icon_line("settings.models.saved", IconName::CircleCheck, text, None, cx))
+                Some(icon_line(
+                    "settings.models.saved",
+                    IconName::CircleCheck,
+                    text,
+                    None,
+                    cx,
+                ))
             }
             None => None,
         };
@@ -755,8 +917,17 @@ impl ModelSettingsSection {
     fn provider_section(&self, c: &ModelChoices, cx: &mut Context<Self>) -> FormSection {
         const BUILT_IN: [&str; 3] = ["openrouter", "subq", "gemini"];
         // A provider that only makes decisions has nothing to edit here.
-        let llm = c.llm.choices.iter().filter(|p| p.custom).map(|p| (&p.id, &p.label, &p.base_url, Some(p)));
-        let decision = c.decision.choices.iter().filter(|p| !BUILT_IN.contains(&p.id.as_str()));
+        let llm = c
+            .llm
+            .choices
+            .iter()
+            .filter(|p| p.custom)
+            .map(|p| (&p.id, &p.label, &p.base_url, Some(p)));
+        let decision = c
+            .decision
+            .choices
+            .iter()
+            .filter(|p| !BUILT_IN.contains(&p.id.as_str()));
         let rows: Vec<_> = llm
             .chain(decision.map(|p| (&p.id, &p.label, &p.host, None)))
             .map(|(id, label, address, llm)| self.provider_row(id, label, address, llm, cx))
@@ -802,11 +973,13 @@ impl ModelSettingsSection {
             .w_full()
             .min_w_0()
             .gap_2()
-            .child(v_flex().flex_1().min_w_0().child(Label::new(label.to_owned()).id(part("label"))).child(caption(
-                part("address"),
-                address.to_owned(),
-                cx,
-            )))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(Label::new(label.to_owned()).id(part("label")))
+                    .child(caption(part("address"), address.to_owned(), cx)),
+            )
             .children(edit)
             .child(
                 Button::new(part("remove"))
@@ -822,12 +995,18 @@ impl ModelSettingsSection {
     }
 
     fn key_section(&self, c: &ModelChoices, cx: &mut Context<Self>) -> FormSection {
-        let rows: Vec<_> = c.key_items().iter().filter_map(|item| self.key_row(item, cx)).collect();
+        let rows: Vec<_> = c
+            .key_items()
+            .iter()
+            .filter_map(|item| self.key_row(item, cx))
+            .collect();
         let problem = self.key_problem.clone().map(|problem| {
-            InlineErrorBanner::new("settings.models.key.problem", problem).on_dismiss(cx.listener(|this, _, _, cx| {
-                this.key_problem = None;
-                cx.notify();
-            }))
+            InlineErrorBanner::new("settings.models.key.problem", problem).on_dismiss(cx.listener(
+                |this, _, _, cx| {
+                    this.key_problem = None;
+                    cx.notify();
+                },
+            ))
         });
         FormSection::new("settings.models.keys", "API keys")
             .footer(format!(
@@ -840,7 +1019,8 @@ impl ModelSettingsSection {
 
     fn key_row(&self, item: &ModelKeyItem, cx: &mut Context<Self>) -> Option<AnyElement> {
         let field = self.fields.keys.get(&item.service)?;
-        let part = |name: &str| SharedString::from(format!("settings.models.key.{name}.{}", item.service));
+        let part =
+            |name: &str| SharedString::from(format!("settings.models.key.{name}.{}", item.service));
         let status = match self.stored.get(&item.service) {
             Some(true) => format!("Saved in the {KEY_STORE}"),
             Some(false) => "Not set".to_owned(),
@@ -853,11 +1033,11 @@ impl ModelSettingsSection {
             .min_w_0()
             .gap_2()
             .child(
-                div()
-                    .flex_1()
-                    .min_w(px(120.))
-                    .max_w(px(280.))
-                    .child(Input::new(field).id(part("field")).aria_label(format!("{title}, paste to replace"))),
+                div().flex_1().min_w(px(120.)).max_w(px(280.)).child(
+                    Input::new(field)
+                        .id(part("field"))
+                        .aria_label(format!("{title}, paste to replace")),
+                ),
             )
             .child(
                 Button::new(part("save"))
@@ -865,7 +1045,9 @@ impl ModelSettingsSection {
                     .label("Save")
                     .accessibility_label(format!("Save {title}"))
                     .disabled(field.read(cx).value().trim().is_empty())
-                    .on_click(cx.listener(move |this, _, window, cx| this.save_key(&saved, window, cx))),
+                    .on_click(
+                        cx.listener(move |this, _, window, cx| this.save_key(&saved, window, cx)),
+                    ),
             )
             .child(
                 Button::new(part("remove"))
@@ -873,14 +1055,20 @@ impl ModelSettingsSection {
                     .label("Remove")
                     .accessibility_label(format!("Remove {title}"))
                     .disabled(self.stored.get(&item.service) != Some(&true))
-                    .on_click(cx.listener(move |this, _, _, cx| this.confirm_remove_key(&removed, cx))),
+                    .on_click(
+                        cx.listener(move |this, _, _, cx| this.confirm_remove_key(&removed, cx)),
+                    ),
             );
         Some(
             v_flex()
                 .w_full()
                 .gap_1()
                 .child(labeled_row(title, row))
-                .child(caption(part("status"), format!("{status} \u{00B7} used by {}", item.used_by.join(", ")), cx))
+                .child(caption(
+                    part("status"),
+                    format!("{status} \u{00B7} used by {}", item.used_by.join(", ")),
+                    cx,
+                ))
                 .into_any_element(),
         )
     }
@@ -897,7 +1085,8 @@ impl Render for ModelSettingsSection {
             let body = match self.problem_banner(true, cx) {
                 Some(banner) => banner.into_any_element(),
                 None => {
-                    InlineLoadingStatus::new("settings.models.loading", "Loading model settings").into_any_element()
+                    InlineLoadingStatus::new("settings.models.loading", "Loading model settings")
+                        .into_any_element()
                 }
             };
             return sections.child(FormSection::new("settings.models", "Models").child(body));

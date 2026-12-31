@@ -17,9 +17,9 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{ActiveTheme as _, ElementExt as _, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, Context, Entity, Image, ImageFormat, InteractiveElement as _, IntoElement, ParentElement as _, PinchEvent,
-    Render, Role, ScrollDelta, ScrollEvent, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Window, div, img, px,
+    App, Context, Entity, Image, ImageFormat, InteractiveElement as _, IntoElement,
+    ParentElement as _, PinchEvent, Render, Role, ScrollDelta, ScrollEvent, ScrollHandle,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, img, px,
 };
 use vani_kit::vani_process::{self, CancelFlag};
 
@@ -43,7 +43,11 @@ struct PageFit {
 
 impl Default for PageFit {
     fn default() -> Self {
-        Self { pane: 0., zoom: 1., scroll: ScrollHandle::new() }
+        Self {
+            pane: 0.,
+            zoom: 1.,
+            scroll: ScrollHandle::new(),
+        }
     }
 }
 
@@ -105,7 +109,9 @@ fn pane<V: 'static>(
                         .p(px(MARGIN))
                         // On what is inside, so the pane does not scroll by the same turn of the wheel.
                         .on_scroll(move |event: &ScrollEvent, _, cx| {
-                            let Some(factor) = PageFit::wheel(event, cx) else { return };
+                            let Some(factor) = PageFit::wheel(event, cx) else {
+                                return;
+                            };
                             cx.stop_propagation();
                             wheeled.update(cx, |v, cx| {
                                 fit_of(v).zoom_by(factor);
@@ -121,7 +127,10 @@ fn pane<V: 'static>(
                         .child(pages),
                 ),
         )
-        .scrollbar(&fit.scroll, gpui_kit::component::scroll::ScrollbarAxis::Both)
+        .scrollbar(
+            &fit.scroll,
+            gpui_kit::component::scroll::ScrollbarAxis::Both,
+        )
         .on_prepaint(move |bounds, _, cx| {
             let now = f32::from(bounds.size.width);
             if (known - now).abs() > 0.5 {
@@ -159,7 +168,12 @@ impl ResumeHTMLView {
     pub const ACCESSIBILITY_LABEL_TEXT: &str = "Unfitted resume HTML preview";
 
     pub fn new() -> Self {
-        Self { id: None, page: Rc::new(ResumePage::parse("")), typeface: None, fit: PageFit::default() }
+        Self {
+            id: None,
+            page: Rc::new(ResumePage::parse("")),
+            typeface: None,
+            fit: PageFit::default(),
+        }
     }
 
     pub fn show(&mut self, id: u64, page: &str, cx: &mut Context<Self>) {
@@ -175,9 +189,17 @@ impl ResumeHTMLView {
 impl Render for ResumeHTMLView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.page.blocks.is_empty() {
-            return centered("studio.html.empty", "The page rkb drew has no text on it.", cx).into_any_element();
+            return centered(
+                "studio.html.empty",
+                "The page rkb drew has no text on it.",
+                cx,
+            )
+            .into_any_element();
         }
-        let typeface = self.typeface.get_or_insert_with(|| resume_page::typeface(cx)).clone();
+        let typeface = self
+            .typeface
+            .get_or_insert_with(|| resume_page::typeface(cx))
+            .clone();
         let natural = self.page.style.width * 96.;
         let zoom = self.fit.width(natural) / natural;
         let page = v_flex()
@@ -192,7 +214,16 @@ impl Render for ResumeHTMLView {
             })
             .child(resume_page::draw(&self.page, typeface, zoom));
         let label = Self::ACCESSIBILITY_LABEL_TEXT;
-        pane(&cx.entity(), "studio.html", label, &self.fit, |v| &mut v.fit, page, cx).into_any_element()
+        pane(
+            &cx.entity(),
+            "studio.html",
+            label,
+            &self.fit,
+            |v| &mut v.fit,
+            page,
+            cx,
+        )
+        .into_any_element()
     }
 }
 
@@ -202,7 +233,14 @@ fn centered(id: &'static str, text: impl Into<SharedString>, cx: &App) -> impl I
         .items_center()
         .justify_center()
         .p_6()
-        .child(Label::new(text).id(id).max_w(px(460.)).text_center().font_callout().text_secondary(cx))
+        .child(
+            Label::new(text)
+                .id(id)
+                .max_w(px(460.))
+                .text_center()
+                .font_callout()
+                .text_secondary(cx),
+        )
 }
 
 // MARK: - The PDF
@@ -216,7 +254,11 @@ pub struct PDFLimits {
 }
 
 impl PDFLimits {
-    pub const STANDARD: Self = Self { timeout: Duration::from_secs(20), pages: 10, bytes: 48 << 20 };
+    pub const STANDARD: Self = Self {
+        timeout: Duration::from_secs(20),
+        pages: 10,
+        bytes: 48 << 20,
+    };
 }
 
 const PIXELS: u32 = 1632;
@@ -253,9 +295,13 @@ impl PDFProblem {
                 "The PDF cannot be drawn here: pdftoppm, from the poppler package, was not found. Install poppler, or \
                  open the PDF outside."
             }
-            Self::TimedOut => "Drawing the PDF took too long, so it was stopped. You can open it outside.",
+            Self::TimedOut => {
+                "Drawing the PDF took too long, so it was stopped. You can open it outside."
+            }
             Self::TooLarge => "The PDF is too large to draw here. You can open it outside.",
-            Self::Failed | Self::Cancelled => "The PDF could not be drawn here. You can open it outside.",
+            Self::Failed | Self::Cancelled => {
+                "The PDF could not be drawn here. You can open it outside."
+            }
         }
     }
 }
@@ -264,10 +310,19 @@ impl PDFProblem {
 pub fn pdftoppm() -> Option<PathBuf> {
     let environment = vani_process::process_environment();
     // Windows has no usual place for it, so there it is looked for where the user's own programs are.
-    let path =
-        if cfg!(windows) { std::env::var_os("PATH") } else { environment.get("PATH").map(std::ffi::OsString::from) }?;
-    let name = if cfg!(windows) { "pdftoppm.exe" } else { "pdftoppm" };
-    std::env::split_paths(&path).map(|folder| folder.join(name)).find(|file| file.is_file())
+    let path = if cfg!(windows) {
+        std::env::var_os("PATH")
+    } else {
+        environment.get("PATH").map(std::ffi::OsString::from)
+    }?;
+    let name = if cfg!(windows) {
+        "pdftoppm.exe"
+    } else {
+        "pdftoppm"
+    };
+    std::env::split_paths(&path)
+        .map(|folder| folder.join(name))
+        .find(|file| file.is_file())
 }
 
 /// The PDF's pages as pictures. The PDF goes in and the pictures come out through pipes: no copy of it is left on disk.
@@ -281,10 +336,27 @@ pub fn rasterise(
     let tool = tool.ok_or(PDFProblem::NoTool)?;
     // One page more than is shown, to know that there is one.
     let (last, width) = ((limits.pages + 1).to_string(), PIXELS.to_string());
-    let arguments = ["-png", "-l", last.as_str(), "-scale-to-x", width.as_str(), "-scale-to-y", "-1", "-"];
+    let arguments = [
+        "-png",
+        "-l",
+        last.as_str(),
+        "-scale-to-x",
+        width.as_str(),
+        "-scale-to-y",
+        "-1",
+        "-",
+    ];
     let environment = vani_process::process_environment();
-    let outcome =
-        vani_process::run(tool, &arguments, &environment, Some(data), limits.timeout, limits.bytes, Some(flag), None);
+    let outcome = vani_process::run(
+        tool,
+        &arguments,
+        &environment,
+        Some(data),
+        limits.timeout,
+        limits.bytes,
+        Some(flag),
+        None,
+    );
     if outcome.cancelled {
         return Err(PDFProblem::Cancelled);
     }
@@ -317,7 +389,10 @@ fn pictures(mut bytes: &[u8]) -> Option<Vec<PDFPage>> {
         if !bytes.starts_with(SIGNATURE) || bytes.get(at + 4..at + 8)? != b"IHDR" {
             return None;
         }
-        let (width, height) = (number(bytes.get(at + 8..)?)?, number(bytes.get(at + 12..)?)?);
+        let (width, height) = (
+            number(bytes.get(at + 8..)?)?,
+            number(bytes.get(at + 12..)?)?,
+        );
         // Paper is not a hundred times as long as it is wide; a picture that says so would fill the memory.
         if width == 0 || width > 2 * PIXELS || height == 0 || height > 20 * PIXELS {
             return None;
@@ -335,7 +410,11 @@ fn pictures(mut bytes: &[u8]) -> Option<Vec<PDFPage>> {
             }
         }
         let image = Arc::new(Image::from_bytes(ImageFormat::Png, bytes[..at].to_vec()));
-        pages.push(PDFPage { image, width, height });
+        pages.push(PDFPage {
+            image,
+            width,
+            height,
+        });
         bytes = &bytes[at..];
     }
     Some(pages)
@@ -365,7 +444,10 @@ pub struct ResumePDFView {
 impl ResumePDFView {
     pub const ACCESSIBILITY_LABEL_TEXT: &str = "Fitted resume PDF preview";
 
-    pub fn new(open_outside: impl Fn(&mut Window, &mut App) + 'static, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        open_outside: impl Fn(&mut Window, &mut App) + 'static,
+        cx: &mut Context<Self>,
+    ) -> Self {
         Self::with(pdftoppm(), PDFLimits::STANDARD, open_outside, cx)
     }
 
@@ -391,7 +473,12 @@ impl ResumePDFView {
         }
     }
 
-    pub fn show(&mut self, token: impl Into<SharedString>, data: &Arc<Vec<u8>>, cx: &mut Context<Self>) {
+    pub fn show(
+        &mut self,
+        token: impl Into<SharedString>,
+        data: &Arc<Vec<u8>>,
+        cx: &mut Context<Self>,
+    ) {
         let token = token.into();
         if self.token == token && !matches!(self.drawing, Drawing::None) {
             return;
@@ -401,7 +488,12 @@ impl ResumePDFView {
         self.flag = Arc::new(CancelFlag::new());
         self.forget_pages(cx);
         self.drawing = Drawing::Running;
-        let (data, tool, limits, flag) = (Arc::clone(data), self.tool.clone(), self.limits, Arc::clone(&self.flag));
+        let (data, tool, limits, flag) = (
+            Arc::clone(data),
+            self.tool.clone(),
+            self.limits,
+            Arc::clone(&self.flag),
+        );
         let drawn = blocking(cx, move || rasterise(&data, tool.as_deref(), limits, &flag));
         cx.spawn(async move |this, cx| {
             let drawn = drawn.await;
@@ -435,7 +527,10 @@ impl Render for ResumePDFView {
                     .size_full()
                     .items_center()
                     .justify_center()
-                    .child(InlineLoadingStatus::new("studio.pdf.drawing", "Drawing the PDF…"))
+                    .child(InlineLoadingStatus::new(
+                        "studio.pdf.drawing",
+                        "Drawing the PDF…",
+                    ))
                     .into_any_element();
             }
             Drawing::Failed(problem) => {
@@ -492,7 +587,16 @@ impl Render for ResumePDFView {
                 )
             });
         let label = Self::ACCESSIBILITY_LABEL_TEXT;
-        pane(&cx.entity(), "studio.pdf", label, &self.fit, |v| &mut v.fit, pages, cx).into_any_element()
+        pane(
+            &cx.entity(),
+            "studio.pdf",
+            label,
+            &self.fit,
+            |v| &mut v.fit,
+            pages,
+            cx,
+        )
+        .into_any_element()
     }
 }
 

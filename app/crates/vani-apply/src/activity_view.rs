@@ -8,11 +8,14 @@ use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::label::Label;
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    Styled as _, Subscription, UniformListScrollHandle, Window, div, px, uniform_list,
+    AnyElement, App, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, SharedString, Styled as _, Subscription, UniformListScrollHandle, Window, div, px,
+    uniform_list,
 };
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
@@ -46,7 +49,13 @@ impl ActivityView {
         let AppModels { app, feedback, .. } = cx.global::<AppModels>().clone();
         let subscription = cx.observe(&app, |_, _, cx| cx.notify());
         let scroll = UniformListScrollHandle::new();
-        Self { app, feedback, scroll, save_panel: external::save_panel(), _subscription: subscription }
+        Self {
+            app,
+            feedback,
+            scroll,
+            save_panel: external::save_panel(),
+            _subscription: subscription,
+        }
     }
 
     fn export(&mut self, cx: &mut Context<Self>) {
@@ -55,9 +64,13 @@ impl ActivityView {
         let data = app.update(cx, |app, cx| app.export_activity_data(cx));
         drop(run(cx, async move |_, cx| {
             let Some(data) = data.await else { return };
-            let Some(path) = cx.update(|cx| save_panel(EXPORT_NAME, cx)).await else { return };
+            let Some(path) = cx.update(|cx| save_panel(EXPORT_NAME, cx)).await else {
+                return;
+            };
             let name = file_name(&path);
-            let written = cx.update(|cx| blocking(cx, move || atomic_write(&data, &path, "the activity log"))).await;
+            let written = cx
+                .update(|cx| blocking(cx, move || atomic_write(&data, &path, "the activity log")))
+                .await;
             app.update(cx, |app, cx| match written {
                 Ok(()) => app.set_notice(format!("Exported activity log to {name}."), cx),
                 Err(e) => app.set_action_error(format!("Could not save activity log: {e}"), cx),
@@ -68,17 +81,26 @@ impl ActivityView {
     fn ask_to_clear(&mut self, cx: &mut Context<Self>) {
         let app = self.app.clone();
         let action: Action = Rc::new(move |cx| app.update(cx, AppModel::clear_activity));
-        let place = if cfg!(target_os = "macos") { "App Group folder" } else { "store folder" };
-        let message =
-            format!("This permanently deletes activity.jsonl and any rotated activity log in Vani Apply's {place}.");
-        self.feedback.update(cx, |f, cx| f.confirm("Clear activity log?", message, "Clear Activity", action, cx));
+        let place = if cfg!(target_os = "macos") {
+            "App Group folder"
+        } else {
+            "store folder"
+        };
+        let message = format!(
+            "This permanently deletes activity.jsonl and any rotated activity log in Vani Apply's {place}."
+        );
+        self.feedback.update(cx, |f, cx| {
+            f.confirm("Clear activity log?", message, "Clear Activity", action, cx)
+        });
     }
 
     fn list(&self, count: usize) -> impl IntoElement + use<> {
         let app = self.app.clone();
         let rows = uniform_list("activity.rows", count, move |range, _, cx| {
             let app = app.read(cx);
-            range.filter_map(|i| Some(row(i, app.activity().get(i)?, cx))).collect::<Vec<_>>()
+            range
+                .filter_map(|i| Some(row(i, app.activity().get(i)?, cx)))
+                .collect::<Vec<_>>()
         });
         div()
             .size_full()
@@ -88,7 +110,10 @@ impl ActivityView {
 }
 
 fn file_name(path: &Path) -> String {
-    path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned()
+    path.file_name()
+        .unwrap_or(path.as_os_str())
+        .to_string_lossy()
+        .into_owned()
 }
 
 impl Render for ActivityView {
@@ -103,7 +128,13 @@ impl Render for ActivityView {
             .gap_2()
             .px(px(20.))
             .py_3()
-            .child(heading("activity.title", "Activity", 1).flex_1().min_w_0().font_title3().font_semibold())
+            .child(
+                heading("activity.title", "Activity", 1)
+                    .flex_1()
+                    .min_w_0()
+                    .font_title3()
+                    .font_semibold(),
+            )
             .child(
                 Button::new("activity.export")
                     .outline()
@@ -123,12 +154,24 @@ impl Render for ActivityView {
                     .disabled(is_off)
                     .on_click(cx.listener(|this, _, _, cx| this.ask_to_clear(cx))),
             );
-        v_flex().id("activity").size_full().child(toolbar).child(divider(cx)).child(
-            div().id("activity.list").test_support().relative().flex_1().min_h_0().w_full().map(|this| match count {
-                0 => this.child(empty(is_unreadable, cx)),
-                _ => this.child(self.list(count)),
-            }),
-        )
+        v_flex()
+            .id("activity")
+            .size_full()
+            .child(toolbar)
+            .child(divider(cx))
+            .child(
+                div()
+                    .id("activity.list")
+                    .test_support()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .map(|this| match count {
+                        0 => this.child(empty(is_unreadable, cx)),
+                        _ => this.child(self.list(count)),
+                    }),
+            )
     }
 }
 
@@ -153,10 +196,23 @@ fn empty(is_unreadable: bool, cx: &App) -> AnyElement {
         .justify_center()
         .gap_2()
         .p_8()
-        .child(Icon::new(icon).with_size(px(36.)).text_color(cx.theme().muted_foreground))
-        .child(heading("activity.empty", title, 2).font_title3().font_semibold())
         .child(
-            Label::new(text).id("activity.empty.text").max_w(px(420.)).text_center().font_callout().text_secondary(cx),
+            Icon::new(icon)
+                .with_size(px(36.))
+                .text_color(cx.theme().muted_foreground),
+        )
+        .child(
+            heading("activity.empty", title, 2)
+                .font_title3()
+                .font_semibold(),
+        )
+        .child(
+            Label::new(text)
+                .id("activity.empty.text")
+                .max_w(px(420.))
+                .text_center()
+                .font_callout()
+                .text_secondary(cx),
         )
         .into_any_element()
 }
@@ -183,10 +239,27 @@ fn row(i: usize, entry: &ActivityEntry, cx: &App) -> AnyElement {
                         .flex_1()
                         .min_w_0()
                         .gap(px(2.))
-                        .child(Label::new(title(entry)).id("title").font_body().line_clamp(1))
-                        .child(Label::new(detail(entry)).id("detail").font_caption().text_secondary(cx).line_clamp(1)),
+                        .child(
+                            Label::new(title(entry))
+                                .id("title")
+                                .font_body()
+                                .line_clamp(1),
+                        )
+                        .child(
+                            Label::new(detail(entry))
+                                .id("detail")
+                                .font_caption()
+                                .text_secondary(cx)
+                                .line_clamp(1),
+                        ),
                 )
-                .child(Label::new(when(&entry.at)).id("when").flex_shrink_0().font_caption().text_secondary(cx)),
+                .child(
+                    Label::new(when(&entry.at))
+                        .id("when")
+                        .flex_shrink_0()
+                        .font_caption()
+                        .text_secondary(cx),
+                ),
         )
         .child(divider(cx))
         .into_any_element()
@@ -213,7 +286,12 @@ fn title(e: &ActivityEntry) -> String {
         ActivityEntryEvent::Resume => "Chose a resume for a job",
         ActivityEntryEvent::Cover => "Chose a cover letter for a job",
     };
-    match e.host.as_deref().map(|host| one_line(host, MAX_LINE)).filter(|host| !host.is_empty()) {
+    match e
+        .host
+        .as_deref()
+        .map(|host| one_line(host, MAX_LINE))
+        .filter(|host| !host.is_empty())
+    {
         Some(host) => format!("{verb} on {host}"),
         None => verb.to_owned(),
     }
@@ -225,7 +303,11 @@ fn detail(e: &ActivityEntry) -> String {
         Source::Safari => "Safari",
         Source::App => "App",
     };
-    let counts = e.counts.iter().flatten().map(|(name, n)| format!("{name} {n}"));
+    let counts = e
+        .counts
+        .iter()
+        .flatten()
+        .map(|(name, n)| format!("{name} {n}"));
     let parts: Vec<String> = std::iter::once(source.to_owned()).chain(counts).collect();
     one_line(&parts.join(" · "), MAX_LINE)
 }

@@ -30,8 +30,16 @@ pub struct SourceAttributionBadge {
 }
 
 impl SourceAttributionBadge {
-    pub fn new(source: Option<&str>, note: Option<&str>, style: SourceAttributionBadgeStyle) -> Self {
-        Self { source: source.map(str::to_owned), note: note.map(str::to_owned), style }
+    pub fn new(
+        source: Option<&str>,
+        note: Option<&str>,
+        style: SourceAttributionBadgeStyle,
+    ) -> Self {
+        Self {
+            source: source.map(str::to_owned),
+            note: note.map(str::to_owned),
+            style,
+        }
     }
 }
 
@@ -40,21 +48,38 @@ impl RenderOnce for SourceAttributionBadge {
         let (source, note) = (self.source.as_deref(), self.note.as_deref());
         let is_card = self.style == SourceAttributionBadgeStyle::Card;
         let spoken = source_attribution::accessibility_label(source, note);
-        v_flex().id("source_attribution").test_support().min_w_0().when_some(spoken, |this, spoken| {
-            this.role(Role::Group)
-                .aria_label(spoken)
-                .gap(px(2.))
-                .when(is_card, |this| this.items_end().text_right())
-                .children(source_attribution::row_label(source).map(|label| {
-                    let label = Label::new(label).id("source_attribution.source").text_secondary(cx);
-                    if is_card { label.font_caption2().font_medium() } else { label.font_caption().font_semibold() }
-                }))
-                .children(source_attribution::row_note(note).map(|note| {
-                    let note =
-                        Label::new(note).id("source_attribution.note").selectable(true).w_full().text_secondary(cx);
-                    if is_card { note.font_caption2().line_clamp(2) } else { note.font_caption() }
-                }))
-        })
+        v_flex()
+            .id("source_attribution")
+            .test_support()
+            .min_w_0()
+            .when_some(spoken, |this, spoken| {
+                this.role(Role::Group)
+                    .aria_label(spoken)
+                    .gap(px(2.))
+                    .when(is_card, |this| this.items_end().text_right())
+                    .children(source_attribution::row_label(source).map(|label| {
+                        let label = Label::new(label)
+                            .id("source_attribution.source")
+                            .text_secondary(cx);
+                        if is_card {
+                            label.font_caption2().font_medium()
+                        } else {
+                            label.font_caption().font_semibold()
+                        }
+                    }))
+                    .children(source_attribution::row_note(note).map(|note| {
+                        let note = Label::new(note)
+                            .id("source_attribution.note")
+                            .selectable(true)
+                            .w_full()
+                            .text_secondary(cx);
+                        if is_card {
+                            note.font_caption2().line_clamp(2)
+                        } else {
+                            note.font_caption()
+                        }
+                    }))
+            })
     }
 }
 
@@ -67,25 +92,34 @@ pub struct SourceAttributionFooter {
 
 impl RenderOnce for SourceAttributionFooter {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        v_flex().w_full().flex_shrink_0().when(!self.notes.is_empty(), |this| {
-            let spoken = SharedString::from(format!("Job board notices: {}", self.notes.join(" ")));
-            this.child(
-                v_flex()
-                    .id("jobs.sourceAttributionFooter")
-                    .role(Role::Group)
-                    .aria_label(spoken)
-                    .w_full()
-                    .gap_1()
-                    .px(px(10.))
-                    .py(px(6.))
-                    .bg(cx.theme().muted_foreground.opacity(0.06))
-                    .children(self.notes.into_iter().enumerate().map(|(i, note)| {
-                        let id = ElementId::from(("jobs.sourceAttributionFooter.note", i));
-                        Label::new(note).id(id).selectable(true).w_full().font_caption2().text_secondary(cx)
-                    })),
-            )
-            .child(divider(cx))
-        })
+        v_flex()
+            .w_full()
+            .flex_shrink_0()
+            .when(!self.notes.is_empty(), |this| {
+                let spoken =
+                    SharedString::from(format!("Job board notices: {}", self.notes.join(" ")));
+                this.child(
+                    v_flex()
+                        .id("jobs.sourceAttributionFooter")
+                        .role(Role::Group)
+                        .aria_label(spoken)
+                        .w_full()
+                        .gap_1()
+                        .px(px(10.))
+                        .py(px(6.))
+                        .bg(cx.theme().muted_foreground.opacity(0.06))
+                        .children(self.notes.into_iter().enumerate().map(|(i, note)| {
+                            let id = ElementId::from(("jobs.sourceAttributionFooter.note", i));
+                            Label::new(note)
+                                .id(id)
+                                .selectable(true)
+                                .w_full()
+                                .font_caption2()
+                                .text_secondary(cx)
+                        })),
+                )
+                .child(divider(cx))
+            })
     }
 }
 

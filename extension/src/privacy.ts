@@ -233,6 +233,45 @@ export function holdsSecret(text: string, secrets?: SecretFilter): boolean {
   return false;
 }
 
+const REGEX_META_RE = /[.*+?^${}()|[\]\\]/g;
+const REDACT_SENTINEL = "\u0000VANI_REDACTED\u0000";
+
+function escapeRegExp(s: string): string {
+  return s.replace(REGEX_META_RE, "\\$&");
+}
+
+/**
+ * Replace active credential passwords (exact match) and login-identifier tokens with "[redacted]"
+ * without blanking the surrounding string (for diagnostic HTML and FillReport free-text fields).
+ */
+export function redactSecrets(text: string, secrets?: SecretFilter): string {
+  if (!secrets || text === "") return text;
+  const passwords = (Array.isArray(secrets) ? secrets : (secrets as SecretRedactionList).passwords)
+    .filter(p => typeof p === "string" && p.length > 0)
+    .sort((a, b) => b.length - a.length);
+  const logins = (Array.isArray(secrets) ? [] : (secrets as SecretRedactionList).logins)
+    .filter(u => typeof u === "string" && u.length >= MIN_IDENT_CHARS)
+    .sort((a, b) => b.length - a.length);
+  if (passwords.length === 0 && logins.length === 0) return text;
+
+  let out = text;
+  for (const p of passwords) {
+    if (out.includes(p)) out = out.split(p).join(REDACT_SENTINEL);
+  }
+  for (const u of logins) {
+    out = out.replace(new RegExp(escapeRegExp(u), "gi"), REDACT_SENTINEL);
+    const wu = words(u);
+    if (wu.length >= MIN_IDENT_CHARS && wu !== u.toLowerCase() && ` ${words(out)} `.includes(` ${wu} `)) {
+      const parts = wu.split(" ").filter(Boolean).map(escapeRegExp);
+      if (parts.length > 0) {
+        const re = new RegExp(`(^|[^\\p{L}\\p{N}])(?:${parts.join("[^\\p{L}\\p{N}]+")})(?=$|[^\\p{L}\\p{N}])`, "giu");
+        out = out.replace(re, `$1${REDACT_SENTINEL}`);
+      }
+    }
+  }
+  return out.includes(REDACT_SENTINEL) ? out.split(REDACT_SENTINEL).join("[redacted]") : out;
+}
+
 /** Whether a key or wording leaks: it has the shape of a contact value or holds an identifying word (vani's PersonalShape and holds). */
 export function leaksNamed(s: string, idents: readonly string[], secrets?: SecretFilter): boolean {
   return personalShape(s) || holdsIdentifying(s, idents) || holdsSecret(s, secrets);

@@ -67,6 +67,11 @@ export function fillClaimHeld(): boolean {
   return fillClaimed;
 }
 
+/** The background-assigned fillId for the active claimed fill in this realm, if any. */
+export function currentFillId(): string | undefined {
+  return fillClaimed ? activeFillId : undefined;
+}
+
 /**
  * True only through the synchronous start of the fill the lock holder just called.
  * Cleared before that fill's first await resumes, so a later click is not treated as the holder.

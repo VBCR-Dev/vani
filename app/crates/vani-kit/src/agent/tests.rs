@@ -33,7 +33,12 @@ pub(crate) fn script(path: &Path, body: &str) {
         .stdin(std::process::Stdio::piped())
         .spawn()
         .expect("sh");
-    child.stdin.take().expect("stdin").write_all(body.as_bytes()).expect("write the script");
+    child
+        .stdin
+        .take()
+        .expect("stdin")
+        .write_all(body.as_bytes())
+        .expect("write the script");
     assert!(child.wait().expect("wait").success());
 }
 
@@ -58,14 +63,20 @@ pub(crate) fn poll_until(limit: Duration, condition: impl Fn() -> bool) -> bool 
 const SHORT: Duration = Duration::from_secs(5);
 
 fn table(runner: impl Fn(JobKind, &[u8]) -> Vec<u8> + Send + Sync + 'static) -> AgentJobs {
-    AgentJobs::new(AgentJobs::TTL, Arc::new(OffsetDateTime::now_utc), Arc::new(runner))
+    AgentJobs::new(
+        AgentJobs::TTL,
+        Arc::new(OffsetDateTime::now_utc),
+        Arc::new(runner),
+    )
 }
 
 fn wait_done(jobs: &AgentJobs, id: &str) -> AgentJobsResult {
     let end = Instant::now() + SHORT;
     loop {
         match jobs.result(id) {
-            AgentJobsResult::Pending if Instant::now() < end => std::thread::sleep(Duration::from_millis(5)),
+            AgentJobsResult::Pending if Instant::now() < end => {
+                std::thread::sleep(Duration::from_millis(5))
+            }
             AgentJobsResult::Pending => panic!("job never finished"),
             done => return done,
         }
@@ -87,16 +98,33 @@ fn refuses_bad_jobs_before_running() {
         b"{}".to_vec()
     });
     assert_eq!(failure(&jobs, "rm", b"{}"), "unknown job kind rm");
-    assert_eq!(failure(&jobs, &"é".repeat(50), b"{}"), format!("unknown job kind {}", "é".repeat(40)));
-    assert_eq!(failure(&jobs, "draft", b""), "draft request must be 1..65536 bytes");
+    assert_eq!(
+        failure(&jobs, &"é".repeat(50), b"{}"),
+        format!("unknown job kind {}", "é".repeat(40))
+    );
+    assert_eq!(
+        failure(&jobs, "draft", b""),
+        "draft request must be 1..65536 bytes"
+    );
     let huge = vec![b' '; JobKind::Draft.max_request_bytes() + 1];
-    assert_eq!(failure(&jobs, "draft", &huge), "draft request must be 1..65536 bytes");
+    assert_eq!(
+        failure(&jobs, "draft", &huge),
+        "draft request must be 1..65536 bytes"
+    );
     for bad in [&b"[1]"[..], b"{nope", b"\xff\xfe", b"{} {}"] {
-        assert_eq!(failure(&jobs, "draft", bad), "draft request is not a JSON object");
+        assert_eq!(
+            failure(&jobs, "draft", bad),
+            "draft request is not a JSON object"
+        );
     }
     let deep = [&b"{\"a\":"[..], &b"[".repeat(60_000)].concat();
-    assert_eq!(failure(&jobs, "draft", &deep), "draft request is not a JSON object");
-    assert!(matches!(jobs.result("no-such-job"), AgentJobsResult::Error(why) if why.starts_with("no such job")));
+    assert_eq!(
+        failure(&jobs, "draft", &deep),
+        "draft request is not a JSON object"
+    );
+    assert!(
+        matches!(jobs.result("no-such-job"), AgentJobsResult::Error(why) if why.starts_with("no such job"))
+    );
     std::thread::sleep(Duration::from_millis(50));
     assert_eq!(ran.load(Ordering::SeqCst), 0);
     assert!(!jobs.has_work());
@@ -104,11 +132,23 @@ fn refuses_bad_jobs_before_running() {
 
 #[test]
 fn job_runs_once_and_its_result_is_handed_out_once() {
-    let jobs = table(|kind, request| json!({"kind": kind.raw_value(), "n": request.len()}).to_string().into_bytes());
+    let jobs = table(|kind, request| {
+        json!({"kind": kind.raw_value(), "n": request.len()})
+            .to_string()
+            .into_bytes()
+    });
     let id = jobs.start("suggest", br#"{"fields":[]}"#).expect("started");
-    let AgentJobsResult::Data(data) = wait_done(&jobs, &id) else { panic!("no result") };
-    assert_eq!(serde_json::from_slice::<Value>(&data).expect("json"), json!({"kind": "suggest", "n": 13}));
-    assert!(matches!(jobs.result(&id), AgentJobsResult::Error(_)), "a fetched result is gone");
+    let AgentJobsResult::Data(data) = wait_done(&jobs, &id) else {
+        panic!("no result")
+    };
+    assert_eq!(
+        serde_json::from_slice::<Value>(&data).expect("json"),
+        json!({"kind": "suggest", "n": 13})
+    );
+    assert!(
+        matches!(jobs.result(&id), AgentJobsResult::Error(_)),
+        "a fetched result is gone"
+    );
     assert!(!jobs.has_work());
 }
 
@@ -127,7 +167,10 @@ fn one_job_at_a_time() {
     assert!(!jobs.is_finished(&first));
     open.send(()).expect("open");
     wait_done(&jobs, &first);
-    assert!(jobs.start("draft", b"{}").is_ok(), "free again once finished");
+    assert!(
+        jobs.start("draft", b"{}").is_ok(),
+        "free again once finished"
+    );
     open.send(()).expect("open");
 }
 
@@ -135,21 +178,32 @@ fn one_job_at_a_time() {
 fn a_runner_that_panics_does_not_leave_the_agent_busy() {
     let runs = AtomicUsize::new(0);
     let jobs = table(move |_, _| {
-        assert!(runs.fetch_add(1, Ordering::SeqCst) > 0, "the first run fails");
+        assert!(
+            runs.fetch_add(1, Ordering::SeqCst) > 0,
+            "the first run fails"
+        );
         b"{}".to_vec()
     });
     let lost = jobs.start("draft", b"{}").expect("started");
     assert!(matches!(wait_done(&jobs, &lost), AgentJobsResult::Error(_)));
     let next = jobs.start("draft", b"{}").expect("not busy");
-    assert_eq!(wait_done(&jobs, &next), AgentJobsResult::Data(b"{}".to_vec()));
+    assert_eq!(
+        wait_done(&jobs, &next),
+        AgentJobsResult::Data(b"{}".to_vec())
+    );
 }
 
 #[test]
 fn unfetched_results_expire_and_are_bounded() {
     let seconds = Arc::new(AtomicI64::new(1_000_000));
     let clock = Arc::clone(&seconds);
-    let now = move || OffsetDateTime::from_unix_timestamp(clock.load(Ordering::SeqCst)).expect("time");
-    let jobs = AgentJobs::new(Duration::from_secs(60), Arc::new(now), Arc::new(|_, _| b"{}".to_vec()));
+    let now =
+        move || OffsetDateTime::from_unix_timestamp(clock.load(Ordering::SeqCst)).expect("time");
+    let jobs = AgentJobs::new(
+        Duration::from_secs(60),
+        Arc::new(now),
+        Arc::new(|_, _| b"{}".to_vec()),
+    );
     let mut ids = Vec::new();
     for _ in 0..AgentJobs::MAX_JOBS {
         let id = jobs.start("draft", b"{}").expect("started");
@@ -161,16 +215,24 @@ fn unfetched_results_expire_and_are_bounded() {
     assert!(jobs.has_work(), "kept within the ttl");
     seconds.fetch_add(1, Ordering::SeqCst);
     let gone = "no such job (it finished more than 60 s ago, or the agent restarted)";
-    assert_eq!(jobs.result(&ids[0]), AgentJobsResult::Error(gone.to_owned()));
+    assert_eq!(
+        jobs.result(&ids[0]),
+        AgentJobsResult::Error(gone.to_owned())
+    );
     assert!(!jobs.has_work());
 }
 
 #[test]
 fn a_job_id_is_a_random_version_4_uuid() {
     let ids: Vec<String> = (0..200).map(|_| job_id()).collect();
-    let shape = regex::Regex::new("^[0-9A-F]{8}-[0-9A-F]{4}-4[0-9A-F]{3}-[89AB][0-9A-F]{3}-[0-9A-F]{12}$").expect("regex");
+    let shape =
+        regex::Regex::new("^[0-9A-F]{8}-[0-9A-F]{4}-4[0-9A-F]{3}-[89AB][0-9A-F]{3}-[0-9A-F]{12}$")
+            .expect("regex");
     assert!(ids.iter().all(|id| shape.is_match(id)), "{ids:?}");
-    assert_eq!(ids.iter().collect::<std::collections::HashSet<_>>().len(), ids.len());
+    assert_eq!(
+        ids.iter().collect::<std::collections::HashSet<_>>().len(),
+        ids.len()
+    );
 }
 
 #[test]
@@ -185,7 +247,10 @@ fn autofill_kind_bounds() {
         "a request the browser can send in one message"
     );
     assert!(!kind.builds_resume());
-    assert!(kind.uses_model(), "the manvi provider needs the account launcher");
+    assert!(
+        kind.uses_model(),
+        "the manvi provider needs the account launcher"
+    );
     // A CLI provider runs on its own login: no key, no launcher. Manvi or an unreadable request: the usual keys.
     // An omitted or empty "provider" is the default's.
     for (request, default, want) in [
@@ -205,13 +270,23 @@ fn autofill_kind_bounds() {
         ("", "claude-code", true),
         ("[]", "claude-code", true),
     ] {
-        assert_eq!(kind.uses_model_for(request.as_bytes(), default), want, "{request} with {default}");
+        assert_eq!(
+            kind.uses_model_for(request.as_bytes(), default),
+            want,
+            "{request} with {default}"
+        );
     }
     let cli = br#"{"provider":"claude-code"}"#;
-    assert!(JobKind::Draft.uses_model_for(cli, "claude-code"), "only autofill reads the provider");
+    assert!(
+        JobKind::Draft.uses_model_for(cli, "claude-code"),
+        "only autofill reads the provider"
+    );
     let jobs = table(|_, _| b"{}".to_vec());
     assert!(jobs.start("autofill", br#"{"v":1}"#).is_ok());
-    assert!(jobs.start("autofill", &vec![b' '; kind.max_request_bytes() + 1]).is_err());
+    assert!(
+        jobs.start("autofill", &vec![b' '; kind.max_request_bytes() + 1])
+            .is_err()
+    );
 }
 
 // MARK: the client's budgets
@@ -233,23 +308,48 @@ fn waits(body: impl FnOnce(&XPCAgentClient)) -> Vec<Duration> {
 #[test]
 fn job_hop_waits_at_least_ten_seconds_and_identity_stays_at_five() {
     use XPCAgentClientHopBudget::{Ingest, Job, Short};
-    assert_eq!(XPCAgentClient::CALL_TIMEOUT, Duration::from_secs(5), "identity and reachable keep the 5 s hop");
-    assert!(XPCAgentClient::JOB_CALL_TIMEOUT >= Duration::from_secs(10), "start and result use the job budget");
-    assert_eq!(XPCAgentClient::INGEST_CALL_TIMEOUT, JobsClient::INGEST_TIMEOUT + Duration::from_secs(5));
-    assert_eq!(XPCAgentClient::timeout(Job), XPCAgentClient::JOB_CALL_TIMEOUT);
+    assert_eq!(
+        XPCAgentClient::CALL_TIMEOUT,
+        Duration::from_secs(5),
+        "identity and reachable keep the 5 s hop"
+    );
+    assert!(
+        XPCAgentClient::JOB_CALL_TIMEOUT >= Duration::from_secs(10),
+        "start and result use the job budget"
+    );
+    assert_eq!(
+        XPCAgentClient::INGEST_CALL_TIMEOUT,
+        JobsClient::INGEST_TIMEOUT + Duration::from_secs(5)
+    );
+    assert_eq!(
+        XPCAgentClient::timeout(Job),
+        XPCAgentClient::JOB_CALL_TIMEOUT
+    );
     assert_eq!(XPCAgentClient::timeout(Short), XPCAgentClient::CALL_TIMEOUT);
-    assert_eq!(XPCAgentClient::timeout(Ingest), XPCAgentClient::INGEST_CALL_TIMEOUT);
+    assert_eq!(
+        XPCAgentClient::timeout(Ingest),
+        XPCAgentClient::INGEST_CALL_TIMEOUT
+    );
 
     let started = Instant::now();
     let seen = waits(|client| {
-        assert_eq!(client.start("suggest", b"{}"), XPCAgentClient::unreachable());
+        assert_eq!(
+            client.start("suggest", b"{}"),
+            XPCAgentClient::unreachable()
+        );
         assert_eq!(client.result("j")["code"], "agent");
         assert_eq!(client.identity(), None);
         assert!(!client.reachable());
     });
-    let (job, short) = (XPCAgentClient::JOB_CALL_TIMEOUT, XPCAgentClient::CALL_TIMEOUT);
+    let (job, short) = (
+        XPCAgentClient::JOB_CALL_TIMEOUT,
+        XPCAgentClient::CALL_TIMEOUT,
+    );
     assert_eq!(seen, [job, job, short, short]);
-    assert!(started.elapsed() < Duration::from_secs(2), "the hook must not wait out either budget");
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "the hook must not wait out either budget"
+    );
 }
 
 /// ingest stays on its own budget. find and mark stay on the short hop.
@@ -262,7 +362,10 @@ fn ingest_keeps_its_budget() {
     });
     let short = XPCAgentClient::CALL_TIMEOUT;
     assert_eq!(seen, [XPCAgentClient::INGEST_CALL_TIMEOUT, short, short]);
-    assert_ne!(XPCAgentClient::INGEST_CALL_TIMEOUT, XPCAgentClient::JOB_CALL_TIMEOUT);
+    assert_ne!(
+        XPCAgentClient::INGEST_CALL_TIMEOUT,
+        XPCAgentClient::JOB_CALL_TIMEOUT
+    );
 }
 
 #[test]
@@ -273,11 +376,17 @@ fn contacts_wait_covers_the_draft_runner_budgets() {
     let seen = waits(|client| {
         for request in [&get, &choose] {
             let reply = client.run(request);
-            assert_eq!((&reply["status"], &reply["code"]), (&json!("not_run"), &json!("agent")));
+            assert_eq!(
+                (&reply["status"], &reply["code"]),
+                (&json!("not_run"), &json!("agent"))
+            );
             assert_eq!(reply["failure_scope"], "host");
         }
     });
-    assert_eq!(seen, [contacts::SHORT_XPC_SECONDS, contacts::CHOOSE_XPC_SECONDS]);
+    assert_eq!(
+        seen,
+        [contacts::SHORT_XPC_SECONDS, contacts::CHOOSE_XPC_SECONDS]
+    );
     const { assert!(contacts::SHORT_XPC_SECONDS.as_secs() > contacts::SHORT_TIMEOUT.as_secs()) };
     const { assert!(contacts::CHOOSE_XPC_SECONDS.as_secs() > contacts::CHOOSE_TIMEOUT.as_secs()) };
 }
@@ -290,7 +399,11 @@ fn the_first_reply_wins_and_a_closed_box_ends_the_wait() {
     reply.set(1);
     reply.set(2);
     reply.close();
-    assert_eq!(reply.wait(Duration::ZERO), Some(1), "a value set before the connection failed is still the answer");
+    assert_eq!(
+        reply.wait(Duration::ZERO),
+        Some(1),
+        "a value set before the connection failed is still the answer"
+    );
 
     let closed: ReplyBox<i32> = ReplyBox::new();
     let started = Instant::now();
@@ -308,16 +421,37 @@ fn the_first_reply_wins_and_a_closed_box_ends_the_wait() {
 #[test]
 fn replies_are_worded_for_the_browser() {
     let text = |s: &str| Some(s.to_owned());
-    assert_eq!(Value::from(start_reply(text("ID"), None)), json!({"job": "ID"}));
-    assert_eq!(Value::from(start_reply(None, text("busy"))), json!({"error": "busy", "code": "busy"}));
+    assert_eq!(
+        Value::from(start_reply(text("ID"), None)),
+        json!({"job": "ID"})
+    );
+    assert_eq!(
+        Value::from(start_reply(None, text("busy"))),
+        json!({"error": "busy", "code": "busy"})
+    );
     let refused = json!({"error": "the agent refused the job", "code": "bad_request"});
     assert_eq!(Value::from(start_reply(None, None)), refused);
 
     let done = json!({"done": true, "reply": {"fields": []}});
-    assert_eq!(Value::from(result_reply(Some(br#"{"fields":[]}"#.to_vec()), false, None)), done);
-    assert_eq!(Value::from(result_reply(None, true, None)), json!({"pending": true}));
+    assert_eq!(
+        Value::from(result_reply(
+            Some(br#"{"fields":[]}"#.to_vec()),
+            false,
+            None
+        )),
+        done
+    );
+    assert_eq!(
+        Value::from(result_reply(None, true, None)),
+        json!({"pending": true})
+    );
     let nothing = json!({"error": "the agent sent no result", "code": "agent"});
-    for bad in [None, Some(b"[]".to_vec()), Some(b"nope".to_vec()), Some(Vec::new())] {
+    for bad in [
+        None,
+        Some(b"[]".to_vec()),
+        Some(b"nope".to_vec()),
+        Some(Vec::new()),
+    ] {
         assert_eq!(Value::from(result_reply(bad, false, None)), nothing);
     }
     assert_eq!(result_reply(None, false, text("gone"))["error"], "gone");
@@ -332,20 +466,31 @@ impl Echo {
     pub(super) fn new() -> Arc<Echo> {
         Arc::new(Echo(table(|kind, request| {
             let request: Value = serde_json::from_slice(request).unwrap_or_default();
-            json!({"kind": kind.raw_value(), "request": request}).to_string().into_bytes()
+            json!({"kind": kind.raw_value(), "request": request})
+                .to_string()
+                .into_bytes()
         })))
     }
 }
 
 impl AgentXPC for Echo {
-    fn start(&self, kind: &str, request: &[u8], reply: Box<dyn FnOnce(Option<String>, Option<String>) + Send>) {
+    fn start(
+        &self,
+        kind: &str,
+        request: &[u8],
+        reply: Box<dyn FnOnce(Option<String>, Option<String>) + Send>,
+    ) {
         match self.0.start(kind, request) {
             Ok(id) => reply(Some(id), None),
             Err(error) => reply(None, Some(error)),
         }
     }
 
-    fn result(&self, job: &str, reply: Box<dyn FnOnce(Option<Vec<u8>>, bool, Option<String>) + Send>) {
+    fn result(
+        &self,
+        job: &str,
+        reply: Box<dyn FnOnce(Option<Vec<u8>>, bool, Option<String>) + Send>,
+    ) {
         match self.0.result(job) {
             AgentJobsResult::Data(data) => reply(Some(data), false, None),
             AgentJobsResult::Pending => reply(None, true, None),
@@ -416,11 +561,24 @@ mod over_the_socket {
     #[test]
     fn a_job_crosses_the_socket_and_comes_back() {
         let (_dir, path, client) = agent();
-        assert_eq!(std::fs::metadata(&path).expect("socket").permissions().mode() & 0o777, 0o600);
+        assert_eq!(
+            std::fs::metadata(&path)
+                .expect("socket")
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
         assert!(client.reachable());
-        assert_eq!(client.identity().as_deref(), Some("/Applications/Vani Apply.app"));
+        assert_eq!(
+            client.identity().as_deref(),
+            Some("/Applications/Vani Apply.app")
+        );
         assert_eq!(client.start("rm", b"{}")["code"], "bad_request");
-        assert_eq!(client.start("draft", b"not json")["error"], "draft request is not a JSON object");
+        assert_eq!(
+            client.start("draft", b"not json")["error"],
+            "draft request is not a JSON object"
+        );
         let started = client.start("draft", r#"{"label":"Über \"us\""}"#.as_bytes());
         let id = started["job"].as_str().expect("a job id");
         let mut reply = client.result(id);
@@ -428,7 +586,8 @@ mod over_the_socket {
             std::thread::sleep(Duration::from_millis(5));
             reply = client.result(id);
         }
-        let want = json!({"done": true, "reply": {"kind": "draft", "request": {"label": "Über \"us\""}}});
+        let want =
+            json!({"done": true, "reply": {"kind": "draft", "request": {"label": "Über \"us\""}}});
         assert_eq!(Value::from(reply), want);
         assert_eq!(client.result(id)["code"], "agent", "handed out once");
     }
@@ -442,11 +601,23 @@ mod over_the_socket {
                 body(agent, Box::new(move |data, error| reply.set((data, error))));
             })
         };
-        assert_eq!(ask(|a, r| a.find("https://a.test/1", r)), Some((Some(br#"{"url":"https://a.test/1"}"#.to_vec()), None)));
-        assert_eq!(ask(|a, r| a.ingest(br#"{"v":1,"n":[1.5,null]}"#, r)), Some((Some(br#"{"v":1,"n":[1.5,null]}"#.to_vec()), None)));
-        assert_eq!(ask(|a, r| a.contacts(b"not json", r)), Some((Some(b"not json".to_vec()), None)));
+        assert_eq!(
+            ask(|a, r| a.find("https://a.test/1", r)),
+            Some((Some(br#"{"url":"https://a.test/1"}"#.to_vec()), None))
+        );
+        assert_eq!(
+            ask(|a, r| a.ingest(br#"{"v":1,"n":[1.5,null]}"#, r)),
+            Some((Some(br#"{"v":1,"n":[1.5,null]}"#.to_vec()), None))
+        );
+        assert_eq!(
+            ask(|a, r| a.contacts(b"not json", r)),
+            Some((Some(b"not json".to_vec()), None))
+        );
         let refused = Some("the diagnostic bundle did not run".to_owned());
-        assert_eq!(ask(|a, r| a.export_diagnostic_bundle(b"{}", r)), Some((None, refused)));
+        assert_eq!(
+            ask(|a, r| a.export_diagnostic_bundle(b"{}", r)),
+            Some((None, refused))
+        );
         // An agent that drops a call without answering ends the wait; the caller does not sit it out.
         let started = Instant::now();
         assert_eq!(ask(|a, r| a.similar(b"{}", r)), None);
@@ -467,7 +638,10 @@ mod over_the_socket {
         let send = |size: usize| {
             let payload = json!({"pdf": "A".repeat(size)}).to_string().into_bytes();
             client.call(SHORT, |agent, reply: ReplyBox<usize>| {
-                agent.ingest(&payload, Box::new(move |data, _| reply.set(data.map_or(0, |d| d.len()))));
+                agent.ingest(
+                    &payload,
+                    Box::new(move |data, _| reply.set(data.map_or(0, |d| d.len()))),
+                );
             })
         };
         assert_eq!(send(900 * 1024), Some(900 * 1024 + 10));
@@ -480,7 +654,10 @@ mod over_the_socket {
         RUNTIME_DIR.set(Some(dir.path().to_owned()));
         let started = Instant::now();
         let client = XPCAgentClient::new("no-such-service");
-        assert_eq!(client.start("suggest", b"{}"), XPCAgentClient::unreachable());
+        assert_eq!(
+            client.start("suggest", b"{}"),
+            XPCAgentClient::unreachable()
+        );
         assert_eq!(client.identity(), None);
         RUNTIME_DIR.set(None);
         assert!(!client.reachable(), "no runtime folder");
@@ -499,11 +676,20 @@ mod over_the_socket {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("odd.sock");
         let listener = UnixListener::bind(&path).expect("bind");
-        let replies = [frame(u32::MAX, b""), frame(8, b"nope"), frame(4, b"nope"), frame(0, b""), message(&json!([])), vec![1]];
+        let replies = [
+            frame(u32::MAX, b""),
+            frame(8, b"nope"),
+            frame(4, b"nope"),
+            frame(0, b""),
+            message(&json!([])),
+            vec![1],
+        ];
         let count = replies.len();
         std::thread::spawn(move || {
             for reply in replies {
-                let Ok((mut stream, _)) = listener.accept() else { return };
+                let Ok((mut stream, _)) = listener.accept() else {
+                    return;
+                };
                 let _ = stream.read(&mut [0; 256]);
                 let _ = stream.write_all(&reply);
             }
@@ -512,15 +698,24 @@ mod over_the_socket {
             drop(held);
         });
         let ask = |timeout| {
-            socket::call(&path, timeout, ReplyBox::new(), |agent, reply: ReplyBox<String>| {
-                agent.identity(Box::new(move |bundle| reply.set(bundle)));
-            })
+            socket::call(
+                &path,
+                timeout,
+                ReplyBox::new(),
+                |agent, reply: ReplyBox<String>| {
+                    agent.identity(Box::new(move |bundle| reply.set(bundle)));
+                },
+            )
         };
         let started = Instant::now();
         for _ in 0..count {
             assert_eq!(ask(SHORT), None);
         }
-        assert_eq!(ask(Duration::from_millis(200)), None, "a mute agent is waited for no longer than the budget");
+        assert_eq!(
+            ask(Duration::from_millis(200)),
+            None,
+            "a mute agent is waited for no longer than the budget"
+        );
         assert!(started.elapsed() < SHORT);
     }
 
@@ -549,11 +744,17 @@ mod over_the_socket {
     #[test]
     fn a_crowd_of_idle_callers_is_capped_and_let_go() {
         let (_dir, path, client) = agent();
-        let mut crowd: Vec<UnixStream> = (0..32).map(|_| UnixStream::connect(&path).expect("connect")).collect();
+        let mut crowd: Vec<UnixStream> = (0..32)
+            .map(|_| UnixStream::connect(&path).expect("connect"))
+            .collect();
         let mut refused = UnixStream::connect(&path).expect("connect");
         refused.set_read_timeout(Some(SHORT)).expect("timeout");
-        assert_eq!(refused.read(&mut [0; 1]).unwrap_or(0), 0, "one past the cap is closed at once");
-        crowd.truncate(0);
+        assert_eq!(
+            refused.read(&mut [0; 1]).unwrap_or(0),
+            0,
+            "one past the cap is closed at once"
+        );
+        crowd.clear();
         assert!(poll_until(SHORT, || client.reachable()));
     }
 
@@ -568,7 +769,10 @@ mod over_the_socket {
 
         let file = dir.path().join("b.sock");
         std::fs::write(&file, "mine").expect("write");
-        assert!(socket::listen(&file, Echo::new()).is_err(), "a file that is not a socket is not removed");
+        assert!(
+            socket::listen(&file, Echo::new()).is_err(),
+            "a file that is not a socket is not removed"
+        );
         assert_eq!(std::fs::read_to_string(&file).expect("read"), "mine");
         assert!(socket::listen(&dir.path().join("missing/c.sock"), Echo::new()).is_err());
     }
@@ -590,13 +794,28 @@ fn kept(theirs: Option<&str>) -> Option<AgentIdentityReregister> {
 #[test]
 fn the_bundle_is_the_app_around_the_helpers_folder() {
     for (helpers, want) in [
-        ("/Applications/Vani Apply.app/Contents/Helpers", "/Applications/Vani Apply.app"),
-        ("/Applications/Vani Apply.app/Contents/Helpers/", "/Applications/Vani Apply.app"),
-        ("/Applications/x/../Vani Apply.app/Contents/Helpers", "/Applications/Vani Apply.app"),
+        (
+            "/Applications/Vani Apply.app/Contents/Helpers",
+            "/Applications/Vani Apply.app",
+        ),
+        (
+            "/Applications/Vani Apply.app/Contents/Helpers/",
+            "/Applications/Vani Apply.app",
+        ),
+        (
+            "/Applications/x/../Vani Apply.app/Contents/Helpers",
+            "/Applications/Vani Apply.app",
+        ),
         // Not inside a bundle (a plain build product, or a look-alike folder): the folder itself.
         ("/no-such/build/debug", "/no-such/build/debug"),
-        ("/no-such/NotAnApp/Contents/Helpers", "/no-such/NotAnApp/Contents/Helpers"),
-        ("/no-such/X.app/Resources/Helpers", "/no-such/X.app/Resources/Helpers"),
+        (
+            "/no-such/NotAnApp/Contents/Helpers",
+            "/no-such/NotAnApp/Contents/Helpers",
+        ),
+        (
+            "/no-such/X.app/Resources/Helpers",
+            "/no-such/X.app/Resources/Helpers",
+        ),
         ("/", "/"),
     ] {
         assert_eq!(bundle_path(Path::new(helpers)), want, "{helpers}");
@@ -614,7 +833,11 @@ fn the_bundle_resolves_symlinks() {
     let real = bundle_path(&helpers);
     assert!(real.ends_with("/Real.app"), "{real}");
     assert_eq!(bundle_path(&link.join("Contents/Helpers")), real);
-    assert_eq!(reregister(false, Some(&real), &link), None, "one bundle by two names is still this app");
+    assert_eq!(
+        reregister(false, Some(&real), &link),
+        None,
+        "one bundle by two names is still this app"
+    );
 }
 
 #[test]
@@ -622,7 +845,10 @@ fn an_agent_from_another_copy_is_replaced() {
     let look_alike = format!("{OWN}x");
     let rig = "/private/tmp/vani-rank-pkg/macos/build/Vani Apply.app";
     for foreign in [rig, "/Applications/Vani Apply.app", &look_alike, "/", ""] {
-        assert_eq!(kept(Some(foreign)), Some(AgentIdentityReregister::Foreign(foreign.to_owned())));
+        assert_eq!(
+            kept(Some(foreign)),
+            Some(AgentIdentityReregister::Foreign(foreign.to_owned()))
+        );
     }
 }
 
@@ -630,12 +856,21 @@ fn an_agent_from_another_copy_is_replaced() {
 fn only_this_apps_own_answering_agent_is_kept() {
     assert_eq!(kept(Some(OWN)), None);
     assert_eq!(kept(Some(&format!("{OWN}/"))), None);
-    assert_eq!(kept(Some(&OWN.replace("/Vani Apply.app", "/./Vani Apply.app"))), None);
+    assert_eq!(
+        kept(Some(&OWN.replace("/Vani Apply.app", "/./Vani Apply.app"))),
+        None
+    );
     // Not answering (or an agent built before `identity`) reads as stale, never as this app's.
     assert_eq!(kept(None), Some(AgentIdentityReregister::Unreachable));
     // Register again always replaces it, even this app's own.
-    assert_eq!(reregister(true, Some(OWN), Path::new(OWN)), Some(AgentIdentityReregister::Repair));
-    assert_eq!(reregister(true, None, Path::new(OWN)), Some(AgentIdentityReregister::Repair));
+    assert_eq!(
+        reregister(true, Some(OWN), Path::new(OWN)),
+        Some(AgentIdentityReregister::Repair)
+    );
+    assert_eq!(
+        reregister(true, None, Path::new(OWN)),
+        Some(AgentIdentityReregister::Repair)
+    );
 }
 
 #[test]
@@ -663,11 +898,21 @@ fn place_refuses_paths_that_leave_the_bundle() {
     let at = |relative: &str| place(&app, relative);
     create_dir_all(folder).expect("folder");
     write(&file, "ok").expect("write");
-    assert!(matches!(at(relative), BundleMemberPlace::File(_)), "a regular file inside the bundle");
+    assert!(
+        matches!(at(relative), BundleMemberPlace::File(_)),
+        "a regular file inside the bundle"
+    );
     let up = format!("Contents/../{relative}");
     let dot = "Contents/./Library/LaunchAgents/note.txt";
     let absolute = format!("/{relative}");
-    for bad in [&up, dot, "Contents//Library/LaunchAgents/note.txt", "", "Contents/Library/a\0b", &absolute] {
+    for bad in [
+        &up,
+        dot,
+        "Contents//Library/LaunchAgents/note.txt",
+        "",
+        "Contents/Library/a\0b",
+        &absolute,
+    ] {
         assert_eq!(at(bad), BundleMemberPlace::Absent, "{bad:?}");
     }
     assert_eq!(at("Contents/Library"), BundleMemberPlace::NotFile);
@@ -683,28 +928,47 @@ fn place_refuses_paths_that_leave_the_bundle() {
 
     remove_file(&file).expect("remove");
     symlink("../../../../missing-outside", &file).expect("link");
-    assert_eq!(at(relative), BundleMemberPlace::Outside, "a dangling relative link that climbs out is outside, not missing");
+    assert_eq!(
+        at(relative),
+        BundleMemberPlace::Outside,
+        "a dangling relative link that climbs out is outside, not missing"
+    );
 
     let contents = app.join("Contents");
     remove_dir_all(&contents).expect("remove");
     let evil = root.path().join("evil");
     create_dir_all(evil.join("Library/LaunchAgents")).expect("folder");
-    write(evil.join("Library/LaunchAgents/note.txt"), vec![0; 1024 * 1024]).expect("write");
+    write(
+        evil.join("Library/LaunchAgents/note.txt"),
+        vec![0; 1024 * 1024],
+    )
+    .expect("write");
     symlink(&evil, &contents).expect("link");
     assert_eq!(at(relative), BundleMemberPlace::Outside);
     remove_file(evil.join("Library/LaunchAgents/note.txt")).expect("remove");
-    assert_eq!(at(relative), BundleMemberPlace::Outside, "the same link with nothing at the far end is still outside");
+    assert_eq!(
+        at(relative),
+        BundleMemberPlace::Outside,
+        "the same link with nothing at the far end is still outside"
+    );
 
     remove_file(&contents).expect("remove");
     create_dir_all(folder).expect("folder");
     symlink("note.txt", &file).expect("link");
-    assert_eq!(at(relative), BundleMemberPlace::NotFile, "a link to itself is not a file");
+    assert_eq!(
+        at(relative),
+        BundleMemberPlace::NotFile,
+        "a link to itself is not a file"
+    );
     // A bundle reached by a link is the bundle.
     remove_file(&file).expect("remove");
     write(&file, "ok").expect("write");
     let alias = root.path().join("Alias.app");
     symlink(&app, &alias).expect("link");
-    assert!(matches!(place(&alias, relative), BundleMemberPlace::File(_)));
+    assert!(matches!(
+        place(&alias, relative),
+        BundleMemberPlace::File(_)
+    ));
 }
 
 #[cfg(unix)]
@@ -715,23 +979,46 @@ fn a_member_is_read_within_its_cap_and_only_inside_the_bundle() {
     std::fs::create_dir_all(&app).expect("folder");
     let file = app.join("f");
     std::fs::write(&file, "12345").expect("write");
-    assert_eq!(read(&file, &app, 5), BundleMemberMemberBytes::Data(b"12345".to_vec()));
+    assert_eq!(
+        read(&file, &app, 5),
+        BundleMemberMemberBytes::Data(b"12345".to_vec())
+    );
     assert_eq!(read(&file, &app, 4), BundleMemberMemberBytes::Oversized);
-    assert_eq!(read(&app.join("missing"), &app, 5), BundleMemberMemberBytes::Unreadable);
-    assert_eq!(read(&app, &app, 5), BundleMemberMemberBytes::Unreadable, "a folder");
+    assert_eq!(
+        read(&app.join("missing"), &app, 5),
+        BundleMemberMemberBytes::Unreadable
+    );
+    assert_eq!(
+        read(&app, &app, 5),
+        BundleMemberMemberBytes::Unreadable,
+        "a folder"
+    );
     let other = root.path().join("App.app.evil");
     std::fs::write(&other, "x").expect("write");
     assert_eq!(read(&other, &app, 5), BundleMemberMemberBytes::Outside);
     assert_eq!(executable(&other, &app), BundleMemberMemberRun::Outside);
     let link = app.join("link");
     std::os::unix::fs::symlink(&file, &link).expect("link");
-    assert_eq!(read(&link, &app, 5), BundleMemberMemberBytes::Unreadable, "the last component is not followed");
+    assert_eq!(
+        read(&link, &app, 5),
+        BundleMemberMemberBytes::Unreadable,
+        "the last component is not followed"
+    );
     assert_eq!(executable(&file, &app), BundleMemberMemberRun::No);
     script(&app.join("run"), "#!/bin/sh\n");
-    assert_eq!(executable(&app.join("run"), &app), BundleMemberMemberRun::Yes);
+    assert_eq!(
+        executable(&app.join("run"), &app),
+        BundleMemberMemberRun::Yes
+    );
     // A pipe nobody writes to does not hold the caller.
     let pipe = app.join("pipe");
-    assert!(std::process::Command::new("mkfifo").arg(&pipe).status().expect("mkfifo").success());
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(&pipe)
+            .status()
+            .expect("mkfifo")
+            .success()
+    );
     assert_eq!(read(&pipe, &app, 5), BundleMemberMemberBytes::Unreadable);
 }
 
@@ -750,7 +1037,11 @@ fn containment_is_by_components_and_strict() {
 #[test]
 fn a_sentence_is_one_bounded_line() {
     assert_eq!(sentence("a\r\n\nb\tc"), "a b\tc");
-    assert_eq!(sentence("no\0pe\u{200B}\u{202E}!"), "nope!", "control and format characters are dropped");
+    assert_eq!(
+        sentence("no\0pe\u{200B}\u{202E}!"),
+        "nope!",
+        "control and format characters are dropped"
+    );
     assert_eq!(sentence(" \n\0 "), "The system refused.");
     assert_eq!(sentence(""), "The system refused.");
     let long = sentence(&"e\u{301}".repeat(500));
@@ -760,14 +1051,20 @@ fn a_sentence_is_one_bounded_line() {
 
 #[test]
 fn not_found_line_prefers_a_bounded_error() {
-    assert_eq!(not_found_line(Some("no\npe"), true), "Could not register the login agent: no pe");
+    assert_eq!(
+        not_found_line(Some("no\npe"), true),
+        "Could not register the login agent: no pe"
+    );
     let quiet = "Not registered yet. Vani Apply registers it when it opens.";
     assert_eq!(not_found_line(Some(""), true), quiet);
     assert_eq!(not_found_line(None, true), quiet);
     let rebuild = "Not found in this copy of the app; rebuild it with scripts/bundle.sh.";
     assert_eq!(not_found_line(None, false), rebuild);
     let long = not_found_line(Some(&"y".repeat(500)), false);
-    assert_eq!(long, format!("Could not register the login agent: {}…", "y".repeat(CAP)));
+    assert_eq!(
+        long,
+        format!("Could not register the login agent: {}…", "y".repeat(CAP))
+    );
 }
 
 // MARK: what the agent runs, and the protocol in front of it
@@ -800,46 +1097,92 @@ printf '{"fields":[{"id":"q1","status":"manual","sub":"%s","or":"%s"}]}\n' "$1" 
     // owner's own config chooses, so the key travels as OPENROUTER_API_KEY.
     let with = |decision_key: KeyLookup| {
         let config_path = Some("/nonexistent/vani-agent-test/config.json".to_owned());
-        runner(&vani, DraftRunnerOptions { config_path, decision_key: Some(decision_key), ..Default::default() })
+        runner(
+            &vani,
+            DraftRunnerOptions {
+                config_path,
+                decision_key: Some(decision_key),
+                ..Default::default()
+            },
+        )
     };
-    let first = |runner: &DraftRunner, kind| reply_of(&runner.run_job(kind, br#"{"fields":[]}"#))["fields"][0].clone();
+    let first = |runner: &DraftRunner, kind| {
+        reply_of(&runner.run_job(kind, br#"{"fields":[]}"#))["fields"][0].clone()
+    };
     let keyed = with(key(Some("or-test")));
     let suggest = first(&keyed, JobKind::Suggest);
-    assert_eq!((&suggest["sub"], &suggest["or"]), (&json!("suggest"), &json!("match")));
-    assert_eq!(first(&keyed, JobKind::Draft)["or"], "unset", "a draft never gets it");
+    assert_eq!(
+        (&suggest["sub"], &suggest["or"]),
+        (&json!("suggest"), &json!("match"))
+    );
+    assert_eq!(
+        first(&keyed, JobKind::Draft)["or"],
+        "unset",
+        "a draft never gets it"
+    );
     // A Keychain refusal for the decision key is not fatal: vani falls back to Claude.
-    let denied = with(Arc::new(|| Err(crate::bank_validator::BankError::new("denied", None))));
+    let denied = with(Arc::new(|| {
+        Err(crate::bank_validator::BankError::new("denied", None))
+    }));
     assert_eq!(first(&denied, JobKind::Suggest)["or"], "unset");
 
     let garbage = fake_vani(dir.path(), "#!/bin/sh\ncat >/dev/null\necho nope\n");
-    let quiet = || DraftRunnerOptions { decision_key: Some(key(None)), ..Default::default() };
-    assert_eq!(reply_of(&runner(&garbage, quiet()).run_job(JobKind::Suggest, b"{}"))["code"], "provider");
+    let quiet = || DraftRunnerOptions {
+        decision_key: Some(key(None)),
+        ..Default::default()
+    };
+    assert_eq!(
+        reply_of(&runner(&garbage, quiet()).run_job(JobKind::Suggest, b"{}"))["code"],
+        "provider"
+    );
     let missing = runner(Path::new("/nonexistent/vani"), quiet());
-    assert_eq!(reply_of(&missing.run_job(JobKind::Draft, b"{}"))["code"], "config");
+    assert_eq!(
+        reply_of(&missing.run_job(JobKind::Draft, b"{}"))["code"],
+        "config"
+    );
 }
 
 #[test]
 fn an_unanswered_keychain_prompt_is_bounded() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let vani = fake_vani(dir.path(), "#!/bin/sh\ncat >/dev/null\necho '{\"fields\":[]}'\n");
+    let vani = fake_vani(
+        dir.path(),
+        "#!/bin/sh\ncat >/dev/null\necho '{\"fields\":[]}'\n",
+    );
     let hang: KeyLookup = Arc::new(|| {
         std::thread::sleep(Duration::from_secs(5));
         Ok(Some("late".to_owned()))
     });
     let with = |key, decision_key| {
         let keychain_timeout = Duration::from_millis(300);
-        runner(&vani, DraftRunnerOptions { keychain_timeout, key, decision_key: Some(decision_key), ..Default::default() })
+        runner(
+            &vani,
+            DraftRunnerOptions {
+                keychain_timeout,
+                key,
+                decision_key: Some(decision_key),
+                ..Default::default()
+            },
+        )
     };
     // The Anthropic key is required: a prompt nobody answers fails the job, quickly.
     let started = Instant::now();
     let required = with(Arc::clone(&hang), key(None));
-    assert_eq!(reply_of(&required.run_job(JobKind::Suggest, b"{}"))["code"], "keychain");
+    assert_eq!(
+        reply_of(&required.run_job(JobKind::Suggest, b"{}"))["code"],
+        "keychain"
+    );
     assert!(started.elapsed() < Duration::from_secs(2));
     // The decision key is optional: a hung prompt only skips it.
     let optional = with(key(None), hang);
     assert!(reply_of(&optional.run_job(JobKind::Suggest, b"{}"))["fields"].is_array());
     // A lookup that answers in time, or fails, passes straight through.
-    assert_eq!(DraftRunner::bounded(key(Some("k")), SHORT).expect("answered").as_deref(), Some("k"));
+    assert_eq!(
+        DraftRunner::bounded(key(Some("k")), SHORT)
+            .expect("answered")
+            .as_deref(),
+        Some("k")
+    );
     let denied: KeyLookup = Arc::new(|| Err(crate::bank_validator::BankError::new("denied", None)));
     assert!(DraftRunner::bounded(denied, SHORT).is_err());
 }
@@ -853,7 +1196,10 @@ fn helpers_directory_ignores_a_relative_argv0() {
         Path::new("/Applications/Vani Apply.app/Contents/Helpers")
     );
     // Without a known executable it falls back to argv[0].
-    assert_eq!(vani_process::helpers_directory("/opt/x/vani-apply-host", None), Path::new("/opt/x"));
+    assert_eq!(
+        vani_process::helpers_directory("/opt/x/vani-apply-host", None),
+        Path::new("/opt/x")
+    );
 }
 
 /// An AgentClient backed by an in-process job table, so the protocol is tested without a transport.
@@ -880,12 +1226,21 @@ impl AgentClient for LocalAgent {
 fn protocol_job_ops_from_both_browsers() {
     let dir = tempfile::tempdir().expect("tempdir");
     let store = BankStore::new(dir.path(), 1 << 20, Duration::from_secs(5));
-    let agent = LocalAgent(table(|_, _| br#"{"fields":[{"id":"q1","status":"drafted","draft":"Because."}]}"#.to_vec()));
-    let options = NativeProtocolOptions { agent: Some(Arc::new(agent)), ..Default::default() };
-    let ask = |request: &Value, source| native_protocol::handle(request, &store, source, &options, None);
+    let agent = LocalAgent(table(|_, _| {
+        br#"{"fields":[{"id":"q1","status":"drafted","draft":"Because."}]}"#.to_vec()
+    }));
+    let options = NativeProtocolOptions {
+        agent: Some(Arc::new(agent)),
+        ..Default::default()
+    };
+    let ask =
+        |request: &Value, source| native_protocol::handle(request, &store, source, &options, None);
     let field = json!({"id": "q1", "label": "Why us?", "kind": "textarea"});
     for source in [Source::Safari, Source::Chrome] {
-        let started = ask(&json!({"op": "jobStart", "kind": "suggest", "request": {"fields": [field.clone()]}}), source);
+        let started = ask(
+            &json!({"op": "jobStart", "kind": "suggest", "request": {"fields": [field.clone()]}}),
+            source,
+        );
         let id = started["job"].as_str().expect("a job id");
         let mut reply = started.clone();
         for _ in 0..200 {
@@ -937,25 +1292,40 @@ fn contacts_payloads_are_validated_and_an_unconfigured_jarvis_is_not_run() {
         r#"{"op":"import","items":[{"key":"","text":"x"}]}"#,
         &huge,
     ] {
-        assert!(contacts::validated_request(bad.as_bytes()).is_none(), "{}", &bad[..bad.len().min(60)]);
+        assert!(
+            contacts::validated_request(bad.as_bytes()).is_none(),
+            "{}",
+            &bad[..bad.len().min(60)]
+        );
     }
     // Valid payloads strip unexpected fields and keep allowed ones.
     let get = br#"{"op":"get","key":"email","extra":"ignored"}"#;
-    assert_eq!(contacts::validated_request(get).map(Value::from), Some(json!({"op": "get", "key": "email"})));
+    assert_eq!(
+        contacts::validated_request(get).map(Value::from),
+        Some(json!({"op": "get", "key": "email"}))
+    );
 
     let dir = tempfile::tempdir().expect("tempdir");
     let ask = || {
-        let reply = contacts::agent_reply(get, dir.path(), &Default::default(), || panic!("the runner is not asked"));
+        let reply = contacts::agent_reply(get, dir.path(), &Default::default(), || {
+            panic!("the runner is not asked")
+        });
         reply_of(&reply.expect("a reply"))
     };
     let unsupported = ask();
-    assert_eq!((&unsupported["code"], &unsupported["status"]), (&json!("unsupported"), &json!("not_run")));
+    assert_eq!(
+        (&unsupported["code"], &unsupported["status"]),
+        (&json!("unsupported"), &json!("not_run"))
+    );
     assert_eq!(unsupported["failure_scope"], "host");
     // A broken jarvis.json is not read as "no Jarvis".
     let broken = r#"{"binary":"/nonexistent/jarvis","root":"/nonexistent"}"#;
     std::fs::write(dir.path().join(JarvisLocation::FILE_NAME), broken).expect("write");
     let unavailable = ask();
-    assert_eq!((&unavailable["code"], &unavailable["status"]), (&json!("unavailable"), &json!("not_run")));
+    assert_eq!(
+        (&unavailable["code"], &unavailable["status"]),
+        (&json!("unavailable"), &json!("not_run"))
+    );
     assert_eq!(unavailable["failure_scope"], "host");
     assert_eq!(unavailable[contacts::JARVIS_OWNS_CONTACTS_KEY], true);
 }
@@ -969,25 +1339,54 @@ fn contacts_failures_name_their_scope_and_keep_vanis_own() {
     std::fs::create_dir(&root).expect("folder");
     let jarvis = JarvisLocation::new(jarvis_binary.to_string_lossy(), root.to_string_lossy(), "");
     let ask = |vani: &Path, jarvis: &JarvisLocation, request: Value, timeout: u64| {
-        let options = DraftRunnerOptions { keys: DraftRunnerKeySource::NoKey, decision_key: Some(key(None)), ..Default::default() };
+        let options = DraftRunnerOptions {
+            keys: DraftRunnerKeySource::NoKey,
+            decision_key: Some(key(None)),
+            ..Default::default()
+        };
         let request = request.as_object().expect("object").clone();
         runner(vani, options).contacts(&request, jarvis, Some(Duration::from_millis(timeout)))
     };
     let choose = json!({"op": "choose", "label": "Hobby", "kind": "text"});
     let bad = JarvisLocation::new("/nonexistent/jarvis", "/nonexistent/root", "");
     let unconfigured = ask(Path::new("/nonexistent/vani"), &bad, choose.clone(), 2000);
-    assert_eq!((&unconfigured["status"], &unconfigured["failure_scope"]), (&json!("not_run"), &json!("host")));
+    assert_eq!(
+        (&unconfigured["status"], &unconfigured["failure_scope"]),
+        (&json!("not_run"), &json!("host"))
+    );
 
     // A timeout on choose is the model's; on get, the host's.
     let slow = fake_vani(dir.path(), "#!/bin/sh\nsleep 5\n");
-    for (request, scope) in [(choose.clone(), "model"), (json!({"op": "get", "key": "email"}), "host")] {
+    for (request, scope) in [
+        (choose.clone(), "model"),
+        (json!({"op": "get", "key": "email"}), "host"),
+    ] {
         let reply = ask(&slow, &jarvis, request, 200);
-        assert_eq!((&reply["status"], &reply["code"]), (&json!("not_run"), &json!("timeout")));
+        assert_eq!(
+            (&reply["status"], &reply["code"]),
+            (&json!("not_run"), &json!("timeout"))
+        );
         assert_eq!(reply["failure_scope"], scope);
     }
     let own = r#"{"status":"not_run","detail":"decision","note":"the check did not run","failure_scope":"model"}"#;
-    let preserved = ask(&fake_vani(dir.path(), &format!("#!/bin/sh\nprintf '%s' '{own}'\n")), &jarvis, choose.clone(), 2000);
-    assert_eq!((&preserved["detail"], &preserved["failure_scope"]), (&json!("decision"), &json!("model")));
-    let garbled = ask(&fake_vani(dir.path(), "#!/bin/sh\nprintf 'not-json'\n"), &jarvis, choose, 2000);
-    assert_eq!((&garbled["status"], &garbled["failure_scope"]), (&json!("not_run"), &json!("host")));
+    let preserved = ask(
+        &fake_vani(dir.path(), &format!("#!/bin/sh\nprintf '%s' '{own}'\n")),
+        &jarvis,
+        choose.clone(),
+        2000,
+    );
+    assert_eq!(
+        (&preserved["detail"], &preserved["failure_scope"]),
+        (&json!("decision"), &json!("model"))
+    );
+    let garbled = ask(
+        &fake_vani(dir.path(), "#!/bin/sh\nprintf 'not-json'\n"),
+        &jarvis,
+        choose,
+        2000,
+    );
+    assert_eq!(
+        (&garbled["status"], &garbled["failure_scope"]),
+        (&json!("not_run"), &json!("host"))
+    );
 }

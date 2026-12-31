@@ -38,7 +38,11 @@ pub fn chunk_ranges(data: &[u8]) -> Vec<Range<usize>> {
         while end < data.len() && data[end] & 0xC0 == 0x80 {
             end += 1;
         }
-        let scalar_cost = if end - i == 1 { escaped_cost(data[i]) } else { end - i };
+        let scalar_cost = if end - i == 1 {
+            escaped_cost(data[i])
+        } else {
+            end - i
+        };
         if i > start && (end - start > CHUNK_SIZE || cost + scalar_cost > budget) {
             ranges.push(start..i);
             start = i;
@@ -90,7 +94,10 @@ pub fn read_message(h: &mut impl Read) -> anyhow::Result<Option<Vec<u8>>> {
         return Ok(None);
     };
     // `read_exactly` returned 4 bytes.
-    let n = head.iter().rev().fold(0usize, |n, b| n << 8 | usize::from(*b));
+    let n = head
+        .iter()
+        .rev()
+        .fold(0usize, |n, b| n << 8 | usize::from(*b));
     if n > MAX_REQUEST_BYTES {
         // Drain it so the stream stays in step, then refuse.
         let mut buf = vec![0; 64 * 1024];
@@ -169,7 +176,9 @@ pub fn reply_frame(request: &[u8], handle: impl FnOnce(&Value) -> Map<String, Va
 }
 
 fn error_body(message: &str) -> Vec<u8> {
-    serde_json::json!({ "error": message }).to_string().into_bytes()
+    serde_json::json!({ "error": message })
+        .to_string()
+        .into_bytes()
 }
 
 /// An op is echoed only when it is a short plain identifier: it comes from the request.

@@ -36,7 +36,10 @@ struct UseStatus {
 
 impl UseStatus {
     fn warning(message: &str) -> Self {
-        Self { message: message.to_owned(), is_warning: true }
+        Self {
+            message: message.to_owned(),
+            is_warning: true,
+        }
     }
 }
 
@@ -94,7 +97,9 @@ impl CoverLetterModel {
     }
 
     pub fn build(&mut self, job: &Job, cx: &mut Context<Self>) {
-        let Some(make) = self.client.clone().filter(|_| !self.busy) else { return };
+        let Some(make) = self.client.clone().filter(|_| !self.busy) else {
+            return;
+        };
         self.busy = true;
         self.status_key = Some(job.key.clone());
         self.update_status("Building the letter…", Some(false), cx);
@@ -102,13 +107,17 @@ impl CoverLetterModel {
         let work = blocking(cx, move || letter.build(&key));
         run(cx, async move |this, cx| {
             let status = match work.await {
-                CoverLetterClientOutcome::Success(saved) if saved.pdf => {
-                    UseStatus { message: format!("Saved v{}.", saved.version), is_warning: false }
+                CoverLetterClientOutcome::Success(saved) if saved.pdf => UseStatus {
+                    message: format!("Saved v{}.", saved.version),
+                    is_warning: false,
+                },
+                CoverLetterClientOutcome::Success(saved) => UseStatus::warning(&format!(
+                    "Saved the text of v{}. The PDF could not be drawn.",
+                    saved.version
+                )),
+                CoverLetterClientOutcome::Failure { message, .. } => {
+                    UseStatus::warning(&agent::sentence(&message))
                 }
-                CoverLetterClientOutcome::Success(saved) => {
-                    UseStatus::warning(&format!("Saved the text of v{}. The PDF could not be drawn.", saved.version))
-                }
-                CoverLetterClientOutcome::Failure { message, .. } => UseStatus::warning(&agent::sentence(&message)),
             };
             let _ = this.update(cx, |m, cx| m.ended(&status, cx));
         });
@@ -117,13 +126,17 @@ impl CoverLetterModel {
     /// The child run, the file reads, the letter store write and the activity log all take locks or
     /// block on IO, so they run together off the main thread; only the status is set here.
     pub fn r#use(&mut self, job: &Job, cx: &mut Context<Self>) {
-        let Some(make) = self.client.clone().filter(|_| !self.busy) else { return };
+        let Some(make) = self.client.clone().filter(|_| !self.busy) else {
+            return;
+        };
         self.busy = true;
         self.status_key = Some(job.key.clone());
         self.update_status("Using the letter…", Some(false), cx);
         let targets = cover_binding::targets(job.url.as_deref(), job.apply_url.as_deref());
         let (key, letter, store) = (job.key.clone(), make(cx), (self.bank_store)(cx));
-        let work = blocking(cx, move || use_letter(&key, &targets, &letter, store.as_deref()));
+        let work = blocking(cx, move || {
+            use_letter(&key, &targets, &letter, store.as_deref())
+        });
         run(cx, async move |this, cx| {
             let status = work.await;
             let _ = this.update(cx, |m, cx| m.ended(&status, cx));
@@ -150,7 +163,9 @@ impl CoverLetterModel {
                 cx.notify();
                 match fetched {
                     Err(e) => m.update_status(&agent::sentence(&e.message), None, cx),
-                    Ok(None) => m.update_status("No stored cover letter to export for this job.", None, cx),
+                    Ok(None) => {
+                        m.update_status("No stored cover letter to export for this job.", None, cx)
+                    }
                     Ok(Some((entry, pdf, body))) => {
                         let (name, data) = match pdf {
                             Some(pdf) => (entry.name, pdf),
@@ -161,9 +176,15 @@ impl CoverLetterModel {
                 }
                 None
             });
-            let Ok(Some((panel, name, data))) = asked else { return };
-            let Some(dest) = cx.update(|cx| panel(&name, cx)).await else { return };
-            let written = cx.update(|cx| blocking(cx, move || write_export(&data, dest))).await;
+            let Ok(Some((panel, name, data))) = asked else {
+                return;
+            };
+            let Some(dest) = cx.update(|cx| panel(&name, cx)).await else {
+                return;
+            };
+            let written = cx
+                .update(|cx| blocking(cx, move || write_export(&data, dest)))
+                .await;
             let _ = this.update(cx, |m, cx| m.update_status(&written, None, cx));
         });
     }
@@ -192,13 +213,19 @@ impl CoverLetterModel {
 }
 
 fn letters(store: &BankStore) -> CoverStore {
-    CoverStore::new(store.directory.join("letters"), CoverStore::DEFAULT_LOCK_WAIT)
+    CoverStore::new(
+        store.directory.join("letters"),
+        CoverStore::DEFAULT_LOCK_WAIT,
+    )
 }
 
 /// Writes an exported letter (0600) and says how that went.
 fn write_export(data: &[u8], dest: PathBuf) -> String {
     match bank_store::atomic_write(data, &dest, "the letter") {
-        Ok(()) => format!("Exported {}.", dest.file_name().unwrap_or_default().to_string_lossy()),
+        Ok(()) => format!(
+            "Exported {}.",
+            dest.file_name().unwrap_or_default().to_string_lossy()
+        ),
         Err(e) => agent::sentence(&e.to_string()),
     }
 }
@@ -208,7 +235,13 @@ fn delete_letter(key: &str, store: &BankStore) -> String {
         Ok(true) => {
             let at = bank::iso_now(OffsetDateTime::now_utc());
             let counts = [("letters".to_owned(), 1)].into();
-            let entry = ActivityEntry::new(at, Source::App, ActivityEntryEvent::Delete, None, Some(counts));
+            let entry = ActivityEntry::new(
+                at,
+                Source::App,
+                ActivityEntryEvent::Delete,
+                None,
+                Some(counts),
+            );
             let _ = store.log(&entry);
             "Deleted the stored cover letter for this job.".to_owned()
         }
@@ -231,18 +264,36 @@ fn use_letter(
     }
     let used = match letter.r#use(key) {
         CoverLetterClientOutcome::Success(used) => used,
-        CoverLetterClientOutcome::Failure { message, .. } => return UseStatus::warning(&agent::sentence(&message)),
+        CoverLetterClientOutcome::Failure { message, .. } => {
+            return UseStatus::warning(&agent::sentence(&message));
+        }
     };
     let text = letter.read_allowed(&used.text_path, CoverStore::MAX_TEXT_BYTES);
-    let pdf = used.pdf_path.as_deref().and_then(|p| letter.read_allowed(p, CoverStore::MAX_BYTES));
+    let pdf = used
+        .pdf_path
+        .as_deref()
+        .and_then(|p| letter.read_allowed(p, CoverStore::MAX_BYTES));
     let Some(store) = store else {
-        return UseStatus::warning("The letter was marked used, but this app cannot hand it to the browser.");
+        return UseStatus::warning(
+            "The letter was marked used, but this app cannot hand it to the browser.",
+        );
     };
-    let Some(body) = text.and_then(|t| String::from_utf8(t).ok()).filter(|b| !b.is_empty()) else {
+    let Some(body) = text
+        .and_then(|t| String::from_utf8(t).ok())
+        .filter(|b| !b.is_empty())
+    else {
         return UseStatus::warning("The used letter could not be read.");
     };
     let (name, letters) = (cover_binding::DEFAULT_NAME, letters(store));
-    let bound = cover_binding::bind_used(name, pdf.as_deref(), &body, targets, &letters, Some(store), Source::App);
+    let bound = cover_binding::bind_used(
+        name,
+        pdf.as_deref(),
+        &body,
+        targets,
+        &letters,
+        Some(store),
+        Source::App,
+    );
     match bound {
         Ok(outcome) => UseStatus {
             message: cover_binding::note(&outcome, targets, used.version),

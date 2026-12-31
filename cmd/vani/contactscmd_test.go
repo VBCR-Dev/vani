@@ -90,6 +90,23 @@ func TestContactsListBankMissingIsNotEmpty(t *testing.T) {
 	}
 }
 
+// E_JARVIS is also what a store that could not run answers, so an import must not call it a refusal.
+func TestContactsImportSaysOnlyThatAValueWasNotStored(t *testing.T) {
+	prev := openCatalog
+	t.Cleanup(func() { openCatalog = prev })
+	for _, why := range []string{"inputs read failed: bank executable is missing", "invalid value"} {
+		cat := &fakeCatalog{err: &jarvisio.Error{Code: jarvisio.CodeJarvis, Message: why}}
+		openCatalog = func() catalog { return cat }
+		_, out, errb := runContacts(t, `{"op":"import","items":[{"key":"email","text":"`+contactSecret+`"},{"key":"phone","text":"2"}]}`)
+		if strings.Count(out, "jarvis did not store the input") != 2 || strings.Contains(out, "refused") || cat.puts != 2 {
+			t.Fatalf("puts %d out %s", cat.puts, out)
+		}
+		if strings.Contains(out+errb, contactSecret) {
+			t.Fatal("the reply holds the value")
+		}
+	}
+}
+
 func TestContactsPutStillStoresWhenListedReadsFail(t *testing.T) {
 	cat := &fakeCatalog{}
 	prev := openCatalog
@@ -342,7 +359,7 @@ func TestContactsChooseEmitsFailureScope(t *testing.T) {
 		detail string
 	}{
 		{name: "store_jarvis", err: &jarvisio.Error{Code: jarvisio.CodeUnavailable, Message: "jarvis down"}, detail: "jarvis"},
-		{name: "store_bank_missing", err: &jarvisio.Error{Code: jarvisio.CodeJarvis, Message: "inputs read failed: bank executable is missing"}, detail: "bank_missing"},
+		{name: "store_jarvis_error", err: &jarvisio.Error{Code: jarvisio.CodeJarvis, Message: "inputs read failed"}, detail: "jarvis"},
 		{name: "store_deadline", err: context.DeadlineExceeded, detail: "deadline"},
 	}
 	for _, tc := range storeCases {

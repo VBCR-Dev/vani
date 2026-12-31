@@ -9,7 +9,10 @@ use gpui_kit::component::h_flex;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{App, Entity, IntoElement, ParentElement as _, RenderOnce, SharedString, Styled as _, Window, div, px};
+use gpui_kit::{
+    App, Entity, IntoElement, ParentElement as _, RenderOnce, SharedString, Styled as _, Window,
+    div, px,
+};
 use vani_kit::model_switch::ModelChoicesLLMModel;
 
 use crate::settings_view::form::labeled_row;
@@ -29,7 +32,11 @@ pub struct ModelIDField {
 
 impl ModelIDField {
     /// `id` is the field's own; the menu and the button get ".known" and ".browse".
-    pub fn new(id: impl Into<SharedString>, title: impl Into<SharedString>, state: &Entity<InputState>) -> Self {
+    pub fn new(
+        id: impl Into<SharedString>,
+        title: impl Into<SharedString>,
+        state: &Entity<InputState>,
+    ) -> Self {
         Self {
             id: id.into(),
             title: title.into(),
@@ -60,7 +67,14 @@ impl ModelIDField {
 
 impl RenderOnce for ModelIDField {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let Self { id, title, state, known, on_pick, browse } = self;
+        let Self {
+            id,
+            title,
+            state,
+            known,
+            on_pick,
+            browse,
+        } = self;
         labeled_row(
             title.clone(),
             h_flex()
@@ -82,13 +96,18 @@ impl RenderOnce for ModelIDField {
                             .tooltip("Known models")
                             .accessibility_label(format!("Known models for {title}"))
                             .dropdown_menu(move |menu, _, _| {
-                                known.iter().fold(menu.scrollable(true).max_h(px(320.)), |menu, model| {
-                                    let (chosen, on_pick) = (model.id.clone(), Rc::clone(&on_pick));
-                                    menu.item(
-                                        PopupMenuItem::new(model.name().to_owned())
-                                            .on_click(move |_, window, cx| on_pick(&chosen, window, cx)),
-                                    )
-                                })
+                                known.iter().fold(
+                                    menu.scrollable(true).max_h(px(320.)),
+                                    |menu, model| {
+                                        let (chosen, on_pick) =
+                                            (model.id.clone(), Rc::clone(&on_pick));
+                                        menu.item(
+                                            PopupMenuItem::new(model.name().to_owned()).on_click(
+                                                move |_, window, cx| on_pick(&chosen, window, cx),
+                                            ),
+                                        )
+                                    },
+                                )
                             }),
                     )
                 })

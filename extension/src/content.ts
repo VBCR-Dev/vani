@@ -17,8 +17,8 @@ import { DRAFT_VALUE_ATTR, clearDraftUserEdit, evaluateCoverGate, evaluateWrites
 import { FIELD_DESC_ID, type ChooseBudget, type FillOutcome, beginFill, clearMarks, createEmptyListCollector, fillAll, fillRef, insertDraft, filledElements, newFillDeadline, newPromptBudget, onFillTeardown, peekLazyOptions, realClick, recentGuardedWrites, stripFieldDescToken, undoCount, undoFill, unmarkField } from "./fill";
 import { type EntryOps, type Swept, entriesCount, entriesLine, runEntries, sweepEmptyEntries, undoEntries } from "./entries";
 import { MAX_CONTACT_ASKS, NOT_RUN_NOTE, createFillContacts, jarvisKeyOf, loadReviewContacts, readGet } from "./contacts";
-import { bankAnswerValues, buildFillReport, createFillTelemetry, errorOf, initialIfFresh, learnableSubmit, mergeContactTexts, personalValues, rowOf, rowsFromAudit } from "./fillreport";
-import type { Exit, FillReport, FillReportRow, SubmitGateCode, SubmitReport, Trigger } from "./fillreportwire";
+import { type RowExtra, bankAnswerValues, buildFillReport, createFillTelemetry, createReconcileIndex, errorOf, initialIfFresh, learnableSubmit, mergeContactTexts, personalValues, reconcileFillReport, rowOf, rowsFromAudit } from "./fillreport";
+import { MAX_ROWS, type Exit, type FillReport, type FillReportRow, type RowReason, type SubmitGateCode, type SubmitReport, type Trigger } from "./fillreportwire";
 import { type Coverage, type PageQuestion, bucketOf, coverageLine, coverageOf, noteLines } from "./coverage";
 import { type FlushResult, MIN_FORM_FIELDS, type Tracker, createTracker, flushNotice } from "./tracker";
 import {
@@ -38,9 +38,9 @@ import {
 } from "./suggestjob";
 import type { AttachResumeReply, CaptureReply, DraftResponse, FillReply, ScanReply, PageToBackground, ToContent } from "./messages";
 import { DEFAULT_STEP_WAIT_MS, flowHaltMessage, type MultiStepFlowRecord } from "./multistep";
-import { evaluatePageStep, hasDeterministicAdvanceControl, scanAdvanceControls } from "./stepgate";
-import { FILL_BUSY, contentListener, fillClaimHeld, fillInvokedByHolder } from "./frames";
-import { type DiagnosticCapturePayload, buildFieldInventory, prestripDocument } from "./diagcapture";
+import { createStepDomHintWatcher, evaluatePageStep, hasDeterministicAdvanceControl, scanAdvanceControls } from "./stepgate";
+import { FILL_BUSY, contentListener, currentFillId, fillClaimHeld, fillInvokedByHolder } from "./frames";
+import { type DiagnosticCapturePayload, MAX_DIAG_INVENTORY_ROWS, buildFieldInventory, prestripDocument } from "./diagcapture";
 import { FILLING, NO_FIELDS_TEXT, type OwnFill, createFillPhase, createPanelFill, ownOf, replyOf, stillFilling, totalsOf, totalsText } from "./fillpanel";
 import { unreadSite } from "./jobsites";
 import { getLinkedInDetailReader, isLinkedInJobPage } from "./linkedin-host";
@@ -56,13 +56,14 @@ import {
   computeTipPosition, fillShortcutLabel, signInPill,
   type BadgeTone, type NoticeButton, type PanelHandle, type Pos, type SignInPillHandle, type SignInPillState, type Ui, badge, badgeClass, challengeNoticeCard, clip, createNoticeStack, mountUi, noticeCard as pageNoticeCard, panel as buildPanel, setHidden, tooltip,
 } from "./pageui";
-import { detectLoginForm, fillLoginForm } from "./login";
+import { detectLoginForm, fillLoginForm, type LoginScanContext } from "./login";
+import { collectScanRoots } from "./composeddom";
 import {
   activeIn, focusLanded, hasFocusWithin, observeOverflowTabindex, patchAttr, patchText, reconcileKeyedChildren,
   setButtonHandler, stableElementKey, type OverflowTabindexController,
 } from "./reconcile";
 import { auditForm, jumpToField, onStepUploadTransition, pruneUploadedFields, resetUploadedFields, setUploadStep, watchUploads, type FormAuditReport } from "./formaudit";
-import { challengeHandoffText, createChallengeHandoff, detectChallengeGate } from "./gates";
+import { challengeHandoffText, createChallengeHandoff, detectChallengeGate, liveChallengeRoots } from "./gates";
 import { templateTailoring, openAnswerFill, OPEN_ANSWER_HOLD } from "./tailor";
 import { heldReview, matchField, whyNoMatch } from "./match";
 import { parseCoverGet, type CoverFetch } from "./cover";
@@ -81,7 +82,7 @@ import {
 import { createBankMemo } from "./bankcache";
 import { DEFAULT_OBSERVE_INIT, QUIET_MS, carryMatches, createPausableClock, observeRoots, runRounds, waitForQuiet } from "./rounds";
 import { type PostFillGuard, createPostFillGuard } from "./postfillguard";
-import { type SimilarRequest, awaitsMeaning, emptyReport, matchAll, optionPicker, settleBySimilarity, similarLine } from "./similar";
+import { SIMILAR_PHASE_MS, type SimilarRequest, awaitsMeaning, emptyReport, matchAll, optionPicker, settleBySimilarity, similarLine } from "./similar";
 
 const PANEL_LIST = 8;
 const MAX_APPLY_FAIL_REPORTS = 10;
@@ -252,7 +253,7 @@ const BANK_UNREADABLE = "Vani could not read your saved answers.";
 const scanDoc = (opts?: ScanOptions) => getScanCoordinator(document).scan(opts);
 
 /** A scan, and whether its bank read failed: with no bank nothing was matched, so its unknown list is not a finding. */
-async function scanRead(cached: boolean, opts?: { liveInput?: boolean }): Promise<{ reply: ScanReply; bankUnreadable: boolean }> {
+async function scanRead(cached: boolean, opts?: { liveInput?: boolean }): Promise<{ reply: ScanReply; bankUnreadable: boolean; scanContext: LoginScanContext }> {
   const b = await (cached ? scanBank() : bank());
   const s = scanDoc();
   wireDocuments(s.roots);
@@ -271,8 +272,9 @@ async function scanRead(cached: boolean, opts?: { liveInput?: boolean }): Promis
   lastUnknown = b
     ? s.refs.filter(r => matches.has(r) && matches.get(r) === null && !r.manual)
     : s.refs.filter(r => bucketOf(r.info, r.manual, b, location.hostname).bucket === "unknown");
-  const gate = detectChallengeGate(document, s.roots);
-  challengeHandoff.sync(gate, s.roots);
+  const gateRoots = liveChallengeRoots(document, s.roots);
+  const gate = detectChallengeGate(document, { roots: gateRoots });
+  challengeHandoff.sync(gate, gateRoots);
   const audit = auditForm(s.refs, s.roots, gate);
   lastAudit = audit;
   const portal = detectPortal(document, location.href);
@@ -291,6 +293,7 @@ async function scanRead(cached: boolean, opts?: { liveInput?: boolean }): Promis
 
   return {
     bankUnreadable: b === null,
+    scanContext: { roots: gateRoots, challengeGate: gate },
     reply: {
       fields: coverage.found,
       matched: coverage.known,
@@ -323,6 +326,31 @@ function stopPostFillGuard(): void {
 }
 
 onFillTeardown(stopPostFillGuard);
+
+/** The most a new Fill, an Undo or a Submit waits for a follow-up fill it has just stopped to finish the field it is on. */
+const GUARD_IDLE_MS = 2_000;
+/** Kept back from the guard's window for a follow-up fill to write in, after its meaning check. */
+const FOLLOW_UP_WRITE_MS = 1_000;
+
+/** Stop the guard and wait, bounded, until it writes nothing more. */
+async function quietPostFillGuard(): Promise<void> {
+  const g = activeGuard;
+  stopPostFillGuard();
+  if (!g) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([g.idle(), new Promise<void>(resolve => { timer = setTimeout(resolve, GUARD_IDLE_MS); })]);
+  clearTimeout(timer);
+}
+
+/** Wait for `p`, or until `signal` is aborted. */
+function untilAborted(p: Promise<unknown>, signal: AbortSignal): Promise<void> {
+  return new Promise(resolve => {
+    if (signal.aborted) { resolve(); return; }
+    const done = (): void => { signal.removeEventListener("abort", done); resolve(); };
+    signal.addEventListener("abort", done);
+    p.then(done, done);
+  });
+}
 
 /**
  * The cover letter and the resume chosen for this page's job, from the Mac app (through the background); a reason when there
@@ -444,12 +472,12 @@ function personalNow(): string[] {
 let lastFillReport: { href: string; report: FillReport } | null = null;
 
 /** Builds and sends one report. A host the owner turned off sends nothing; a builder that throws or a report that does not validate sends nothing. */
-function sendReport(make: () => FillReport | null): void {
+function sendReport(make: () => FillReport | null, opts: { cache?: boolean } = {}): void {
   try {
     if (lastBank && disabledHere(lastBank)) return;
     const report = make();
     if (!report) return;
-    lastFillReport = { href: location.href, report };
+    if (opts.cache !== false) lastFillReport = { href: location.href, report };
     void send({ type: "fillReport", report }).catch(() => undefined);
   } catch { /* a report never changes what the owner did */ }
 }
@@ -579,7 +607,8 @@ async function readTypeCity(): Promise<boolean> {
 }
 
 async function performFill(overwrite = false, typeahead = false): Promise<FillReply> {
-  stopPostFillGuard();
+  const quiet = quietPostFillGuard();
+  const fillAttemptId = currentFillId();
   const tel = createFillTelemetry(() => performance.now());
   // The one deadline of this Fill (fill.ts FILL_SOFT_MS): the entries phase, the prompts, the rounds and the sweep all draw from it.
   const deadline = newFillDeadline();
@@ -590,6 +619,7 @@ async function performFill(overwrite = false, typeahead = false): Promise<FillRe
   beginFillToast();
   fillPhase.set("reading saved answers");
   try {
+    await quiet;
     // The panel's Fill and the shortcut carry no choice of their own: the popup's stored one applies to them too.
     typeahead ||= await readTypeahead();
     const typeCity = await readTypeCity();
@@ -607,9 +637,10 @@ async function performFill(overwrite = false, typeahead = false): Promise<FillRe
       toast("Vani is turned off on this site.");
       return { outcomes: [], exit: "disabled", fields: 0 };
     }
-    const preGate = detectChallengeGate(document);
+    const preRoots = collectScanRoots(document);
+    const preGate = detectChallengeGate(document, { roots: preRoots });
     if (preGate) {
-      challengeHandoff.sync(preGate, [document]);
+      challengeHandoff.sync(preGate, preRoots);
       toast(`Paused: ${preGate.label} detected. Complete verification, then click Resume.`);
       return { outcomes: [], exit: "paused", fields: 0 };
     }
@@ -634,9 +665,10 @@ async function performFill(overwrite = false, typeahead = false): Promise<FillRe
     endScan();
     scanned = first;
     lastStats = statsOf(first);
-    const firstGate = detectChallengeGate(document, first.roots);
+    const firstRoots = liveChallengeRoots(document, first.roots);
+    const firstGate = detectChallengeGate(document, { roots: firstRoots });
     if (firstGate) {
-      challengeHandoff.sync(firstGate, first.roots);
+      challengeHandoff.sync(firstGate, firstRoots);
       toast(`Paused: ${firstGate.label} detected. Complete verification, then click Resume.`);
       return { outcomes: [], exit: "paused", fields: 0 };
     }
@@ -655,7 +687,7 @@ async function performFill(overwrite = false, typeahead = false): Promise<FillRe
     const fillContacts = createFillContacts(
       key => askWithin(deadline.hard, budgetMs => send({ type: "contacts", op: "get", key, ...budgetField(budgetMs) })),
       (label, kind) => askWithin(deadline.hard, budgetMs => send({ type: "contacts", op: "choose", label, kind, ...budgetField(budgetMs) })),
-      { onValue: text => tel.contactText(text) },
+      { onValue: text => { tel.contactText(text); lastContactTexts = mergeContactTexts(lastContactTexts, [text]); } },
     );
     const keys = [...new Set(first.refs.map(r => jarvisKeyOf(r.info)).filter(k => k !== ""))].slice(0, MAX_CONTACT_PREFETCH);
     const prefetch = fillContacts.prefetch(keys);
@@ -693,9 +725,10 @@ async function performFill(overwrite = false, typeahead = false): Promise<FillRe
         const s = scanDoc();
         end();
         roots = s.roots;
-        const roundGate = detectChallengeGate(document, s.roots);
+        const gateRoots = liveChallengeRoots(document, s.roots);
+        const roundGate = detectChallengeGate(document, { roots: gateRoots });
         if (roundGate) {
-          challengeHandoff.sync(roundGate, s.roots);
+          challengeHandoff.sync(roundGate, gateRoots);
           return [];
         }
         return s.refs;
@@ -791,11 +824,44 @@ async function performFill(overwrite = false, typeahead = false): Promise<FillRe
       trigger: "fill", exit: "done", portal: portalId(), scan: statsOf(first),
       meaning: { state: meaning.state, omitted: meaning.omitted }, personal: personalValues({ bank: bk, contacts: lastContactTexts }),
       frameTopology: { frames: 1, crossOrigin: 0, shadowRoots },
+      ...(fillAttemptId ? { attemptId: fillAttemptId } : {}),
     }));
     syncUndo();
     if (reply.exit === "done") {
       const guarded = recentGuardedWrites();
       const guardRoots = roots.length ? roots : [document];
+      const guardHref = location.href;
+      const MAX_RECONCILE_BUFFER = MAX_ROWS * 2;
+      const reconcileRows: FillReportRow[] = [];
+      let reconcileFilled = 0;
+      let reconcileEmitted = false;
+      const fieldAt = createReconcileIndex(tel.pairs());
+      const recordReconcile = (ref: FieldRef, reason: RowReason, extra: RowExtra = {}, origin: FieldRef = ref): void => {
+        syncContactOrigin();
+        lastContactTexts = mergeContactTexts(lastContactTexts, tel.contactTexts());
+        const row = rowOf(ref, reason, { ...extra, ...fieldAt(origin) }, personalValues({ bank: bk, contacts: lastContactTexts }));
+        if (reconcileRows.length < MAX_RECONCILE_BUFFER) reconcileRows.push(row);
+        if (reason === "late_filled" || reason === "wiped_recovered") reconcileFilled++;
+        if (lastFillReport && lastFillReport.href === guardHref) {
+          const updated = reconcileFillReport(lastFillReport.report, [row]);
+          if (updated) lastFillReport = { href: guardHref, report: updated };
+        }
+      };
+      const emitReconcile = (): void => {
+        if (reconcileEmitted || reconcileRows.length === 0) return;
+        reconcileEmitted = true;
+        const rows = [...reconcileRows];
+        const filledCount = reconcileFilled;
+        sendReport(() => buildFillReport({
+          trigger: "reconcile",
+          exit: "done",
+          portal: portalId(),
+          scan: lastStats,
+          filled: filledCount,
+          rows,
+          ...(fillAttemptId ? { attemptId: fillAttemptId } : {}),
+        }), { cache: false });
+      };
       activeGuard = createPostFillGuard({
         entries: guarded,
         roots: guardRoots,
@@ -814,15 +880,38 @@ async function performFill(overwrite = false, typeahead = false): Promise<FillRe
           syncUndo();
           return o.filled;
         },
-        onLost: entry => { unmarkField(entry.ref); },
+        onRecovered: entry => {
+          const meta = entry.match ? { via: entry.match.via, score: entry.match.score } : {};
+          recordReconcile(entry.ref, "wiped_recovered", meta, entry.origin);
+        },
+        onLost: entry => {
+          unmarkField(entry.ref);
+          const meta = entry.match ? { via: entry.match.via, score: entry.match.score } : {};
+          recordReconcile(entry.ref, "wiped_lost", meta, entry.origin);
+        },
         scan: () => {
           const s = scanForm(document);
           roots = s.roots;
+          lastStats = statsOf(s);
           return s;
         },
-        fillFollowUp: async freshRefs => {
+        fillFollowUp: async (freshRefs, { signal, remainingMs }) => {
           const beforeCount = undoCount();
           const followDeadline = newFillDeadline();
+          const followSettled = matchAll(freshRefs, bk, location.hostname, undefined, page);
+          const followMeaning = emptyReport();
+          const followKeys = [...new Set(freshRefs.map(r => jarvisKeyOf(r.info)).filter(k => k !== ""))].slice(0, MAX_CONTACT_PREFETCH);
+          const followPrefetch = followKeys.length > 0 ? fillContacts.prefetch(followKeys) : Promise.resolve();
+          const followMeaningRun = settleBySimilarity(
+            freshRefs,
+            followSettled,
+            similar,
+            { overwrite: false, bank: bk, host: location.hostname, pageKey: page, phaseMs: Math.min(SIMILAR_PHASE_MS, Math.max(0, remainingMs() - FOLLOW_UP_WRITE_MS)) },
+            followMeaning,
+          );
+          // Undo, Submit, a new Fill or the end of the window stops the guard: nothing is written after that.
+          await untilAborted(Promise.allSettled([followMeaningRun, followPrefetch]), signal);
+          if (signal.aborted) return { outcomes: [] };
           const followOutcomes = await fillAll(freshRefs, bk, location.hostname, {
             overwrite: false,
             typeahead,
@@ -830,8 +919,30 @@ async function performFill(overwrite = false, typeahead = false): Promise<FillRe
             resume: () => resumeForThisJob(followDeadline.hard),
             cover: () => coverForThisJob(followDeadline.hard),
             pageKey: page,
-            pickOption,
+            pickOption: async (value, options, field) => {
+              const picked = await pickOption(value, options, field);
+              return signal.aborted ? null : picked;
+            },
+            matches: followSettled,
+            contacts: {
+              get: fillContacts.get,
+              choose: fillContacts.choose,
+            },
+            chooseBudget,
             until: followDeadline.soft,
+            stopped: () => signal.aborted,
+            onWritten: tel.onWritten,
+            onField: (ref, outcome, ms) => {
+              const reason: RowReason = outcome.filled ? "late_filled" : (outcome.reason ?? "no_match");
+              recordReconcile(ref, reason, {
+                ms,
+                ...(outcome.via ? { via: outcome.via } : {}),
+                ...(outcome.score !== undefined ? { score: outcome.score } : {}),
+                ...(outcome.detail ? { detail: outcome.detail } : {}),
+                ...(outcome.code ? { code: outcome.code } : {}),
+                ...(outcome.options !== undefined ? { options: outcome.options } : {}),
+              });
+            },
           });
           const addedKeys = followOutcomes.filter(o => o.filled && o.key).map(o => o.key!);
           if (addedKeys.length) void send({ type: "filled", keys: addedKeys }).catch(() => undefined);
@@ -840,6 +951,7 @@ async function performFill(overwrite = false, typeahead = false): Promise<FillRe
           const added = allRecent.slice(Math.min(beforeCount, allRecent.length));
           return { outcomes: followOutcomes, added };
         },
+        onStop: emitReconcile,
       });
     }
     return reply;
@@ -883,7 +995,7 @@ function bankKeyOf(b: Bank): string {
 
 /** Put back what the last fill wrote, keeping anything the person has changed since, and say what happened. */
 async function undoLastFill(): Promise<void> {
-  stopPostFillGuard();
+  await quietPostFillGuard(); // what a follow-up was writing is then in the undo list too
   // A field Review's Apply wrote was committed for saving (tracker.commit): put back, it is no longer the owner's answer.
   const restored: Array<{ ref: FieldRef; meta?: FillMatch }> = [];
   const wrote = filledElements(); // before the undo spends the list: what Fill wrote, as against what the person typed
@@ -1117,53 +1229,21 @@ function evaluateCurrentStep() {
   return evaluatePageStep(document, scanned.refs, audit, location.href, portal.stepInfo);
 }
 
-function startStepTransitionWatcher(flowId: string, baselineSignature: string, timeoutMs: number): void {
+function startStepTransitionWatcher(flowId: string, timeoutMs: number): void {
   stopStepWatcher();
-  let done = false;
-  let observer: MutationObserver | undefined;
-  let pollTimer: ReturnType<typeof setInterval> | undefined;
-  let debounceTimer: ReturnType<typeof setTimeout> | undefined;
-  let timeoutTimer: ReturnType<typeof setTimeout> | undefined;
-
-  const cleanup = (): void => {
-    if (done) return;
-    done = true;
-    observer?.disconnect();
-    if (pollTimer !== undefined) clearInterval(pollTimer);
-    if (debounceTimer !== undefined) clearTimeout(debounceTimer);
-    if (timeoutTimer !== undefined) clearTimeout(timeoutTimer);
-    stepWatcherStop = null;
-    stepWatcherCheck = null;
-  };
-
-  const checkNow = (): void => {
-    if (done) return;
-    const ev = evaluateCurrentStep();
-    if (ev.stepSignature && ev.stepSignature !== baselineSignature) {
-      cleanup();
-      void send({ type: "flowStepChanged", flowId, stepSignature: ev.stepSignature }).catch(() => undefined);
-    }
-  };
-
-  const scheduleCheck = (): void => {
-    if (done || debounceTimer !== undefined) return;
-    debounceTimer = setTimeout(() => {
-      debounceTimer = undefined;
-      checkNow();
-    }, 120);
-  };
-
-  const root = document.documentElement ?? document.body;
-  if (typeof MutationObserver === "function" && root) {
-    try {
-      observer = new MutationObserver(scheduleCheck);
-      observer.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ["aria-current", "class", "hidden", "aria-hidden", "disabled"] });
-    } catch { observer = undefined; }
-  }
-  pollTimer = setInterval(checkNow, 250);
-  timeoutTimer = setTimeout(cleanup, Math.max(250, Math.min(timeoutMs, 30_000)));
-  stepWatcherStop = cleanup;
-  stepWatcherCheck = checkNow;
+  const watcher = createStepDomHintWatcher({
+    doc: document,
+    timeoutMs,
+    onHint: () => {
+      void send({ type: "flowStepChanged", flowId }).catch(() => undefined);
+    },
+    onStop: () => {
+      stepWatcherStop = null;
+      stepWatcherCheck = null;
+    },
+  });
+  stepWatcherStop = watcher.stop;
+  stepWatcherCheck = watcher.notify;
 }
 
 async function startMultiStepFlow(): Promise<void> {
@@ -1212,8 +1292,7 @@ function advanceCurrentStep(msg: Extract<ToContent, { type: "flowAdvance" }>): {
   if (classifyNavButton(target.label) === "final_submit") {
     return { clicked: false, reason: "final_submit", detail: flowHaltMessage("final_submit") };
   }
-  const baseline = msg.lastSignature || evaluateCurrentStep().stepSignature;
-  startStepTransitionWatcher(msg.flowId, baseline, msg.timeoutMs ?? DEFAULT_STEP_WAIT_MS);
+  startStepTransitionWatcher(msg.flowId, msg.timeoutMs ?? DEFAULT_STEP_WAIT_MS);
   realClick(target.el);
   return { clicked: true, label: target.label };
 }
@@ -1222,6 +1301,11 @@ function applyFlowSync(msg: Extract<ToContent, { type: "flowSync" }>): void {
   if (msg.active) {
     multiStepActive = true;
     multiStepFlowId = msg.flowId ?? multiStepFlowId;
+    if (msg.state === "waiting_transition" && msg.flowId) {
+      startStepTransitionWatcher(msg.flowId, DEFAULT_STEP_WAIT_MS);
+    } else {
+      stopStepWatcher();
+    }
     ensurePanel();
     syncMultiStepUi();
     const stepNum = (msg.stepCount ?? 0) + 1;
@@ -2757,7 +2841,14 @@ async function runSignInAction(): Promise<void> {
     signInPillH.setNote("Open the Vani popup to unlock sign-in credentials.");
     return;
   }
-  const match = detectLoginForm(document, location.href);
+  const roots = collectScanRoots(document);
+  const gate = detectChallengeGate(document, { roots });
+  if (gate) {
+    challengeHandoff.sync(gate, roots);
+    removeSignInPill();
+    return;
+  }
+  const match = detectLoginForm(document, location.href, { roots, challengeGate: null });
   if (!match) {
     removeSignInPill();
     return;
@@ -2773,6 +2864,13 @@ async function runSignInAction(): Promise<void> {
       return;
     }
     if (r?.found === true && typeof r.username === "string" && typeof r.password === "string") {
+      const freshRoots = collectScanRoots(document);
+      const freshGate = detectChallengeGate(document, { roots: freshRoots });
+      if (freshGate) {
+        challengeHandoff.sync(freshGate, freshRoots);
+        removeSignInPill();
+        return;
+      }
       const filled = fillLoginForm(match, { username: r.username, password: r.password });
       signInPillH.setNote(filled.filledCount > 0 ? "Filled sign-in fields. Review and sign in." : "Could not write to sign-in fields.");
       return;
@@ -2785,7 +2883,7 @@ async function runSignInAction(): Promise<void> {
   }
 }
 
-async function syncSignInPill(disabled: boolean): Promise<void> {
+async function syncSignInPill(disabled: boolean, scanCtx?: LoginScanContext): Promise<void> {
   if (window !== window.top) {
     removeSignInPill();
     return;
@@ -2795,7 +2893,16 @@ async function syncSignInPill(disabled: boolean): Promise<void> {
     removeSignInPill();
     return;
   }
-  const match = detectLoginForm(document, href);
+  const roots = scanCtx?.roots ?? collectScanRoots(document);
+  const gate = scanCtx && "challengeGate" in scanCtx
+    ? (scanCtx.challengeGate ?? null)
+    : detectChallengeGate(document, { roots });
+  if (gate) {
+    challengeHandoff.sync(gate, roots);
+    removeSignInPill();
+    return;
+  }
+  const match = detectLoginForm(document, href, { roots, challengeGate: null });
   if (!match) {
     removeSignInPill();
     return;
@@ -2849,8 +2956,8 @@ async function scheduleScan(opts?: { liveInput?: boolean }): Promise<void> {
     return;
   }
   scanRetries = 0;
-  const { reply: s, bankUnreadable } = await scanRead(true, opts);
-  void syncSignInPill(s.disabled);
+  const { reply: s, bankUnreadable, scanContext } = await scanRead(true, opts);
+  void syncSignInPill(s.disabled, scanContext);
   const c = s.coverage;
   // relevance is present only for a posting read from this page (scan()); the score bar is home.ts's looksLikeJob's.
   const isJobPage = s.portal?.isJobBoard || (s.relevance !== undefined && s.relevance.score > 0);
@@ -3599,10 +3706,11 @@ async function submitThisPage(): Promise<{ sent: boolean; code?: string; detail?
     reportSubmit({ outcome: "blocked", gate: "pending" }, { exit: "busy" });
     return { sent: false, code: "pending", detail: "A submit is already in progress." };
   }
-  stopPostFillGuard();
+  const quiet = quietPostFillGuard();
   submitInFlight = true;
   let observer: ReturnType<typeof observeSubmitConfirmation> | undefined;
   try {
+    await quiet;
     if (submitUnconfirmed && (
       (submitUnconfirmedUrl !== null && location.href !== submitUnconfirmedUrl)
       || Date.now() >= submitUnconfirmedExpires
@@ -3613,7 +3721,8 @@ async function submitThisPage(): Promise<{ sent: boolean; code?: string; detail?
     const scan = scanDoc();
     const scanStats = statsOf(scan);
     const refs = scan.refs;
-    const gate = detectChallengeGate(document, scan.roots);
+    const gateRoots = liveChallengeRoots(document, scan.roots);
+    const gate = detectChallengeGate(document, { roots: gateRoots });
     const audit = auditForm(refs, scan.roots, gate);
     const cover = await coverGate(refs);
     const portal = (() => { try { return detectPortal(document, location.href); } catch { return null; } })();
@@ -3632,7 +3741,7 @@ async function submitThisPage(): Promise<{ sent: boolean; code?: string; detail?
     });
     if (!decision.click) {
       if (decision.code === "challenge" && gate) {
-        challengeHandoff.sync(gate, scan.roots);
+        challengeHandoff.sync(gate, gateRoots);
       }
       // `noAttempt`: this frame has no submit control and began no attempt, the one reply the background may
       // read as a stale form flag. A "controls" abort after submitBegin never carries it.
@@ -3686,7 +3795,8 @@ async function submitThisPage(): Promise<{ sent: boolean; code?: string; detail?
     }
     const freshScan = scanDoc();
     const freshStats = statsOf(freshScan);
-    const freshGate = detectChallengeGate(document, freshScan.roots);
+    const freshGateRoots = liveChallengeRoots(document, freshScan.roots);
+    const freshGate = detectChallengeGate(document, { roots: freshGateRoots });
     const freshAudit = auditForm(freshScan.refs, freshScan.roots, freshGate);
     const freshPortal = (() => { try { return detectPortal(document, location.href); } catch { return null; } })();
     const freshHasForm = freshScan.refs.length > 0;
@@ -3705,7 +3815,7 @@ async function submitThisPage(): Promise<{ sent: boolean; code?: string; detail?
     if (!freshDecision.click) {
       await releasePending();
       if (freshDecision.code === "challenge" && freshGate) {
-        challengeHandoff.sync(freshGate, freshScan.roots);
+        challengeHandoff.sync(freshGate, freshGateRoots);
       }
       const withAudit = freshDecision.code === "audit" || freshDecision.code === "readback" || freshDecision.code === "unconfirmed" || freshDecision.code === "challenge";
       reportSubmit(
@@ -3903,13 +4013,18 @@ if (!window.__vaniApply && !coveredByParent()) {
     captureDiagnostic: (): DiagnosticCapturePayload => {
       const s = scanForm(document);
       const trace = lastFillReport && lastFillReport.href === location.href ? lastFillReport.report : undefined;
+      const inventory = buildFieldInventory(s.refs, info => classify(info as FieldInfo));
+      const page = prestripDocument(document);
       return {
         version: 1,
         portal: portalId(),
         host: location.hostname.toLowerCase(),
         captured_at: new Date().toISOString(),
-        html: prestripDocument(document),
-        inventory: buildFieldInventory(s.refs, info => classify(info as FieldInfo)),
+        html: page.html,
+        ...(page.truncated ? { html_truncated: true } : {}),
+        inventory,
+        inventory_total: s.refs.length,
+        ...(s.refs.length > MAX_DIAG_INVENTORY_ROWS ? { inventory_truncated: true } : {}),
         ...(trace ? { trace } : {}),
       };
     },

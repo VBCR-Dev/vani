@@ -13,13 +13,20 @@ pub fn nano_usd(dollars_per_million: &str) -> Option<i64> {
     let t = t.strip_prefix('$').unwrap_or(t);
     let (whole, fraction) = t.split_once('.').unwrap_or((t, ""));
     // A second point is left in `fraction`, and refused here: "1.2.3" is not 1.2.
-    if !whole.bytes().chain(fraction.bytes()).all(|b| b.is_ascii_digit()) {
+    if !whole
+        .bytes()
+        .chain(fraction.bytes())
+        .all(|b| b.is_ascii_digit())
+    {
         return None;
     }
     let (thousandths, rest) = fraction.split_at(fraction.len().min(3));
     let digits = format!("{whole}{thousandths:0<3}");
     // Too many digits for an i64 is far past the cap, and no digit at all reads as 0.
-    let nano = digits.parse::<i64>().ok()?.checked_add(i64::from(rest.bytes().any(|b| b != b'0')))?;
+    let nano = digits
+        .parse::<i64>()
+        .ok()?
+        .checked_add(i64::from(rest.bytes().any(|b| b != b'0')))?;
     (1..=MAX_NANO_USD).contains(&nano).then_some(nano)
 }
 

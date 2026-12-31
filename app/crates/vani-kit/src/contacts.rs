@@ -18,9 +18,11 @@ use crate::draft_settings::read_up_to;
 use crate::drafting::{DraftRunner, is_executable_file, json_object};
 
 /// Where `jarvis serve` lives. The Chrome host reads `jarvis.json` beside the
-/// bank. There is no network listener: vani talks to the binary on stdin.
+/// bank. There is no network listener: vani talks to the Unix socket of a running
+/// one, or to the binary on stdin. `binary` and `root` may be empty beside a `socket`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JarvisLocation {
+    pub socket: String,
     pub binary: String,
     pub root: String,
     pub bank: String,
@@ -59,11 +61,26 @@ impl JarvisLocationState {
 impl JarvisLocation {
     pub const FILE_NAME: &'static str = "jarvis.json";
     pub(crate) const MAX_FILE_BYTES: usize = 8192;
-    /// How the binary, the root and the bank are named in an environment.
-    const VARIABLES: [&'static str; 3] = ["VANI_JARVIS_BINARY", "VANI_JARVIS_ROOT", "VANI_JARVIS_BANK"];
+    /// How the socket, the binary, the root and the bank are named in an environment.
+    const VARIABLES: [&'static str; 4] = [
+        "VANI_JARVIS_SOCKET",
+        "VANI_JARVIS_BINARY",
+        "VANI_JARVIS_ROOT",
+        "VANI_JARVIS_BANK",
+    ];
 
-    pub fn new(binary: impl Into<String>, root: impl Into<String>, bank: impl Into<String>) -> Self {
-        Self { binary: binary.into(), root: root.into(), bank: bank.into() }
+    /// A Jarvis with no socket. Set `socket` for one that listens.
+    pub fn new(
+        binary: impl Into<String>,
+        root: impl Into<String>,
+        bank: impl Into<String>,
+    ) -> Self {
+        Self {
+            socket: String::new(),
+            binary: binary.into(),
+            root: root.into(),
+            bank: bank.into(),
+        }
     }
 
     /// Loads Jarvis configuration from `VANI_JARVIS_*` environment variables, `jarvis.json` in
@@ -84,9 +101,15 @@ impl JarvisLocation {
             None => JarvisLocationState::Configured(location),
         };
         let set = |name: &str| environment.get(name).cloned().unwrap_or_default();
-        let [binary, root, bank] = Self::VARIABLES.map(set);
-        if !binary.is_empty() || !root.is_empty() || !bank.is_empty() {
-            return state(Self { binary, root, bank });
+        let named = Self::VARIABLES.map(set);
+        if named.iter().any(|value| !value.is_empty()) {
+            let [socket, binary, root, bank] = named;
+            return state(Self {
+                socket,
+                binary,
+                root,
+                bank,
+            });
         }
         let name = Self::FILE_NAME;
         let broken = |why: &str| JarvisLocationState::Broken(format!("{name} {why}"));
@@ -95,8 +118,12 @@ impl JarvisLocation {
         let data = match leaf(&file) {
             PathProbeLeaf::Absent => None,
             PathProbeLeaf::DanglingLink => return broken("is a link to a missing file"),
-            PathProbeLeaf::NotRegular | PathProbeLeaf::Unavailable => return broken("cannot be read"),
-            PathProbeLeaf::Regular(bytes) if bytes > Self::MAX_FILE_BYTES as i64 => return too_large(),
+            PathProbeLeaf::NotRegular | PathProbeLeaf::Unavailable => {
+                return broken("cannot be read");
+            }
+            PathProbeLeaf::Regular(bytes) if bytes > Self::MAX_FILE_BYTES as i64 => {
+                return too_large();
+            }
             PathProbeLeaf::Regular(_) => match read_up_to(&file, Self::MAX_FILE_BYTES) {
                 Ok(Some(data)) => Some(data),
                 Ok(None) => return too_large(),
@@ -105,15 +132,28 @@ impl JarvisLocation {
             },
         };
         if let Some(data) = data {
-            let Some(object) = json_object(&data) else { return broken("is not a valid JSON object") };
+            let Some(object) = json_object(&data) else {
+                return broken("is not a valid JSON object");
+            };
             let text = |key: &str| object.get(key).and_then(Value::as_str);
-            let (Some(binary), Some(root)) = (text("binary"), text("root")) else {
+            if object.get("socket").is_some_and(|s| !s.is_string()) {
+                return broken("has an invalid socket field");
+            }
+            let socket = text("socket").unwrap_or_default();
+            // Only a socket stands in for them, and only when they are left out.
+            let part = |key: &str| {
+                let left_out = !socket.is_empty() && !object.contains_key(key);
+                text(key).or(left_out.then_some(""))
+            };
+            let (Some(binary), Some(root)) = (part("binary"), part("root")) else {
                 return broken("is missing binary or root");
             };
             if object.get("bank").is_some_and(|b| !b.is_string()) {
                 return broken("has an invalid bank field");
             }
-            return state(Self::new(binary, root, text("bank").unwrap_or_default()));
+            let mut location = Self::new(binary, root, text("bank").unwrap_or_default());
+            location.socket = socket.to_owned();
+            return state(location);
         }
         if exists(directory) {
             return JarvisLocationState::Broken(format!(
@@ -123,11 +163,28 @@ impl JarvisLocation {
         JarvisLocationState::Absent
     }
 
+    /// Whether the socket is there is not checked: a jarvis that is not running now may be
+    /// later, and vani refuses when it cannot reach it.
     pub(crate) fn validation_error(&self) -> Option<String> {
-        let (binary, root, bank) = (Path::new(&self.binary), Path::new(&self.root), Path::new(&self.bank));
+        if !self.socket.is_empty() {
+            if !Path::new(&self.socket).is_absolute() {
+                return Some("jarvis socket path must be absolute".to_owned());
+            }
+            if self.binary.is_empty() && self.root.is_empty() && self.bank.is_empty() {
+                return None;
+            }
+        }
+        let (binary, root, bank) = (
+            Path::new(&self.binary),
+            Path::new(&self.root),
+            Path::new(&self.bank),
+        );
         let why = if self.binary.is_empty() || self.root.is_empty() {
             "jarvis binary and root must be set"
-        } else if !binary.is_absolute() || !root.is_absolute() || !(self.bank.is_empty() || bank.is_absolute()) {
+        } else if !binary.is_absolute()
+            || !root.is_absolute()
+            || !(self.bank.is_empty() || bank.is_absolute())
+        {
             "jarvis paths must be absolute"
         } else if !is_executable_file(binary) {
             "jarvis executable is missing or not executable"
@@ -143,15 +200,13 @@ impl JarvisLocation {
 
     /// What a vani that is to use this Jarvis is given.
     pub(crate) fn environment(&self) -> BTreeMap<String, String> {
-        let mut out: BTreeMap<_, _> = Self::VARIABLES
-            .map(str::to_owned)
+        let values = [&self.socket, &self.binary, &self.root, &self.bank];
+        Self::VARIABLES
             .into_iter()
-            .zip([&self.binary, &self.root, &self.bank].map(String::clone))
-            .collect();
-        if self.bank.is_empty() {
-            out.remove(Self::VARIABLES[2]);
-        }
-        out
+            .zip(values)
+            .filter(|(_, value)| !value.is_empty())
+            .map(|(name, value)| (name.to_owned(), value.clone()))
+            .collect()
     }
 
     pub(crate) fn checked(&self) -> Option<&JarvisLocation> {
@@ -191,8 +246,17 @@ pub fn write(directory: &Path) {
 
 impl Bank {
     /// Answer-bank keys the contact catalog used to live under.
-    pub const CONTACT_ANSWER_KEYS: [&'static str; 9] =
-        ["first name", "last name", "email", "phone", "city", "country", "linkedin", "github", "website"];
+    pub const CONTACT_ANSWER_KEYS: [&'static str; 9] = [
+        "first name",
+        "last name",
+        "email",
+        "phone",
+        "city",
+        "country",
+        "linkedin",
+        "github",
+        "website",
+    ];
 
     /// Maps answer-bank contact keys to their Jarvis catalog keys.
     pub const JARVIS_KEY_BY_ANSWER_KEY: [(&'static str, &'static str); 9] = [
@@ -209,7 +273,8 @@ impl Bank {
 
     pub fn omitting_contact_answers(&self) -> Bank {
         let mut copy = self.clone();
-        copy.answers.retain(|key, _| !Self::CONTACT_ANSWER_KEYS.contains(&key.as_str()));
+        copy.answers
+            .retain(|key, _| !Self::CONTACT_ANSWER_KEYS.contains(&key.as_str()));
         copy
     }
 
@@ -217,7 +282,10 @@ impl Bank {
     /// Every other reply without text (not run, unavailable, unsupported, an error, no object at all) is not.
     pub fn contact_never_stored(reply: &Map<String, Value>) -> bool {
         reply.get("status").and_then(Value::as_str) == Some("missing")
-            || reply.get("error").and_then(Value::as_str).is_some_and(|m| m.contains("not stored"))
+            || reply
+                .get("error")
+                .and_then(Value::as_str)
+                .is_some_and(|m| m.contains("not stored"))
     }
 
     /// Returns a copy of this bank with migrated Jarvis contact values merged in under their answer-bank keys.
@@ -276,7 +344,9 @@ pub struct RefusingContactsClient {
 
 impl RefusingContactsClient {
     pub fn new(reason: impl Into<String>) -> Self {
-        Self { reason: reason.into() }
+        Self {
+            reason: reason.into(),
+        }
     }
 }
 
@@ -306,7 +376,11 @@ pub const SHORT_XPC_SECONDS: Duration = Duration::from_secs(SHORT_TIMEOUT.as_sec
 pub const CHOOSE_XPC_SECONDS: Duration = Duration::from_secs(CHOOSE_TIMEOUT.as_secs() + 5);
 
 pub fn xpc_timeout(request: &Map<String, Value>) -> Duration {
-    if request.get("op").and_then(Value::as_str) == Some("choose") { CHOOSE_XPC_SECONDS } else { SHORT_XPC_SECONDS }
+    if request.get("op").and_then(Value::as_str) == Some("choose") {
+        CHOOSE_XPC_SECONDS
+    } else {
+        SHORT_XPC_SECONDS
+    }
 }
 
 /// Whether `text` is at most `max` characters, without counting past them.
@@ -315,10 +389,13 @@ fn at_most(text: &str, max: usize) -> bool {
 }
 
 pub(crate) fn bad_request_reply() -> Map<String, Value> {
-    [("error", "the request is not a contacts request"), ("code", "E_BAD_REQUEST")]
-        .into_iter()
-        .map(|(k, v)| (k.to_owned(), v.into()))
-        .collect()
+    [
+        ("error", "the request is not a contacts request"),
+        ("code", "E_BAD_REQUEST"),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_owned(), v.into()))
+    .collect()
 }
 
 pub(crate) fn not_run_reply(code: &str, error: String) -> Map<String, Value> {
@@ -339,7 +416,10 @@ pub fn unsupported_reply() -> Map<String, Value> {
 }
 
 pub fn unavailable_reply(reason: &str) -> Map<String, Value> {
-    not_run_reply("unavailable", format!("Jarvis is configured but unusable ({reason})"))
+    not_run_reply(
+        "unavailable",
+        format!("Jarvis is configured but unusable ({reason})"),
+    )
 }
 
 /// Direct `ContactsRunning` backend for `store_dir`:
@@ -353,7 +433,9 @@ pub fn client(
 ) -> Option<Arc<dyn ContactsRunning>> {
     match JarvisLocation::load(store_dir, environment, DemoMode::root()) {
         JarvisLocationState::Absent => None,
-        JarvisLocationState::Configured(jarvis) => Some(Arc::new(ContactsClient::new(runner, jarvis))),
+        JarvisLocationState::Configured(jarvis) => {
+            Some(Arc::new(ContactsClient::new(runner, jarvis)))
+        }
         JarvisLocationState::Broken(reason) => Some(Arc::new(RefusingContactsClient::new(reason))),
     }
 }
@@ -380,9 +462,14 @@ pub fn validated_request(data: &[u8]) -> Option<Map<String, Value>> {
             json!({ "op": op, "label": label, "kind": kind })
         }
         "import" => {
-            let raw = object.get("items")?.as_array().filter(|items| items.len() <= 64)?;
-            let items: Option<Vec<Value>> =
-                raw.iter().map(|item| Some(json!({ "key": key(item)?, "text": value(item)? }))).collect();
+            let raw = object
+                .get("items")?
+                .as_array()
+                .filter(|items| items.len() <= 64)?;
+            let items: Option<Vec<Value>> = raw
+                .iter()
+                .map(|item| Some(json!({ "key": key(item)?, "text": value(item)? })))
+                .collect();
             json!({ "op": op, "items": items? })
         }
         _ => return None,
@@ -407,7 +494,9 @@ pub fn agent_reply(
     let request = validated_request(request).ok_or("not a contacts request")?;
     let reply = match JarvisLocation::load(store_dir, environment, DemoMode::root()) {
         JarvisLocationState::Absent => unsupported_reply(),
-        JarvisLocationState::Configured(jarvis) => ContactsClient::new(runner(), jarvis).run(&request),
+        JarvisLocationState::Configured(jarvis) => {
+            ContactsClient::new(runner(), jarvis).run(&request)
+        }
         JarvisLocationState::Broken(reason) => RefusingContactsClient::new(reason).run(&request),
     };
     serde_json::to_vec(&reply).map_err(|_| "the reply could not be encoded".to_owned())
@@ -417,21 +506,33 @@ pub fn agent_reply(
 /// this call, answers `status: "not_run"` with its error code.
 impl ContactsRunning for XPCAgentClient {
     fn run(&self, request: &Map<String, Value>) -> Map<String, Value> {
-        let Ok(data) = serde_json::to_vec(request) else { return bad_request_reply() };
+        let Ok(data) = serde_json::to_vec(request) else {
+            return bad_request_reply();
+        };
         let answer = self.call(xpc_timeout(request), |agent, answer| {
-            agent.contacts(&data, Box::new(move |reply, error| answer.set((reply, error))));
+            agent.contacts(
+                &data,
+                Box::new(move |reply, error| answer.set((reply, error))),
+            );
         });
         match answer {
             None => {
                 let unreachable = Self::unreachable();
-                let text = |key: &str| unreachable.get(key).and_then(Value::as_str).unwrap_or_default();
+                let text = |key: &str| {
+                    unreachable
+                        .get(key)
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                };
                 not_run_reply(text("code"), text("error").to_owned())
             }
-            Some((Some(reply), _)) => json_object(&reply)
-                .unwrap_or_else(|| not_run_reply("unavailable", "the Vani Apply agent did not answer".into())),
-            Some((None, error)) => {
-                not_run_reply("unavailable", error.unwrap_or_else(|| "the agent sent no result".into()))
-            }
+            Some((Some(reply), _)) => json_object(&reply).unwrap_or_else(|| {
+                not_run_reply("unavailable", "the Vani Apply agent did not answer".into())
+            }),
+            Some((None, error)) => not_run_reply(
+                "unavailable",
+                error.unwrap_or_else(|| "the agent sent no result".into()),
+            ),
         }
     }
 }

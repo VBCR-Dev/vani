@@ -22,7 +22,9 @@ use time::OffsetDateTime;
 
 use crate::bank::{Answer, Bank, MAX_BANK_BYTES, iso_now};
 use crate::bank_validator::{self, BankError};
-use crate::sqlite_bank_store::{SQLiteBankStore, SQLiteBankStorePatchResult, SQLiteBankStoreStoreError};
+use crate::sqlite_bank_store::{
+    SQLiteBankStore, SQLiteBankStorePatchResult, SQLiteBankStoreStoreError,
+};
 use crate::wire::without_byte_order_mark;
 
 /// The bank as stored, with the revision a writer must name to replace it.
@@ -40,14 +42,20 @@ impl Snapshot {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum PutResult {
-    Stored { rev: i64, dropped_secret: usize },
+    Stored {
+        rev: i64,
+        dropped_secret: usize,
+    },
     /// Someone else wrote first; this is what they wrote.
     Conflict(Snapshot),
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ReplaceResult {
-    Stored { snapshot: Snapshot, dropped_secret: usize },
+    Stored {
+        snapshot: Snapshot,
+        dropped_secret: usize,
+    },
     /// Someone else wrote first; this is what they wrote.
     Conflict(Snapshot),
 }
@@ -71,7 +79,9 @@ impl Source {
     }
 
     pub fn from_raw_value(raw: &str) -> Option<Self> {
-        [Source::Chrome, Source::Safari, Source::App].into_iter().find(|s| s.raw_value() == raw)
+        [Source::Chrome, Source::Safari, Source::App]
+            .into_iter()
+            .find(|s| s.raw_value() == raw)
     }
 }
 
@@ -146,7 +156,13 @@ impl ActivityEntry {
         host: Option<String>,
         counts: Option<BTreeMap<String, i64>>,
     ) -> Self {
-        Self { at, counts, event, host, source }
+        Self {
+            at,
+            counts,
+            event,
+            host,
+            source,
+        }
     }
 }
 
@@ -269,15 +285,28 @@ impl BankStore {
     pub const DEFAULT_MAX_FILL_REPORT_BYTES: usize = 2 * 1024 * 1024;
     pub const DEFAULT_ACTIVITY_LIMIT: usize = 500;
 
-    pub fn new(directory: impl Into<PathBuf>, max_activity_bytes: usize, lock_wait: Duration) -> Self {
+    pub fn new(
+        directory: impl Into<PathBuf>,
+        max_activity_bytes: usize,
+        lock_wait: Duration,
+    ) -> Self {
         let directory = directory.into();
         let sqlite = SQLiteBankStore::new(directory.clone()).ok();
-        Self { directory, max_activity_bytes, lock_wait, sqlite }
+        Self {
+            directory,
+            max_activity_bytes,
+            lock_wait,
+            sqlite,
+        }
     }
 
     /// The store in the App Group container shared by the app and both browser extensions.
     pub fn shared() -> anyhow::Result<BankStore> {
-        Ok(Self::new(crate::app_group::store_directory()?, Self::DEFAULT_MAX_ACTIVITY_BYTES, Self::DEFAULT_LOCK_WAIT))
+        Ok(Self::new(
+            crate::app_group::store_directory()?,
+            Self::DEFAULT_MAX_ACTIVITY_BYTES,
+            Self::DEFAULT_LOCK_WAIT,
+        ))
     }
 
     pub(crate) fn bank_url(&self) -> PathBuf {
@@ -304,8 +333,14 @@ impl BankStore {
         let mut stamp = BankStoreActivityStamp::default();
         for path in [self.activity_url(), self.rotated_activity_url()] {
             let about = fs::symlink_metadata(path).ok();
-            stamp.sizes.push(about.as_ref().and_then(|a| i64::try_from(a.len()).ok()));
-            stamp.modified.push(about.and_then(|a| a.modified().ok()).map(OffsetDateTime::from));
+            stamp
+                .sizes
+                .push(about.as_ref().and_then(|a| i64::try_from(a.len()).ok()));
+            stamp.modified.push(
+                about
+                    .and_then(|a| a.modified().ok())
+                    .map(OffsetDateTime::from),
+            );
         }
         stamp
     }
@@ -314,18 +349,27 @@ impl BankStore {
         #[cfg(unix)]
         {
             use std::os::unix::fs::MetadataExt;
-            let Ok(about) = fs::metadata(self.bank_url()) else { return BankStoreBankStamp::default() };
+            let Ok(about) = fs::metadata(self.bank_url()) else {
+                return BankStoreBankStamp::default();
+            };
             BankStoreBankStamp {
                 size: i64::try_from(about.len()).ok(),
-                modified_nanoseconds: about.mtime().checked_mul(1_000_000_000).and_then(|n| n.checked_add(about.mtime_nsec())),
+                modified_nanoseconds: about
+                    .mtime()
+                    .checked_mul(1_000_000_000)
+                    .and_then(|n| n.checked_add(about.mtime_nsec())),
                 inode: Some(about.ino()),
             }
         }
         #[cfg(windows)]
         {
             use std::os::windows::io::AsRawHandle;
-            use windows_sys::Win32::Storage::FileSystem::{BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle};
-            let Ok(file) = File::open(self.bank_url()) else { return BankStoreBankStamp::default() };
+            use windows_sys::Win32::Storage::FileSystem::{
+                BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+            };
+            let Ok(file) = File::open(self.bank_url()) else {
+                return BankStoreBankStamp::default();
+            };
             // SAFETY: all zeros is a valid BY_HANDLE_FILE_INFORMATION, and the handle is open while `file` lives.
             let about = unsafe {
                 let mut about: BY_HANDLE_FILE_INFORMATION = std::mem::zeroed();
@@ -335,7 +379,10 @@ impl BankStore {
                 about
             };
             let wide = |high: u32, low: u32| (u64::from(high) << 32) | u64::from(low);
-            let ticks = wide(about.ftLastWriteTime.dwHighDateTime, about.ftLastWriteTime.dwLowDateTime);
+            let ticks = wide(
+                about.ftLastWriteTime.dwHighDateTime,
+                about.ftLastWriteTime.dwLowDateTime,
+            );
             BankStoreBankStamp {
                 size: i64::try_from(wide(about.nFileSizeHigh, about.nFileSizeLow)).ok(),
                 // FILETIME counts 100 ns from 1601.
@@ -360,7 +407,10 @@ impl BankStore {
                 return Ok(PutResult::Conflict(current));
             }
             let stored = self.write_next(&current, checked.bank)?;
-            Ok(PutResult::Stored { rev: stored.rev, dropped_secret: checked.dropped_secret })
+            Ok(PutResult::Stored {
+                rev: stored.rev,
+                dropped_secret: checked.dropped_secret,
+            })
         })
     }
 
@@ -369,7 +419,10 @@ impl BankStore {
     }
 
     /// Read, change and write under one lock, for the app's own edits.
-    pub fn update(&self, change: impl FnOnce(&mut Bank) -> anyhow::Result<()>) -> anyhow::Result<Snapshot> {
+    pub fn update(
+        &self,
+        change: impl FnOnce(&mut Bank) -> anyhow::Result<()>,
+    ) -> anyhow::Result<Snapshot> {
         self.with_lock(true, || {
             let current = self.read_unlocked()?;
             let mut bank = current.bank.clone();
@@ -422,14 +475,21 @@ impl BankStore {
 
     /// True when a pre-import backup file is present in the store directory.
     pub fn has_pre_import_backup(&self) -> bool {
-        matches!(leaf(&self.pre_import_backup_url()), PathProbeLeaf::Regular(_))
+        matches!(
+            leaf(&self.pre_import_backup_url()),
+            PathProbeLeaf::Regular(_)
+        )
     }
 
     /// Atomically save a single pre-import backup copy of the current bank (`bank.pre-import.json`,
     /// overwriting any earlier backup so disk usage stays bounded) and replace `bank.json` with
     /// `incoming` under the exclusive store lock. When `base_rev` is supplied and another process
     /// wrote first, returns `Conflict(current)` without modifying `bank.json` or the backup.
-    pub fn replace_with_backup(&self, incoming: &Bank, base_rev: Option<i64>) -> anyhow::Result<ReplaceResult> {
+    pub fn replace_with_backup(
+        &self,
+        incoming: &Bank,
+        base_rev: Option<i64>,
+    ) -> anyhow::Result<ReplaceResult> {
         self.with_lock(true, || {
             let current = self.read_unlocked()?;
             if base_rev.is_some_and(|base| base != current.rev) {
@@ -438,7 +498,10 @@ impl BankStore {
             let checked = bank_validator::validate_bank(incoming)?;
             self.write_file_unlocked(&current, &self.pre_import_backup_url(), BACKUP)?;
             let snapshot = self.write_next(&current, checked.bank)?;
-            Ok(ReplaceResult::Stored { snapshot, dropped_secret: checked.dropped_secret })
+            Ok(ReplaceResult::Stored {
+                snapshot,
+                dropped_secret: checked.dropped_secret,
+            })
         })
     }
 
@@ -484,7 +547,10 @@ impl BankStore {
             // Rows the bank cannot hold are refused here; writing them would leave bank.json unreadable.
             let checked = bank_validator::validate_bank(&bank)?;
             let next = self.write_next(&current, checked.bank)?;
-            Ok(SQLiteBankStorePatchResult { rev: next.rev, dropped_secret })
+            Ok(SQLiteBankStorePatchResult {
+                rev: next.rev,
+                dropped_secret,
+            })
         })
     }
 
@@ -498,7 +564,11 @@ impl BankStore {
             let stamp = iso_now(OffsetDateTime::now_utc()).replace(':', "-");
             let dest = self.directory.join(format!("bank.corrupt-{stamp}.json"));
             if !is_absent(&dest) {
-                return Err(BankError::new("an earlier corrupt bank already has this name; try again", None).into());
+                return Err(BankError::new(
+                    "an earlier corrupt bank already has this name; try again",
+                    None,
+                )
+                .into());
             }
             fs::rename(bank, &dest)?;
             sync_directory(&self.directory);
@@ -510,7 +580,12 @@ impl BankStore {
         let mut line = sorted_json(entry)?;
         line.push(b'\n');
         self.with_lock(true, || {
-            self.append_rotating(&line, &self.activity_url(), &self.rotated_activity_url(), self.max_activity_bytes)
+            self.append_rotating(
+                &line,
+                &self.activity_url(),
+                &self.rotated_activity_url(),
+                self.max_activity_bytes,
+            )
         })
     }
 
@@ -529,18 +604,39 @@ impl BankStore {
         let line = crate::fill_reports::line(report, meta, source, now)?;
         let path = self.directory.join("fill-reports.jsonl");
         ensure_private_directory(&self.directory)?;
-        with_file_lock(&self.directory.join("fill-reports.lock"), true, self.lock_wait, "the fill report log", || {
-            // Not `leaf`: that one follows a link to a regular file and calls it regular.
-            match fs::symlink_metadata(&path) {
-                Ok(about) if about.is_file() => {}
-                Ok(_) => return Err(BankError::new("fill-reports.jsonl is not a regular file", None).into()),
-                Err(e) if e.kind() == ErrorKind::NotFound => {}
-                Err(e) => {
-                    return Err(BankError::new(format!("cannot inspect fill-reports.jsonl: {}", os_message(&e)), None).into());
+        with_file_lock(
+            &self.directory.join("fill-reports.lock"),
+            true,
+            self.lock_wait,
+            "the fill report log",
+            || {
+                // Not `leaf`: that one follows a link to a regular file and calls it regular.
+                match fs::symlink_metadata(&path) {
+                    Ok(about) if about.is_file() => {}
+                    Ok(_) => {
+                        return Err(BankError::new(
+                            "fill-reports.jsonl is not a regular file",
+                            None,
+                        )
+                        .into());
+                    }
+                    Err(e) if e.kind() == ErrorKind::NotFound => {}
+                    Err(e) => {
+                        return Err(BankError::new(
+                            format!("cannot inspect fill-reports.jsonl: {}", os_message(&e)),
+                            None,
+                        )
+                        .into());
+                    }
                 }
-            }
-            self.append_rotating(&line, &path, &self.directory.join("fill-reports.1.jsonl"), max_bytes)
-        })
+                self.append_rotating(
+                    &line,
+                    &path,
+                    &self.directory.join("fill-reports.1.jsonl"),
+                    max_bytes,
+                )
+            },
+        )
     }
 
     /// The newest activity entries first, at most `limit`. Malformed lines are skipped.
@@ -574,9 +670,19 @@ impl BankStore {
 
     // Unlocked primitives (callers hold the lock)
 
-    fn with_lock<T>(&self, exclusive: bool, body: impl FnOnce() -> anyhow::Result<T>) -> anyhow::Result<T> {
+    fn with_lock<T>(
+        &self,
+        exclusive: bool,
+        body: impl FnOnce() -> anyhow::Result<T>,
+    ) -> anyhow::Result<T> {
         ensure_private_directory(&self.directory)?;
-        with_file_lock(&self.lock_url(), exclusive, self.lock_wait, "the answer bank", body)
+        with_file_lock(
+            &self.lock_url(),
+            exclusive,
+            self.lock_wait,
+            "the answer bank",
+            body,
+        )
     }
 
     fn read_unlocked(&self) -> anyhow::Result<Snapshot> {
@@ -585,10 +691,9 @@ impl BankStore {
 
     /// Write `bank`, already validated, as the revision after `current`, and bring the mirror to it.
     fn write_next(&self, current: &Snapshot, bank: Bank) -> anyhow::Result<Snapshot> {
-        let rev = current
-            .rev
-            .checked_add(1)
-            .ok_or_else(|| BankError::new("the answer bank's revision cannot go any higher", None))?;
+        let rev = current.rev.checked_add(1).ok_or_else(|| {
+            BankError::new("the answer bank's revision cannot go any higher", None)
+        })?;
         let next = Snapshot::new(rev, bank);
         self.write_file_unlocked(&next, &self.bank_url(), "the answer bank")?;
         self.mirror(&next);
@@ -596,7 +701,10 @@ impl BankStore {
     }
 
     fn write_file_unlocked(&self, file: &Snapshot, path: &Path, what: &str) -> anyhow::Result<()> {
-        let data = sorted_json(&StoredFile { bank: &file.bank, rev: file.rev })?;
+        let data = sorted_json(&StoredFile {
+            bank: &file.bank,
+            rev: file.rev,
+        })?;
         Ok(atomic_write(&data, path, what)?)
     }
 
@@ -605,18 +713,24 @@ impl BankStore {
     /// the next write resyncs again, so it never fails the user's write.
     fn mirror(&self, snapshot: &Snapshot) {
         if let Some(Err(e)) = self.sqlite.as_ref().map(|s| s.resync(snapshot)) {
-            note_on_stderr(&format!("vani: bank.sqlite mirror not updated ({e}); bank.json is unaffected"));
+            note_on_stderr(&format!(
+                "vani: bank.sqlite mirror not updated ({e}); bank.json is unaffected"
+            ));
         }
     }
 
     /// Remove the pre-import backup; one that is already gone counts as removed.
-    fn remove_pre_import_backup_unlocked(&self, after: &Snapshot) -> Result<(), BankStoreBackupNotRemoved> {
+    fn remove_pre_import_backup_unlocked(
+        &self,
+        after: &Snapshot,
+    ) -> Result<(), BankStoreBackupNotRemoved> {
         let path = self.pre_import_backup_url();
         match remove_item(&path) {
             // One that cannot be looked at may still be there, so only a path that is truly absent is gone.
-            Err(e) if !is_absent(&path) => {
-                Err(BankStoreBackupNotRemoved { snapshot: after.clone(), reason: os_message(&e) })
-            }
+            Err(e) if !is_absent(&path) => Err(BankStoreBackupNotRemoved {
+                snapshot: after.clone(),
+                reason: os_message(&e),
+            }),
             _ => Ok(()),
         }
     }
@@ -624,8 +738,16 @@ impl BankStore {
     /// Append one line to path, first moving a file that the line would push past max_bytes to `old` (one
     /// previous generation, replaced). The file is created and kept mode 0600 and fsynced. The caller holds
     /// the lock for path and has made the directory.
-    fn append_rotating(&self, line: &[u8], path: &Path, old: &Path, max_bytes: usize) -> anyhow::Result<()> {
-        let size = fs::symlink_metadata(path).ok().and_then(|a| usize::try_from(a.len()).ok());
+    fn append_rotating(
+        &self,
+        line: &[u8],
+        path: &Path,
+        old: &Path,
+        max_bytes: usize,
+    ) -> anyhow::Result<()> {
+        let size = fs::symlink_metadata(path)
+            .ok()
+            .and_then(|a| usize::try_from(a.len()).ok());
         if size.is_some_and(|size| size.saturating_add(line.len()) > max_bytes) {
             let _ = remove_item(old);
             fs::rename(path, old)?;
@@ -633,10 +755,14 @@ impl BankStore {
             sync_directory(&self.directory);
         }
         if !path.exists() {
-            private_file_options().append(true).create(true).open(path).map_err(|_| {
-                let name = path.file_name().unwrap_or_default().to_string_lossy();
-                BankError::new(format!("cannot create {name}"), None)
-            })?;
+            private_file_options()
+                .append(true)
+                .create(true)
+                .open(path)
+                .map_err(|_| {
+                    let name = path.file_name().unwrap_or_default().to_string_lossy();
+                    BankError::new(format!("cannot create {name}"), None)
+                })?;
         }
         let _ = set_mode(path, 0o600);
         let mut file = private_file_options().append(true).open(path)?;
@@ -657,7 +783,11 @@ fn decode_activity(line: &[u8]) -> Option<ActivityEntry> {
 }
 
 /// `what` names the file in the refusals.
-fn read_stored_file_unlocked(path: &Path, what: &str, empty_if_absent: bool) -> anyhow::Result<Snapshot> {
+fn read_stored_file_unlocked(
+    path: &Path,
+    what: &str,
+    empty_if_absent: bool,
+) -> anyhow::Result<Snapshot> {
     let refused = |why: String| anyhow::Error::from(BankError::new(why, None));
     let absent = || {
         if empty_if_absent {
@@ -666,7 +796,11 @@ fn read_stored_file_unlocked(path: &Path, what: &str, empty_if_absent: bool) -> 
             Err(refused(format!("{what} is not available")))
         }
     };
-    let dangling = || refused(format!("{what} is unreadable (a link to a missing file); it was left untouched"));
+    let dangling = || {
+        refused(format!(
+            "{what} is unreadable (a link to a missing file); it was left untouched"
+        ))
+    };
     let unreadable = || refused(format!("{what} is unreadable; it was left untouched"));
     // Size and type come from lstat (stat only to follow a symlink). The body is not read until
     // the file is a regular file within MAX_BANK_BYTES, matching the validator's `>` check.
@@ -674,8 +808,12 @@ fn read_stored_file_unlocked(path: &Path, what: &str, empty_if_absent: bool) -> 
         PathProbeLeaf::Absent => return absent(),
         PathProbeLeaf::DanglingLink => return Err(dangling()),
         PathProbeLeaf::NotRegular | PathProbeLeaf::Unavailable => return Err(unreadable()),
-        PathProbeLeaf::Regular(bytes) if usize::try_from(bytes).is_ok_and(|b| b > MAX_BANK_BYTES) => {
-            return Err(refused(format!("{what} is larger than {MAX_BANK_BYTES} bytes; it was left untouched")));
+        PathProbeLeaf::Regular(bytes)
+            if usize::try_from(bytes).is_ok_and(|b| b > MAX_BANK_BYTES) =>
+        {
+            return Err(refused(format!(
+                "{what} is larger than {MAX_BANK_BYTES} bytes; it was left untouched"
+            )));
         }
         PathProbeLeaf::Regular(_) => {}
     }
@@ -684,14 +822,22 @@ fn read_stored_file_unlocked(path: &Path, what: &str, empty_if_absent: bool) -> 
         // Only a path that is truly absent is a bank never written. A dangling symlink answers
         // "no such file" too, but something is there: it is unreadable, and writing would replace it.
         Err(e) if e.kind() == ErrorKind::NotFound => {
-            return if is_absent(path) { absent() } else { Err(dangling()) };
+            return if is_absent(path) {
+                absent()
+            } else {
+                Err(dangling())
+            };
         }
         Err(e) => return Err(e.into()),
     };
     let stored: Option<Value> = serde_json::from_slice(without_byte_order_mark(&data)).ok();
     let stored = stored.as_ref().and_then(Value::as_object);
-    let rev = stored.and_then(|o| bank_validator::strict_int(o.get("rev"))).filter(|rev| *rev >= 0);
-    let (Some(rev), Some(raw)) = (rev, stored.and_then(|o| o.get("bank"))) else { return Err(unreadable()) };
+    let rev = stored
+        .and_then(|o| bank_validator::strict_int(o.get("rev")))
+        .filter(|rev| *rev >= 0);
+    let (Some(rev), Some(raw)) = (rev, stored.and_then(|o| o.get("bank"))) else {
+        return Err(unreadable());
+    };
     let checked = bank_validator::validate(raw)
         .map_err(|e| refused(format!("{what} is invalid ({e}); it was left untouched")))?;
     Ok(Snapshot::new(rev, checked.bank))
@@ -711,7 +857,9 @@ pub(crate) fn with_file_lock<T>(
     what: &str,
     body: impl FnOnce() -> anyhow::Result<T>,
 ) -> anyhow::Result<T> {
-    let cannot = |verb: &str, e: &std::io::Error| BankError::new(format!("cannot {verb} {what}: {}", os_message(e)), None);
+    let cannot = |verb: &str, e: &std::io::Error| {
+        BankError::new(format!("cannot {verb} {what}: {}", os_message(e)), None)
+    };
     let file = private_file_options()
         .read(true)
         .write(true)
@@ -723,7 +871,11 @@ pub(crate) fn with_file_lock<T>(
     let started = Instant::now();
     let mut backoff = Duration::from_millis(1);
     loop {
-        match if exclusive { file.try_lock() } else { file.try_lock_shared() } {
+        match if exclusive {
+            file.try_lock()
+        } else {
+            file.try_lock_shared()
+        } {
             Ok(()) => break,
             Err(TryLockError::WouldBlock) => {}
             Err(TryLockError::Error(e)) if e.kind() == ErrorKind::Interrupted => {}
@@ -731,7 +883,9 @@ pub(crate) fn with_file_lock<T>(
         }
         let left = wait.saturating_sub(started.elapsed());
         if left.is_zero() {
-            return Err(BankError::new(format!("{what} is locked by another process"), None).into());
+            return Err(
+                BankError::new(format!("{what} is locked by another process"), None).into(),
+            );
         }
         std::thread::sleep(backoff.min(left));
         backoff = (backoff * 2).min(Duration::from_millis(64));
@@ -745,20 +899,28 @@ pub(crate) fn with_file_lock<T>(
 /// so a reader never sees half a file and crashes cannot lose the rename.
 pub fn atomic_write(data: &[u8], dest: &Path, what: &str) -> Result<(), BankError> {
     let failed = |verb: &str, rest: &str, e: &std::io::Error| {
-        BankError::new(format!("cannot {verb} {what}{rest}: {}", os_message(e)), None)
+        BankError::new(
+            format!("cannot {verb} {what}{rest}: {}", os_message(e)),
+            None,
+        )
     };
     let directory = dest.parent().unwrap_or(Path::new("."));
     let name = dest.file_name().unwrap_or_default().to_string_lossy();
     let temp = directory.join(format!(".{name}.{}.tmp", unique_name()));
-    let mut file =
-        private_file_options().write(true).create_new(true).open(&temp).map_err(|e| failed("write", "", &e))?;
+    let mut file = private_file_options()
+        .write(true)
+        .create_new(true)
+        .open(&temp)
+        .map_err(|e| failed("write", "", &e))?;
     let _ = set_mode(&temp, 0o600);
     let written = file
         .write_all(data)
         .map_err(|e| failed("write", "", &e))
         .and_then(|()| full_sync(&file).map_err(|e| failed("sync", " temp file", &e)));
     let closed = close_file(file).map_err(|e| failed("close", " temp file", &e));
-    let done = written.and(closed).and_then(|()| fs::rename(&temp, dest).map_err(|e| failed("replace", "", &e)));
+    let done = written
+        .and(closed)
+        .and_then(|()| fs::rename(&temp, dest).map_err(|e| failed("replace", "", &e)));
     if done.is_err() {
         let _ = fs::remove_file(&temp);
         return done;

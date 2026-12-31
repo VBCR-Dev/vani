@@ -14,20 +14,21 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{Disableable as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, InteractiveElement as _, IntoElement, Keystroke,
-    ParentElement, Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
-    px,
+    AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, InteractiveElement as _,
+    IntoElement, Keystroke, ParentElement, Render, Role, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
 };
 use time::OffsetDateTime;
 use vani_kit::drafting::LOGIN_KEY_STORE;
 use vani_kit::home_overview;
 use vani_kit::labels;
 use vani_kit::pipeline::{
-    PipelineHealth, PipelineIssueSeverity, PipelineStatus, PipelineStatusBackend, PipelineStatusBackends,
-    PipelineStatusConfigFacet, PipelineStatusDaemon, PipelineStatusDecide, PipelineStatusLastRun,
-    PipelineStatusLastRunAdvance, PipelineStatusLastRunAdvanceStop, PipelineStatusLastRunBackendErrors,
-    PipelineStatusLastRunBoards, PipelineStatusLastRunProgress, PipelineStatusLastRunProgressAttention,
-    PipelineStatusLastRunState, PipelineStatusLastRunTrigger, PipelineStatusLedgerFacet, PipelineStatusScheduleUnkept,
+    PipelineHealth, PipelineIssueSeverity, PipelineStatus, PipelineStatusBackend,
+    PipelineStatusBackends, PipelineStatusConfigFacet, PipelineStatusDaemon, PipelineStatusDecide,
+    PipelineStatusLastRun, PipelineStatusLastRunAdvance, PipelineStatusLastRunAdvanceStop,
+    PipelineStatusLastRunBackendErrors, PipelineStatusLastRunBoards, PipelineStatusLastRunProgress,
+    PipelineStatusLastRunProgressAttention, PipelineStatusLastRunState,
+    PipelineStatusLastRunTrigger, PipelineStatusLedgerFacet, PipelineStatusScheduleUnkept,
     local_date_time,
 };
 use vani_kit::pipeline_board::PipelineBoard;
@@ -35,8 +36,8 @@ use vani_kit::run_logs::RunFiles;
 use vani_kit::schedule_toggle::{ScheduleToggle, ScheduleToggleTone};
 
 use crate::accessibility_controls::{
-    AccessibleCopyButton, AccessibleSectionCard, AccessibleSectionCardStyle, AccessibleSpinner, AccessibleStatusBadge,
-    AccessibleStatusTone, InlineLoadingStatus, heading,
+    AccessibleCopyButton, AccessibleSectionCard, AccessibleSectionCardStyle, AccessibleSpinner,
+    AccessibleStatusBadge, AccessibleStatusTone, InlineLoadingStatus, heading,
 };
 use crate::doctor_views::DoctorSection;
 use crate::pipeline_board_view::{PipelineBoardView, progress_bar, run_controls, symbol_icon};
@@ -102,7 +103,9 @@ impl PipelineView {
             let pipeline = pipeline.clone();
             WindowKeyDownMonitor::new(window, cx, pipeline_key, move |key, _, cx| {
                 pipeline.update(cx, |pipeline, cx| match key {
-                    PipelineKey::RunNow if pipeline.run_blocker().is_none() => pipeline.open_run_now(cx),
+                    PipelineKey::RunNow if pipeline.run_blocker().is_none() => {
+                        pipeline.open_run_now(cx)
+                    }
                     PipelineKey::Refresh if !pipeline.loading() => drop(pipeline.refresh(true, cx)),
                     _ => {}
                 })
@@ -131,7 +134,9 @@ impl PipelineView {
     /// Opens the run sheet the model asks for, and closes it when the model no longer does.
     fn sync_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let pipeline = self.pipeline.read(cx);
-        let wanted = pipeline.run_sheet().map(|sheet| sheet.presentation(pipeline.daemon_running()));
+        let wanted = pipeline
+            .run_sheet()
+            .map(|sheet| sheet.presentation(pipeline.daemon_running()));
         match (wanted, &self.sheet) {
             (Some(presentation), None) => {
                 let sheet = cx.new(|cx| RunNowSheet::new(presentation, window, cx));
@@ -149,7 +154,9 @@ impl PipelineView {
 
     /// Looks up the files of the Logs menu after each status read, off the UI thread.
     fn look_for_files(&mut self, cx: &mut Context<Self>) {
-        let Some(status) = self.pipeline.read(cx).status() else { return };
+        let Some(status) = self.pipeline.read(cx).status() else {
+            return;
+        };
         if self.files_read_for == Some(status.generated_at) {
             return;
         }
@@ -174,8 +181,18 @@ impl PipelineView {
             message.map(|message| error_banner(id, title, message, stale, cx).into_any_element())
         };
         [
-            banner("pipeline.error", "Vani could not report its status", pipeline.error(), pipeline.status().is_some()),
-            banner("pipeline.run_error", "The manual run could not start", pipeline.run_error(), false),
+            banner(
+                "pipeline.error",
+                "Vani could not report its status",
+                pipeline.error(),
+                pipeline.status().is_some(),
+            ),
+            banner(
+                "pipeline.run_error",
+                "The manual run could not start",
+                pipeline.run_error(),
+                false,
+            ),
             banner(
                 "pipeline.run_unverified",
                 "The manual run ended with an error and vani's record of it could not be read",
@@ -190,9 +207,16 @@ impl PipelineView {
     /// The run that is going, as its board when the status has one and as the banner until then.
     fn running(&self, cx: &App) -> Option<AnyElement> {
         let pipeline = self.pipeline.read(cx);
-        let run = pipeline.status().map(|s| &s.last_run).filter(|r| r.state == PipelineStatusLastRunState::Running);
+        let run = pipeline
+            .status()
+            .map(|s| &s.last_run)
+            .filter(|r| r.state == PipelineStatusLastRunState::Running);
         if let Some(board) = run.and_then(PipelineBoard::present) {
-            return Some(PipelineBoardView::new(board).shows_run_controls().into_any_element());
+            return Some(
+                PipelineBoardView::new(board)
+                    .shows_run_controls()
+                    .into_any_element(),
+            );
         }
         (pipeline.starting_run() || pipeline.run_in_progress() || pipeline.waiting_for_daemon())
             .then(|| running_banner(pipeline, cx).into_any_element())
@@ -203,7 +227,14 @@ impl PipelineView {
         let Some(status) = pipeline.status() else {
             return if pipeline.error().is_none() {
                 let reading = InlineLoadingStatus::new("pipeline.reading", "Reading status…");
-                vec![h_flex().w_full().min_h(px(200.)).justify_center().child(reading).into_any_element()]
+                vec![
+                    h_flex()
+                        .w_full()
+                        .min_h(px(200.))
+                        .justify_center()
+                        .child(reading)
+                        .into_any_element(),
+                ]
             } else {
                 Vec::new()
             };
@@ -235,9 +266,16 @@ impl PipelineView {
             .flatten();
         panel("pipeline.last_run", "Last run")
             .children(board.map(|board| div().pb_1().child(PipelineBoardView::new(board))))
-            .children(rows.into_iter().map(|row| row.render("pipeline.last_run", cx)))
+            .children(
+                rows.into_iter()
+                    .map(|row| row.render("pipeline.last_run", cx)),
+            )
             .children(self.run_tools(status, cx))
-            .children(schedule.into_iter().map(|row| row.render("pipeline.last_run", cx)))
+            .children(
+                schedule
+                    .into_iter()
+                    .map(|row| row.render("pipeline.last_run", cx)),
+            )
     }
 
     /// Copy failures and the run's files. The failure text is vani's (`vani runs failures`): this row asks for it and
@@ -262,7 +300,9 @@ impl PipelineView {
                     h_flex()
                         .gap_2()
                         .when(has_failures, |this| this.child(self.copy_button(cx)))
-                        .when(!self.files.is_empty(), |this| this.child(logs_menu(self.files.clone()))),
+                        .when(!self.files.is_empty(), |this| {
+                            this.child(logs_menu(self.files.clone()))
+                        }),
                 )
                 .children(failed.map(|message| {
                     h_flex()
@@ -281,7 +321,9 @@ impl PipelineView {
                                 .link()
                                 .small()
                                 .label("Dismiss")
-                                .on_click(move |_, _, cx| pipeline.update(cx, |m, cx| m.reset_failure_copy(cx))),
+                                .on_click(move |_, _, cx| {
+                                    pipeline.update(cx, |m, cx| m.reset_failure_copy(cx))
+                                }),
                         )
                 })),
         )
@@ -309,7 +351,12 @@ impl PipelineView {
         let pipeline = self.pipeline.read(cx);
         let blocker = pipeline.run_blocker();
         let help = blocker.map_or_else(
-            || format!("Run the pipeline now, with options for this run only ({})", shortcut_text(RUN_KEYS, cx)),
+            || {
+                format!(
+                    "Run the pipeline now, with options for this run only ({})",
+                    shortcut_text(RUN_KEYS, cx)
+                )
+            },
             str::to_owned,
         );
         pane_toolbar("Pipeline", cx)
@@ -327,9 +374,14 @@ impl PipelineView {
                     .outline()
                     .icon(IconName::RotateCw)
                     .label("Refresh")
-                    .tooltip(format!("Read the status again ({})", shortcut_text(REFRESH_KEYS, cx)))
+                    .tooltip(format!(
+                        "Read the status again ({})",
+                        shortcut_text(REFRESH_KEYS, cx)
+                    ))
                     .disabled(pipeline.loading())
-                    .on_click(move |_, _, cx| drop(refresh.update(cx, |m, cx| m.refresh(true, cx)))),
+                    .on_click(move |_, _, cx| {
+                        drop(refresh.update(cx, |m, cx| m.refresh(true, cx)))
+                    }),
             )
     }
 }
@@ -362,18 +414,28 @@ pub(crate) fn pane_toolbar(title: &'static str, cx: &App) -> gpui_kit::Div {
 
 fn pipeline_key(key: &Keystroke, focus: WindowKeyFocus) -> Option<PipelineKey> {
     let held = key.modifiers;
-    let secondary =
-        if cfg!(target_os = "macos") { held.platform && !held.control } else { held.control && !held.platform };
+    let secondary = if cfg!(target_os = "macos") {
+        held.platform && !held.control
+    } else {
+        held.control && !held.platform
+    };
     if focus.sheet || !secondary || held.alt || key.key != "r" {
         return None;
     }
-    Some(if held.shift { PipelineKey::RunNow } else { PipelineKey::Refresh })
+    Some(if held.shift {
+        PipelineKey::RunNow
+    } else {
+        PipelineKey::Refresh
+    })
 }
 
 /// Copies vani's failure report, and says "Copied" for a moment.
 fn copy_failures(pipeline: &Entity<PipelineModel>, cx: &mut App) {
     let copied = pipeline.update(cx, |pipeline, cx| {
-        pipeline.copy_failures(|text, cx| cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned())), cx)
+        pipeline.copy_failures(
+            |text, cx| cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned())),
+            cx,
+        )
     });
     let pipeline = pipeline.downgrade();
     drop(model_work::run_app(cx, async move |cx| {
@@ -451,11 +513,16 @@ fn running_banner(pipeline: &PipelineModel, cx: &App) -> impl IntoElement + use<
                     })
                     .accessibility_label(format!("Progress, {}", live.place_text())),
             )
-            .child(wrap_layout(8.).children(facts.into_iter().filter_map(|(id, text)| quiet(id, text))))
+            .child(
+                wrap_layout(8.)
+                    .children(facts.into_iter().filter_map(|(id, text)| quiet(id, text))),
+            )
             .children(quiet("pipeline.running.counts", live.counts_text()))
             .into_any_element()
     } else {
-        div().children(quiet("pipeline.running.detail", says.detail)).into_any_element()
+        div()
+            .children(quiet("pipeline.running.detail", says.detail))
+            .into_any_element()
     };
     v_flex()
         .id("pipeline.running")
@@ -472,14 +539,21 @@ fn running_banner(pipeline: &PipelineModel, cx: &App) -> impl IntoElement + use<
                 .items_start()
                 .gap(px(10.))
                 .when(meter.is_none(), |this| {
-                    this.child(div().pt(px(3.)).child(AccessibleSpinner::new("pipeline.running.spinner", "Running")))
+                    this.child(div().pt(px(3.)).child(AccessibleSpinner::new(
+                        "pipeline.running.spinner",
+                        "Running",
+                    )))
                 })
                 .child(
                     v_flex()
                         .flex_1()
                         .min_w_0()
                         .gap(px(2.))
-                        .child(Label::new(says.title).id("pipeline.running.title").font_semibold())
+                        .child(
+                            Label::new(says.title)
+                                .id("pipeline.running.title")
+                                .font_semibold(),
+                        )
                         .children(portal.map(|id| {
                             Label::new(id)
                                 .id("pipeline.running.portal")
@@ -493,8 +567,14 @@ fn running_banner(pipeline: &PipelineModel, cx: &App) -> impl IntoElement + use<
         )
         .child(below)
         .children(says.footnote.map(|note| {
-            let note = Label::new(note).id("pipeline.running.footnote").text_secondary(cx);
-            if says.footnote_is_quiet { note.font_caption() } else { note.font_callout() }
+            let note = Label::new(note)
+                .id("pipeline.running.footnote")
+                .text_secondary(cx);
+            if says.footnote_is_quiet {
+                note.font_caption()
+            } else {
+                note.font_callout()
+            }
         }))
 }
 
@@ -505,7 +585,9 @@ fn live_progress(pipeline: &PipelineModel) -> Option<&PipelineStatusLastRunProgr
         return None;
     }
     let run = &pipeline.status()?.last_run;
-    run.progress.as_ref().filter(|_| run.state == PipelineStatusLastRunState::Running)
+    run.progress
+        .as_ref()
+        .filter(|_| run.state == PipelineStatusLastRunState::Running)
 }
 
 #[derive(Debug, PartialEq)]
@@ -520,7 +602,11 @@ struct RunningWords {
 }
 
 impl RunningWords {
-    fn of(pipeline: &PipelineModel, live: Option<&PipelineStatusLastRunProgress>, now: OffsetDateTime) -> Self {
+    fn of(
+        pipeline: &PipelineModel,
+        live: Option<&PipelineStatusLastRunProgress>,
+        now: OffsetDateTime,
+    ) -> Self {
         let before = |title: &str, detail: &str| Self {
             title: title.to_owned(),
             detail: detail.to_owned(),
@@ -560,14 +646,24 @@ impl RunningWords {
             .and_then(|s| s.last_run.started_at)
             .map(|at| format!("Started {} ago. ", ago(at, now)))
             .unwrap_or_default();
-        let elsewhere =
-            if ours { "" } else { "It was started by the daemon or a shell, so it can be stopped only there. " };
+        let elsewhere = if ours {
+            ""
+        } else {
+            "It was started by the daemon or a shell, so it can be stopped only there. "
+        };
         let fresh = live
             .map(|p| p.updated_text(now))
             .filter(|text| !text.is_empty())
             .unwrap_or_else(|| "This page updates every few seconds.".to_owned());
         Self {
-            title: headline.unwrap_or_else(|| if ours { "Your run is going" } else { "A run is going" }.to_owned()),
+            title: headline.unwrap_or_else(|| {
+                if ours {
+                    "Your run is going"
+                } else {
+                    "A run is going"
+                }
+                .to_owned()
+            }),
             detail,
             footnote: Some(format!("{started}{elsewhere}{fresh}")),
             footnote_is_quiet: read.is_some_and(|p| p.meter().is_some() || !line.is_empty()),
@@ -607,7 +703,11 @@ fn error_banner(
                 .min_w_0()
                 .gap_1()
                 .child(Label::new(title).id(part("title")).font_semibold())
-                .child(Label::new(message.to_owned()).id(part("message")).selectable(true))
+                .child(
+                    Label::new(message.to_owned())
+                        .id(part("message"))
+                        .selectable(true),
+                )
                 .when(stale, |this| {
                     this.child(
                         Label::new("What is shown below is from the last successful read.")
@@ -617,8 +717,12 @@ fn error_banner(
                 }),
         )
         .child(
-            AccessibleCopyButton::new(part("copy"), "Copy error details", format!("{title}\n{message}"))
-                .help("Copy error details to clipboard"),
+            AccessibleCopyButton::new(
+                part("copy"),
+                "Copy error details",
+                format!("{title}\n{message}"),
+            )
+            .help("Copy error details to clipboard"),
         )
 }
 
@@ -645,34 +749,58 @@ fn status_header(status: &PipelineStatus, cx: &App) -> impl IntoElement + use<> 
                         .flex_shrink_0()
                         .text_color(tone.foreground(cx)),
                 )
-                .child(heading("pipeline.health.title", health_title(health), 1).font_title2().font_semibold()),
-        )
-        .children(status.issues(now).into_iter().enumerate().map(|(ix, issue)| {
-            let (icon, tone) = match issue.severity {
-                PipelineIssueSeverity::Problem => (IconName::CircleX, SemanticTone::Problem),
-                PipelineIssueSeverity::Warning => (IconName::TriangleAlert, SemanticTone::Warning),
-            };
-            let detail = issue.detail.filter(|d| !d.is_empty());
-            h_flex()
-                .w_full()
-                .items_start()
-                .gap_2()
-                .child(Icon::new(icon).mt(px(3.)).flex_shrink_0().text_color(tone.foreground(cx)))
                 .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .gap(px(2.))
-                        .child(Label::new(issue.title).id(SharedString::from(format!("pipeline.issue.{ix}"))))
-                        .children(detail.map(|detail| {
-                            Label::new(detail)
-                                .id(SharedString::from(format!("pipeline.issue.{ix}.detail")))
-                                .selectable(true)
-                                .font_callout()
-                                .text_secondary(cx)
-                        })),
-                )
-        }))
+                    heading("pipeline.health.title", health_title(health), 1)
+                        .font_title2()
+                        .font_semibold(),
+                ),
+        )
+        .children(
+            status
+                .issues(now)
+                .into_iter()
+                .enumerate()
+                .map(|(ix, issue)| {
+                    let (icon, tone) = match issue.severity {
+                        PipelineIssueSeverity::Problem => {
+                            (IconName::CircleX, SemanticTone::Problem)
+                        }
+                        PipelineIssueSeverity::Warning => {
+                            (IconName::TriangleAlert, SemanticTone::Warning)
+                        }
+                    };
+                    let detail = issue.detail.filter(|d| !d.is_empty());
+                    h_flex()
+                        .w_full()
+                        .items_start()
+                        .gap_2()
+                        .child(
+                            Icon::new(icon)
+                                .mt(px(3.))
+                                .flex_shrink_0()
+                                .text_color(tone.foreground(cx)),
+                        )
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .gap(px(2.))
+                                .child(
+                                    Label::new(issue.title)
+                                        .id(SharedString::from(format!("pipeline.issue.{ix}"))),
+                                )
+                                .children(detail.map(|detail| {
+                                    Label::new(detail)
+                                        .id(SharedString::from(format!(
+                                            "pipeline.issue.{ix}.detail"
+                                        )))
+                                        .selectable(true)
+                                        .font_callout()
+                                        .text_secondary(cx)
+                                })),
+                        )
+                }),
+        )
 }
 
 fn health_title(health: PipelineHealth) -> &'static str {
@@ -684,7 +812,9 @@ fn health_title(health: PipelineHealth) -> &'static str {
 }
 
 fn panel(id: &'static str, title: impl Into<SharedString>) -> AccessibleSectionCard {
-    AccessibleSectionCard::new(id, title).heading_level(2).style(AccessibleSectionCardStyle::Panel)
+    AccessibleSectionCard::new(id, title)
+        .heading_level(2)
+        .style(AccessibleSectionCardStyle::Panel)
 }
 
 /// "Run on schedule": the switch that keeps `vani daemon` running, where the app has one, and otherwise what keeps
@@ -693,7 +823,14 @@ fn schedule_section(daemon: Option<&PipelineStatusDaemon>, cx: &App) -> impl Int
     let app = cx.global::<AppModels>().app.clone();
     let quiet = |id: &'static str, text: String| Label::new(text).id(id).text_secondary(cx);
     let card = panel("pipeline.schedule", "Run on schedule");
-    let Some(ScheduleToggle { tone, is_on, is_enabled, headline, detail, .. }) = app.read(cx).schedule_toggle(daemon)
+    let Some(ScheduleToggle {
+        tone,
+        is_on,
+        is_enabled,
+        headline,
+        detail,
+        ..
+    }) = app.read(cx).schedule_toggle(daemon)
     else {
         return card
             .child(Label::new(daemon_line(daemon)).id("pipeline.schedule.daemon"))
@@ -765,7 +902,14 @@ struct Row {
 
 impl Row {
     fn new(label: impl Into<String>, value: impl Into<String>) -> Self {
-        Self { label: label.into(), value: value.into(), secondary: false, schedule: false, help: None, example: None }
+        Self {
+            label: label.into(),
+            value: value.into(),
+            secondary: false,
+            schedule: false,
+            help: None,
+            example: None,
+        }
     }
 
     fn secondary(mut self, secondary: bool) -> Self {
@@ -780,49 +924,68 @@ impl Row {
 
     /// "<section>.<label>", or the value's own words for a line that continues the one above.
     fn id(&self, section: &str) -> SharedString {
-        let name = if self.label.is_empty() { &self.value } else { &self.label };
-        let name: String =
-            name.chars().take(60).map(|c| if c.is_alphanumeric() { c.to_ascii_lowercase() } else { '_' }).collect();
+        let name = if self.label.is_empty() {
+            &self.value
+        } else {
+            &self.label
+        };
+        let name: String = name
+            .chars()
+            .take(60)
+            .map(|c| {
+                if c.is_alphanumeric() {
+                    c.to_ascii_lowercase()
+                } else {
+                    '_'
+                }
+            })
+            .collect();
         format!("{section}.{name}").into()
     }
 
     fn render(self, section: &str, cx: &App) -> AnyElement {
         let id = self.id(section);
         let value = Label::new(self.value).id("value").selectable(true);
-        let row =
-            h_flex()
-                .id(id)
-                .test_support()
-                .w_full()
-                .items_start()
-                .gap_2()
-                .child(div().w(px(LABEL_WIDTH)).flex_shrink_0().when(!self.label.is_empty(), |this| {
-                    this.child(Label::new(self.label).id("label").text_secondary(cx))
-                }))
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .gap(px(2.))
-                        .child(if self.example.is_some() {
-                            value.font_medium()
-                        } else if self.secondary {
-                            value.text_secondary(cx)
-                        } else {
-                            value
-                        })
-                        .children(self.example.map(|example| {
-                            div()
-                                .font_callout()
-                                .monospaced(cx)
-                                .text_secondary(cx)
-                                .line_clamp(3)
-                                .child(Label::new(example).id("example").selectable(true))
-                        })),
-                );
+        let row = h_flex()
+            .id(id)
+            .test_support()
+            .w_full()
+            .items_start()
+            .gap_2()
+            .child(
+                div()
+                    .w(px(LABEL_WIDTH))
+                    .flex_shrink_0()
+                    .when(!self.label.is_empty(), |this| {
+                        this.child(Label::new(self.label).id("label").text_secondary(cx))
+                    }),
+            )
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(2.))
+                    .child(if self.example.is_some() {
+                        value.font_medium()
+                    } else if self.secondary {
+                        value.text_secondary(cx)
+                    } else {
+                        value
+                    })
+                    .children(self.example.map(|example| {
+                        div()
+                            .font_callout()
+                            .monospaced(cx)
+                            .text_secondary(cx)
+                            .line_clamp(3)
+                            .child(Label::new(example).id("example").selectable(true))
+                    })),
+            );
         match self.help {
             Some(help) => row
-                .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(help).build(window, cx))
+                .tooltip(move |window, cx| {
+                    gpui_kit::component::tooltip::Tooltip::new(help).build(window, cx)
+                })
                 .into_any_element(),
             None => row.into_any_element(),
         }
@@ -838,7 +1001,11 @@ fn ago(at: OffsetDateTime, now: OffsetDateTime) -> String {
 }
 
 fn duration(seconds: f64) -> String {
-    if seconds < 90. { format!("{} s", seconds.round()) } else { format!("{} min", (seconds / 60.).round()) }
+    if seconds < 90. {
+        format!("{} s", seconds.round())
+    } else {
+        format!("{} min", (seconds / 60.).round())
+    }
 }
 
 fn last_run_rows(status: &PipelineStatus, now: OffsetDateTime) -> Vec<Row> {
@@ -853,13 +1020,21 @@ fn last_run_rows(status: &PipelineStatus, now: OffsetDateTime) -> Vec<Row> {
     }
     if let Some(skip) = status.last_skip.as_ref().filter(|s| !s.ok) {
         let why = skip.reason.as_deref().unwrap_or("unreadable");
-        rows.push(Row::new("Skipped slot", format!("Could not be read: {why}")));
+        rows.push(Row::new(
+            "Skipped slot",
+            format!("Could not be read: {why}"),
+        ));
     } else if let Some(skip) = status.skipped_slot() {
-        rows.push(Row::new("Skipped slot", skip.detail().unwrap_or_else(|| "A daily slot was skipped".to_owned())));
+        rows.push(Row::new(
+            "Skipped slot",
+            skip.detail()
+                .unwrap_or_else(|| "A daily slot was skipped".to_owned()),
+        ));
     }
     if let Some(inbox) = &status.inbox {
         rows.push(
-            Row::new("Inbox", PipelineStatus::bounded(&inbox.summary(), 500)).secondary(!inbox.needs_attention()),
+            Row::new("Inbox", PipelineStatus::bounded(&inbox.summary(), 500))
+                .secondary(!inbox.needs_attention()),
         );
     }
     schedule_rows(status, &mut rows);
@@ -870,34 +1045,60 @@ fn run_rows(run: &PipelineStatusLastRun, now: OffsetDateTime, rows: &mut Vec<Row
     let bounded = PipelineStatus::bounded;
     rows.push(Row::new("State", state_text(run.state)));
     if let Some(trigger) = &run.trigger {
-        let options = run.options.as_ref().and_then(|o| o.summary()).map(|s| format!(": {s}")).unwrap_or_default();
+        let options = run
+            .options
+            .as_ref()
+            .and_then(|o| o.summary())
+            .map(|s| format!(": {s}"))
+            .unwrap_or_default();
         rows.push(Row::new("Started by", trigger_text(trigger) + &options));
     }
     if let Some(started) = run.started_at {
-        rows.push(Row::new("Started", format!("{} ({} ago)", local_date_time(started), ago(started, now))));
+        rows.push(Row::new(
+            "Started",
+            format!("{} ({} ago)", local_date_time(started), ago(started, now)),
+        ));
     }
     if let Some(seconds) = run.duration_sec {
         rows.push(Row::new("Took", duration(seconds)));
     }
     if let Some(added) = run.postings_added() {
-        let (before, after) = (run.postings_before.unwrap_or(0), run.postings_after.unwrap_or(0));
-        rows.push(Row::new("Ledger", format!("{added:+} postings ({before} → {after})")));
+        let (before, after) = (
+            run.postings_before.unwrap_or(0),
+            run.postings_after.unwrap_or(0),
+        );
+        rows.push(Row::new(
+            "Ledger",
+            format!("{added:+} postings ({before} → {after})"),
+        ));
     }
     let changes: Vec<String> = run
         .status_changes()
         .iter()
-        .map(|(status, delta)| format!("{} {}{delta}", labels::label(status), if *delta > 0 { "+" } else { "" }))
+        .map(|(status, delta)| {
+            format!(
+                "{} {}{delta}",
+                labels::label(status),
+                if *delta > 0 { "+" } else { "" }
+            )
+        })
         .collect();
     if !changes.is_empty() {
         rows.push(Row::new("Status changes", changes.join(", ")).secondary(true));
     }
     if let Some(error) = run.error.as_deref().filter(|e| !e.is_empty()) {
-        let label = run.stage.as_ref().map_or_else(|| "Error".to_owned(), |stage| format!("Failed at {stage}"));
+        let label = run
+            .stage
+            .as_ref()
+            .map_or_else(|| "Error".to_owned(), |stage| format!("Failed at {stage}"));
         rows.push(Row::new(label, error));
     }
     if let Some(boards) = &run.boards {
         if let Some(fetch) = boards.fetch_summary() {
-            rows.push(Row::new("Board fetches", fetch_line(boards, fetch)).secondary(boards.pay_failed == 0));
+            rows.push(
+                Row::new("Board fetches", fetch_line(boards, fetch))
+                    .secondary(boards.pay_failed == 0),
+            );
         }
         if let Some(short) = boards.short_summary() {
             rows.push(Row::new("Listed short", bounded(&short, 500)).secondary(true));
@@ -913,7 +1114,10 @@ fn run_rows(run: &PipelineStatusLastRun, now: OffsetDateTime, rows: &mut Vec<Row
         rows.push(Row::new("Impressions", bounded(error, 500)));
     }
     if run.log_dropped > 0 {
-        rows.push(Row::new("Run log", format!("{} line(s) dropped after the 1 MiB cap", run.log_dropped)));
+        rows.push(Row::new(
+            "Run log",
+            format!("{} line(s) dropped after the 1 MiB cap", run.log_dropped),
+        ));
     }
     if let Some(shadow) = run.shadow.as_ref().filter(|s| s.is_failure()) {
         rows.push(Row::new("Shadow", shadow.summary()));
@@ -921,13 +1125,41 @@ fn run_rows(run: &PipelineStatusLastRun, now: OffsetDateTime, rows: &mut Vec<Row
     let mut stage = |label: &str, report: Option<(String, bool)>| {
         rows.extend(report.map(|(summary, failed)| Row::new(label, summary).secondary(!failed)));
     };
-    stage("Exclusions", run.exclusions.as_ref().map(|r| (r.summary(), r.is_failure())));
-    stage("Logos", run.logos.as_ref().map(|r| (r.summary(), r.is_failure())));
-    stage("Near-duplicates", run.near_dup.as_ref().map(|r| (r.summary(), r.is_failure())));
-    stage("Semantic, before advance", run.semantic_pre.as_ref().map(|r| (r.summary(), r.is_failure())));
-    stage("Semantic", run.semantic.as_ref().map(|r| (r.summary(), r.is_failure())));
-    stage("Digest", run.digest_warning.as_deref().filter(|w| !w.is_empty()).map(|w| (bounded(w, 500), true)));
-    stage("Notes", run.explain.as_ref().map(|r| (r.summary(), r.is_failure())));
+    stage(
+        "Exclusions",
+        run.exclusions
+            .as_ref()
+            .map(|r| (r.summary(), r.is_failure())),
+    );
+    stage(
+        "Logos",
+        run.logos.as_ref().map(|r| (r.summary(), r.is_failure())),
+    );
+    stage(
+        "Near-duplicates",
+        run.near_dup.as_ref().map(|r| (r.summary(), r.is_failure())),
+    );
+    stage(
+        "Semantic, before advance",
+        run.semantic_pre
+            .as_ref()
+            .map(|r| (r.summary(), r.is_failure())),
+    );
+    stage(
+        "Semantic",
+        run.semantic.as_ref().map(|r| (r.summary(), r.is_failure())),
+    );
+    stage(
+        "Digest",
+        run.digest_warning
+            .as_deref()
+            .filter(|w| !w.is_empty())
+            .map(|w| (bounded(w, 500), true)),
+    );
+    stage(
+        "Notes",
+        run.explain.as_ref().map(|r| (r.summary(), r.is_failure())),
+    );
 }
 
 fn state_text(state: PipelineStatusLastRunState) -> &'static str {
@@ -952,7 +1184,11 @@ fn trigger_text(trigger: &PipelineStatusLastRunTrigger) -> String {
 
 /// Pay and detail counts. The board list itself is the progress board.
 fn fetch_line(boards: &PipelineStatusLastRunBoards, fetch: String) -> String {
-    match boards.pay_error.as_deref().filter(|e| boards.pay_failed > 0 && !e.is_empty()) {
+    match boards
+        .pay_error
+        .as_deref()
+        .filter(|e| boards.pay_failed > 0 && !e.is_empty())
+    {
         Some(error) => format!("{fetch}: {}", PipelineStatus::bounded(error, 200)),
         None => fetch,
     }
@@ -970,7 +1206,10 @@ fn advance_rows(advance: &PipelineStatusLastRunAdvance, rows: &mut Vec<Row>) {
     };
     more(advance.parallel_note(), true);
     more(advance.outcome(), true);
-    more(advance.stop_note(), advance.stopped == Some(PipelineStatusLastRunAdvanceStop::Cap));
+    more(
+        advance.stop_note(),
+        advance.stopped == Some(PipelineStatusLastRunAdvanceStop::Cap),
+    );
     more(advance.fail_open.summary(), !advance.fail_open.is_failure());
     more(advance.notes.summary(), !advance.notes.is_failure());
 }
@@ -986,24 +1225,38 @@ fn backend_error_rows(errors: &PipelineStatusLastRunBackendErrors, rows: &mut Ve
         row.example = Some(line.example);
         row
     }));
-    rows.extend(errors.more_note(SHOWN).map(|more| Row::new("", more).secondary(true)));
+    rows.extend(
+        errors
+            .more_note(SHOWN)
+            .map(|more| Row::new("", more).secondary(true)),
+    );
 }
 
 fn schedule_rows(status: &PipelineStatus, rows: &mut Vec<Row>) {
     let schedule = &status.schedule;
     let zone = schedule.timezone.as_deref().unwrap_or("");
-    let daily = schedule.daily_at.as_ref().map(|at| format!("daily at {at} {zone}").trim_end().to_owned());
+    let daily = schedule
+        .daily_at
+        .as_ref()
+        .map(|at| format!("daily at {at} {zone}").trim_end().to_owned());
     if schedule.is_unkept() {
         // Nothing fires the schedule, so no "next run" is promised.
         let at = daily.unwrap_or_else(|| "daily".to_owned());
         rows.push(
             Row::new(
                 "Schedule",
-                format!("Not kept: no daemon is running, so the run set {at} does not happen on its own"),
+                format!(
+                    "Not kept: no daemon is running, so the run set {at} does not happen on its own"
+                ),
             )
             .scheduled(),
         );
-        if let Some(why) = schedule.unkept.as_ref().and_then(|u| u.why.clone()).filter(|w| !w.is_empty()) {
+        if let Some(why) = schedule
+            .unkept
+            .as_ref()
+            .and_then(|u| u.why.clone())
+            .filter(|w| !w.is_empty())
+        {
             rows.push(Row::new("Daemon", why).secondary(true).scheduled());
         }
         // The switch the kit's hint names is there only in a demo; elsewhere it is the daemon that has to run.
@@ -1015,7 +1268,11 @@ fn schedule_rows(status: &PipelineStatus, rows: &mut Vec<Row>) {
         rows.push(Row::new("To keep it", hint).secondary(true).scheduled());
     } else if let Some(next) = schedule.next_run {
         let daily = daily.map(|at| format!(" ({at})")).unwrap_or_default();
-        rows.push(Row::new("Next run", local_date_time(next) + &daily).secondary(true).scheduled());
+        rows.push(
+            Row::new("Next run", local_date_time(next) + &daily)
+                .secondary(true)
+                .scheduled(),
+        );
     } else if !schedule.ok {
         rows.push(Row::new("Next run", unknown(schedule.reason.as_deref())).scheduled());
     }
@@ -1049,12 +1306,24 @@ impl SpendCapStatus {
     pub fn badge(self) -> Option<(&'static str, AccessibleStatusTone, IconName)> {
         match self {
             Self::Normal => None,
-            Self::NearCap => Some(("Near cap", AccessibleStatusTone::Warning, IconName::TriangleAlert)),
-            Self::CapReached => Some(("Cap reached", AccessibleStatusTone::Error, IconName::OctagonAlert)),
+            Self::NearCap => Some((
+                "Near cap",
+                AccessibleStatusTone::Warning,
+                IconName::TriangleAlert,
+            )),
+            Self::CapReached => Some((
+                "Cap reached",
+                AccessibleStatusTone::Error,
+                IconName::OctagonAlert,
+            )),
         }
     }
 
-    pub fn accessibility_value(backend: &PipelineStatusBackend, fraction: f64, amount: &str) -> String {
+    pub fn accessibility_value(
+        backend: &PipelineStatusBackend,
+        fraction: f64,
+        amount: &str,
+    ) -> String {
         let percent = (fraction.clamp(0., 1.) * 100.).round();
         match Self::of(backend).badge() {
             Some((title, ..)) => format!("{title}, {percent}%, {amount}"),
@@ -1072,7 +1341,9 @@ fn usd(amount: f64) -> String {
 fn spend_amount(backend: &PipelineStatusBackend) -> String {
     let cap = usd(backend.cap_usd);
     match (backend.ok, backend.spent_usd, backend.remaining_usd) {
-        (true, Some(spent), Some(_)) if backend.exhausted == Some(true) => format!("{} of {cap}: spent", usd(spent)),
+        (true, Some(spent), Some(_)) if backend.exhausted == Some(true) => {
+            format!("{} of {cap}: spent", usd(spent))
+        }
         (true, Some(spent), Some(left)) => format!("{} of {cap} ({} left)", usd(spent), usd(left)),
         _ => format!("unknown of {cap}"),
     }
@@ -1083,11 +1354,21 @@ pub fn spend_section(backends: &PipelineStatusBackends, cx: &App) -> impl IntoEl
     let note = if !backends.ok {
         Some(unknown(backends.reason.as_deref()))
     } else {
-        backends.items.is_empty().then(|| "No paid backend is configured.".to_owned())
+        backends
+            .items
+            .is_empty()
+            .then(|| "No paid backend is configured.".to_owned())
     };
-    panel("pipeline.spend", format!("Spend today (UTC {})", backends.day))
-        .children(note.map(|note| Label::new(note).id("pipeline.spend.note").text_secondary(cx)))
-        .children(backends.items.iter().map(|backend| spend_row(backend, cx)))
+    panel(
+        "pipeline.spend",
+        format!("Spend today (UTC {})", backends.day),
+    )
+    .children(note.map(|note| {
+        Label::new(note)
+            .id("pipeline.spend.note")
+            .text_secondary(cx)
+    }))
+    .children(backends.items.iter().map(|backend| spend_row(backend, cx)))
 }
 
 fn spend_row(backend: &PipelineStatusBackend, cx: &App) -> impl IntoElement + use<> {
@@ -1116,41 +1397,70 @@ fn spend_row(backend: &PipelineStatusBackend, cx: &App) -> impl IntoElement + us
             wrap_layout(8.)
                 .w_full()
                 .items_center()
-                .child(Label::new(backend.name.clone()).id(part("name")).font_medium())
-                .child(Label::new(backend.kind_label()).id(part("kind")).font_caption().text_secondary(cx))
-                .child(div().flex_1())
-                .children(
-                    status
-                        .badge()
-                        .map(|(title, tone, icon)| AccessibleStatusBadge::new(part("badge"), title, tone).icon(icon)),
+                .child(
+                    Label::new(backend.name.clone())
+                        .id(part("name"))
+                        .font_medium(),
                 )
-                .child(Label::new(amount.clone()).id(part("amount")).when(!backend.ok, |this| this.text_secondary(cx))),
+                .child(
+                    Label::new(backend.kind_label())
+                        .id(part("kind"))
+                        .font_caption()
+                        .text_secondary(cx),
+                )
+                .child(div().flex_1())
+                .children(status.badge().map(|(title, tone, icon)| {
+                    AccessibleStatusBadge::new(part("badge"), title, tone).icon(icon)
+                }))
+                .child(
+                    Label::new(amount.clone())
+                        .id(part("amount"))
+                        .when(!backend.ok, |this| this.text_secondary(cx)),
+                ),
         )
         .children(bar)
         .children(why.map(|why| {
-            Label::new(format!("Unknown: {why}")).id(part("why")).selectable(true).font_caption().text_secondary(cx)
+            Label::new(format!("Unknown: {why}"))
+                .id(part("why"))
+                .selectable(true)
+                .font_caption()
+                .text_secondary(cx)
         }))
 }
 
 fn ledger_section(ledger: &PipelineStatusLedgerFacet, cx: &App) -> impl IntoElement + use<> {
-    let quiet = |text: String| Label::new(text).id("pipeline.ledger.note").text_secondary(cx);
+    let quiet = |text: String| {
+        Label::new(text)
+            .id("pipeline.ledger.note")
+            .text_secondary(cx)
+    };
     let card = panel("pipeline.ledger", "Ledger");
     if !ledger.ok {
         return card.child(quiet(unknown(ledger.reason.as_deref())));
     }
     if !ledger.exists {
-        return card.child(quiet(ledger.reason.clone().unwrap_or_else(|| "No ledger yet.".to_owned())));
+        return card.child(quiet(
+            ledger
+                .reason
+                .clone()
+                .unwrap_or_else(|| "No ledger yet.".to_owned()),
+        ));
     }
     let mut counts: Vec<_> = ledger.by_status.iter().collect();
     counts.sort_by(|a, b| b.1.cmp(a.1).then_with(|| a.0.cmp(b.0)));
     card.child(Row::new("Postings", ledger.total.to_string()).render("pipeline.ledger", cx))
         .children(counts.into_iter().map(|(status, n)| {
-            Row::new(labels::label(status), n.to_string()).secondary(true).render("pipeline.ledger", cx)
+            Row::new(labels::label(status), n.to_string())
+                .secondary(true)
+                .render("pipeline.ledger", cx)
         }))
         .when(ledger.torn == Some(true), |this| {
             this.child(
-                quiet("A run was writing as this was read; the counts are complete up to it.".to_owned())
-                    .font_caption(),
+                quiet(
+                    "A run was writing as this was read; the counts are complete up to it."
+                        .to_owned(),
+                )
+                .font_caption(),
             )
         })
 }
@@ -1160,8 +1470,11 @@ fn decide_section(
     config: &PipelineStatusConfigFacet,
     cx: &App,
 ) -> impl IntoElement + use<> {
-    panel("pipeline.config", "Configuration")
-        .children(config_rows(decide, config).into_iter().map(|row| row.render("pipeline.config", cx)))
+    panel("pipeline.config", "Configuration").children(
+        config_rows(decide, config)
+            .into_iter()
+            .map(|row| row.render("pipeline.config", cx)),
+    )
 }
 
 fn config_rows(decide: &PipelineStatusDecide, config: &PipelineStatusConfigFacet) -> Vec<Row> {
@@ -1172,21 +1485,41 @@ fn config_rows(decide: &PipelineStatusDecide, config: &PipelineStatusConfigFacet
         rows.push(Row::new("Boards", boards.to_string()));
     }
     if !decide.ok {
-        rows.push(Row::new("Decision models", unknown(decide.reason.as_deref())));
+        rows.push(Row::new(
+            "Decision models",
+            unknown(decide.reason.as_deref()),
+        ));
         return rows;
     }
-    rows.push(Row::new("Shadow model", decide.shadow.as_deref().filter(|s| !s.is_empty()).unwrap_or("off")));
+    rows.push(Row::new(
+        "Shadow model",
+        decide
+            .shadow
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .unwrap_or("off"),
+    ));
     rows.push(if decide.local_configured {
         let mode = if decide.local_mode.as_deref() == Some("server") {
             "server started for each run"
         } else {
             "external endpoint"
         };
-        Row::new("Local model", format!("{}, {mode}", decide.local_model.as_deref().unwrap_or("unnamed")))
+        Row::new(
+            "Local model",
+            format!(
+                "{}, {mode}",
+                decide.local_model.as_deref().unwrap_or("unnamed")
+            ),
+        )
     } else {
         Row::new("Local model", "not configured").secondary(true)
     });
-    let lappi = if decide.lappi_configured { "configured" } else { "not configured" };
+    let lappi = if decide.lappi_configured {
+        "configured"
+    } else {
+        "not configured"
+    };
     rows.push(Row::new("Lappi", lappi).secondary(!decide.lappi_configured));
     rows
 }

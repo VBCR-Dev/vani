@@ -80,7 +80,12 @@ fn written(d: &ResumeDraft) -> Value {
 }
 
 fn written_titles(d: &ResumeDraft) -> Vec<String> {
-    written(d)["sections"].as_array().unwrap().iter().map(|s| s["title"].as_str().unwrap().to_owned()).collect()
+    written(d)["sections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["title"].as_str().unwrap().to_owned())
+        .collect()
 }
 
 fn titles(d: &ResumeDraft) -> Vec<&str> {
@@ -96,7 +101,11 @@ fn summary() -> ResumeDraftPlace {
 }
 
 fn ids(d: &ResumeDraft, place: &ResumeDraftPlace) -> Vec<String> {
-    d.rows(place).unwrap().iter().map(|r| r.id.clone()).collect()
+    d.rows(place)
+        .unwrap()
+        .iter()
+        .map(|r| r.id.clone())
+        .collect()
 }
 
 fn included(d: &ResumeDraft, place: &ResumeDraftPlace) -> Vec<bool> {
@@ -112,7 +121,11 @@ fn off(id: &str) -> ResumeDraftBulletRow {
 }
 
 fn entry(id: &str, bullets: &[&str]) -> ResumeDraftEntryRow {
-    ResumeDraftEntryRow::new(id, bullets.iter().map(|b| on(b)).collect(), ResumeOverrides::default())
+    ResumeDraftEntryRow::new(
+        id,
+        bullets.iter().map(|b| on(b)).collect(),
+        ResumeOverrides::default(),
+    )
 }
 
 // MARK: Pool
@@ -120,12 +133,33 @@ fn entry(id: &str, bullets: &[&str]) -> ResumeDraftEntryRow {
 #[test]
 fn the_pool_reads_every_entry_bullet_and_continuation() {
     let p = pool();
-    assert_eq!(p.summary.iter().map(|b| b.id.as_str()).collect::<Vec<_>>(), ["s1", "s2", "s3"]);
+    assert_eq!(
+        p.summary.iter().map(|b| b.id.as_str()).collect::<Vec<_>>(),
+        ["s1", "s2", "s3"]
+    );
     let follows = [("s2", "s1"), ("j2", "j1"), ("j3", "j2")];
-    assert_eq!(p.follows, follows.into_iter().map(|(a, b)| (a.to_owned(), b.to_owned())).collect());
+    assert_eq!(
+        p.follows,
+        follows
+            .into_iter()
+            .map(|(a, b)| (a.to_owned(), b.to_owned()))
+            .collect()
+    );
     assert_eq!(p.entry("job1").unwrap().bullets.len(), 4);
-    assert_eq!(p.entry("projA").unwrap().sections, ["Projects", "Open Source"]);
-    assert_eq!(p.section_titles(), ["Summary", "Experience", "Projects", "Open Source", "Education"]);
+    assert_eq!(
+        p.entry("projA").unwrap().sections,
+        ["Projects", "Open Source"]
+    );
+    assert_eq!(
+        p.section_titles(),
+        [
+            "Summary",
+            "Experience",
+            "Projects",
+            "Open Source",
+            "Education"
+        ]
+    );
     assert_eq!(
         p.reorderable_order,
         ["Projects", "Open Source"],
@@ -133,9 +167,17 @@ fn the_pool_reads_every_entry_bullet_and_continuation() {
     );
     assert_eq!(p.reorderable_sections.len(), 2);
     assert_eq!(p.headings.len(), 2);
-    assert!(p.may_stay_as_heading("job1", "Experience") && p.may_stay_as_heading("edu", "Education"));
-    assert!(!p.may_stay_as_heading("projA", "Projects"), "a project the base lists with bullets is not kept bare");
-    assert!(!p.may_stay_as_heading("job1", "Projects"), "a heading is allowed in a place, not everywhere");
+    assert!(
+        p.may_stay_as_heading("job1", "Experience") && p.may_stay_as_heading("edu", "Education")
+    );
+    assert!(
+        !p.may_stay_as_heading("projA", "Projects"),
+        "a project the base lists with bullets is not kept bare"
+    );
+    assert!(
+        !p.may_stay_as_heading("job1", "Projects"),
+        "a heading is allowed in a place, not everywhere"
+    );
     assert_eq!(p.bullet_text("p2"), Some("Wrote docs."));
     assert_eq!(p.bullet("p2", &job()), None);
 }
@@ -143,10 +185,15 @@ fn the_pool_reads_every_entry_bullet_and_continuation() {
 #[test]
 fn the_pool_says_what_reorders_and_not_the_sections_an_entry_may_go_in() {
     // Two sections that take the same entries, yet the pool says neither reorders: the app does not infer it.
-    let none =
-        try_pool(&POOL.replace(r#""reorderable_sections":["Projects","Open Source"]"#, r#""reorderable_sections":[]"#))
-            .unwrap();
-    assert!(none.reorderable_sections.is_empty(), "entries with two homes do not make sections reorderable");
+    let none = try_pool(&POOL.replace(
+        r#""reorderable_sections":["Projects","Open Source"]"#,
+        r#""reorderable_sections":[]"#,
+    ))
+    .unwrap();
+    assert!(
+        none.reorderable_sections.is_empty(),
+        "entries with two homes do not make sections reorderable"
+    );
     assert_eq!(none.entry("projA").unwrap().sections.len(), 2);
 }
 
@@ -156,26 +203,47 @@ fn a_pool_that_is_not_whole_is_no_pool_never_an_empty_one() {
     for (what, partial) in [
         ("a list", "[]"),
         ("null", "null"),
-        ("no entries: not an empty pool", r#"{"summary":[],"reorderable_sections":[],"headings":[]}"#),
-        ("no summary", r#"{"entries":[],"reorderable_sections":[],"headings":[]}"#),
+        (
+            "no entries: not an empty pool",
+            r#"{"summary":[],"reorderable_sections":[],"headings":[]}"#,
+        ),
+        (
+            "no summary",
+            r#"{"entries":[],"reorderable_sections":[],"headings":[]}"#,
+        ),
         // A pool from a vani that does not say which sections reorder or where a heading may stay is no pool:
         // the editor would otherwise guess, and Go decides.
         ("no rules at all", r#"{"summary":[],"entries":[]}"#),
-        ("no reorderable_sections", r#"{"summary":[],"entries":[],"headings":[]}"#),
-        ("no headings", r#"{"summary":[],"entries":[],"reorderable_sections":[]}"#),
+        (
+            "no reorderable_sections",
+            r#"{"summary":[],"entries":[],"headings":[]}"#,
+        ),
+        (
+            "no headings",
+            r#"{"summary":[],"entries":[],"reorderable_sections":[]}"#,
+        ),
     ] {
         assert_eq!(try_pool(partial), None, "{what}");
     }
-    assert!(try_pool(r#"{"summary":[],"entries":[],"reorderable_sections":[],"headings":[]}"#).is_some());
+    assert!(
+        try_pool(r#"{"summary":[],"entries":[],"reorderable_sections":[],"headings":[]}"#)
+            .is_some()
+    );
     let odd = try_pool(
         r#"{"summary":[{"text":"no id"},{"id":""}],"entries":[{"title":"no id"}],"reorderable_sections":["A",1,null],"headings":[{"section":"S"},{"entry":"e"},{"section":"S","entry":"e"}]}"#,
     )
     .unwrap();
-    assert!(odd.summary.is_empty() && odd.entries.is_empty(), "a bullet or entry with no id cannot be placed");
+    assert!(
+        odd.summary.is_empty() && odd.entries.is_empty(),
+        "a bullet or entry with no id cannot be placed"
+    );
     assert_eq!(odd.reorderable_order, ["A"]);
     assert_eq!(
         odd.headings,
-        HashSet::from([ResumePoolHeading { section: "S".into(), entry: "e".into() }]),
+        HashSet::from([ResumePoolHeading {
+            section: "S".into(),
+            entry: "e".into()
+        }]),
         "a heading needs both its section and its entry"
     );
 }
@@ -187,7 +255,13 @@ fn a_selection_becomes_a_draft_and_writes_back_the_same_edit() {
     let d = draft();
     assert_eq!(
         titles(&d),
-        ["Summary", "Experience", "Projects", "Education", "Open Source"],
+        [
+            "Summary",
+            "Experience",
+            "Projects",
+            "Education",
+            "Open Source"
+        ],
         "the selection's sections in its order, then the ones it leaves out"
     );
     assert!(!d.sections[4].listed);
@@ -232,7 +306,12 @@ fn the_edit_never_carries_anything_but_the_keys_go_reads() {
         edit["sections"][2]["entries"][0],
         serde_json::json!({"entry": "projA", "bullets": ["p1"], "title": "Compiler", "stack": "Swift, Go/C", "lead": "Built a thing."})
     );
-    assert!(String::from_utf8(d.edit_json().unwrap()).unwrap().contains("Go/C"), "a slash is not escaped");
+    assert!(
+        String::from_utf8(d.edit_json().unwrap())
+            .unwrap()
+            .contains("Go/C"),
+        "a slash is not escaped"
+    );
 }
 
 #[test]
@@ -244,8 +323,15 @@ fn no_keywords_means_no_key_and_a_base_draft_carries_the_bases_own() {
     let base = ResumeDraft::parse(p.base.as_ref(), Some(&p)).unwrap();
     assert_eq!(base.keywords, ["CUDA"]);
     let open = base.section("Open Source").unwrap();
-    assert!(open.listed, "the base lists it, so it is written even when empty");
-    assert_eq!(open.kind, ResumeDraftKind::Entries, "an empty section's kind comes from the pool");
+    assert!(
+        open.listed,
+        "the base lists it, so it is written even when empty"
+    );
+    assert_eq!(
+        open.kind,
+        ResumeDraftKind::Entries,
+        "an empty section's kind comes from the pool"
+    );
     assert_eq!(ids(&base, &summary()), ["s1"]);
 }
 
@@ -270,10 +356,21 @@ fn something_that_is_not_a_selection_is_not_a_draft() {
     assert_eq!(ResumeDraft::parse(None, None), None);
     assert_eq!(of("null"), None);
     assert_eq!(of(r#"{"sections":"x"}"#), None);
-    assert_eq!(of(r#"{"sections":[{"bullets":["a"]}]}"#), None, "a section with no title");
-    assert_eq!(of(r#"{"sections":[{"title":"A","entries":[{"bullets":[]}]}]}"#), None, "an entry with no id");
     assert_eq!(
-        of(r#"{"sections":[{"title":"A","bullets":["a"]}]}"#).unwrap().sections.len(),
+        of(r#"{"sections":[{"bullets":["a"]}]}"#),
+        None,
+        "a section with no title"
+    );
+    assert_eq!(
+        of(r#"{"sections":[{"title":"A","entries":[{"bullets":[]}]}]}"#),
+        None,
+        "an entry with no id"
+    );
+    assert_eq!(
+        of(r#"{"sections":[{"title":"A","bullets":["a"]}]}"#)
+            .unwrap()
+            .sections
+            .len(),
         1,
         "without a pool only what the selection lists"
     );
@@ -288,7 +385,11 @@ fn switching_a_lead_off_switches_its_continuations_off_and_a_continuation_needs_
         let refused = d.set_included(id, on, &job(), &p);
         (refused, included(&d, &job()))
     };
-    assert_eq!(set("j1", false), (None, vec![false; 3]), "j2 and j3 continue j1, so they go with it (a chain of two)");
+    assert_eq!(
+        set("j1", false),
+        (None, vec![false; 3]),
+        "j2 and j3 continue j1, so they go with it (a chain of two)"
+    );
     assert!(set("j3", true).0.is_some(), "j3 continues j2, which is off");
     assert!(set("j2", true).0.is_some(), "j2 continues j1, which is off");
     assert_eq!(
@@ -298,9 +399,16 @@ fn switching_a_lead_off_switches_its_continuations_off_and_a_continuation_needs_
     );
     assert_eq!(set("j2", true).0, None);
     assert_eq!(set("j3", true), (None, vec![true; 3]));
-    assert_eq!(set("j3", false), (None, vec![true, true, false]), "a continuation can go alone");
+    assert_eq!(
+        set("j3", false),
+        (None, vec![true, true, false]),
+        "a continuation can go alone"
+    );
     assert!(set("nope", true).0.is_some());
-    assert!(d.set_included("j1", true, &ResumeDraftPlace::Entry("nowhere".into()), &p).is_some());
+    assert!(
+        d.set_included("j1", true, &ResumeDraftPlace::Entry("nowhere".into()), &p)
+            .is_some()
+    );
 }
 
 #[test]
@@ -308,15 +416,30 @@ fn moving_a_bullet_moves_its_continuations_with_it() {
     let (mut d, p) = (draft(), pool());
     assert_eq!(d.add_bullet("j4", &job(), &p), None);
     assert_eq!(ids(&d, &job()), ["j1", "j2", "j3", "j4"]);
-    assert_eq!(ResumeDraft::groups(d.rows(&job()).unwrap(), &p.follows), [0..3, 3..4]);
+    assert_eq!(
+        ResumeDraft::groups(d.rows(&job()).unwrap(), &p.follows),
+        [0..3, 3..4]
+    );
     assert!(ResumeDraft::groups(&[], &p.follows).is_empty());
     d.move_group(&job(), 1, 0, &p);
-    assert_eq!(ids(&d, &job()), ["j4", "j1", "j2", "j3"], "j4 first; the chain j1 j2 j3 stayed together and in order");
+    assert_eq!(
+        ids(&d, &job()),
+        ["j4", "j1", "j2", "j3"],
+        "j4 first; the chain j1 j2 j3 stayed together and in order"
+    );
     d.move_group(&job(), 0, 2, &p);
-    assert_eq!(ids(&d, &job()), ["j1", "j2", "j3", "j4"], "a drop below the last group (destination 2) lands last");
+    assert_eq!(
+        ids(&d, &job()),
+        ["j1", "j2", "j3", "j4"],
+        "a drop below the last group (destination 2) lands last"
+    );
     d.move_group(&job(), 0, 9, &p);
     d.move_group(&job(), 5, 0, &p);
-    assert_eq!(ids(&d, &job()), ["j1", "j2", "j3", "j4"], "an out-of-range move changes nothing");
+    assert_eq!(
+        ids(&d, &job()),
+        ["j1", "j2", "j3", "j4"],
+        "an out-of-range move changes nothing"
+    );
     assert_eq!(d.issues(Some(&p)), []);
 }
 
@@ -324,38 +447,84 @@ fn moving_a_bullet_moves_its_continuations_with_it() {
 fn adding_a_bullet_keeps_continuations_after_their_lead_and_refuses_orphans() {
     let (mut d, p) = (draft(), pool());
     d.remove_entry("job1");
-    assert_eq!(d.add_bullet("j1", &job(), &p).as_deref(), Some("That place is not on the page."));
+    assert_eq!(
+        d.add_bullet("j1", &job(), &p).as_deref(),
+        Some("That place is not on the page.")
+    );
     assert_eq!(d.add_entry("job1", "Experience", &p), None);
-    assert_eq!(ids(&d, &job()), ["j1"], "a new entry comes with its first bullet that is not a continuation");
-    assert!(d.add_bullet("j3", &job(), &p).is_some(), "j3 continues j2, which is not on the page");
+    assert_eq!(
+        ids(&d, &job()),
+        ["j1"],
+        "a new entry comes with its first bullet that is not a continuation"
+    );
+    assert!(
+        d.add_bullet("j3", &job(), &p).is_some(),
+        "j3 continues j2, which is not on the page"
+    );
     for id in ["j2", "j3", "j4"] {
         assert_eq!(d.add_bullet(id, &job(), &p), None);
     }
     assert_eq!(ids(&d, &job()), ["j1", "j2", "j3", "j4"]);
     assert!(d.candidates(&job(), &p).is_empty());
-    assert!(d.add_bullet("j4", &job(), &p).is_some(), "already on the page");
-    assert!(d.add_bullet("p1", &job(), &p).is_some(), "a bullet of another entry is not offered here");
+    assert!(
+        d.add_bullet("j4", &job(), &p).is_some(),
+        "already on the page"
+    );
+    assert!(
+        d.add_bullet("p1", &job(), &p).is_some(),
+        "a bullet of another entry is not offered here"
+    );
     assert_eq!(d.set_included("j4", false, &job(), &p), None);
-    assert!(d.candidates(&job(), &p).is_empty(), "a bullet switched off is a row, switched back on in place");
-    assert_eq!(d.add_bullet("j4", &job(), &p), None, "a bullet switched off is switched on again where it was");
-    assert_eq!((ids(&d, &job()).len(), included(&d, &job())), (4, vec![true; 4]));
+    assert!(
+        d.candidates(&job(), &p).is_empty(),
+        "a bullet switched off is a row, switched back on in place"
+    );
+    assert_eq!(
+        d.add_bullet("j4", &job(), &p),
+        None,
+        "a bullet switched off is switched on again where it was"
+    );
+    assert_eq!(
+        (ids(&d, &job()).len(), included(&d, &job())),
+        (4, vec![true; 4])
+    );
 
     let mut d = parse(r#"{"sections":[{"title":"Summary","bullets":["s1","s3"]}]}"#);
-    assert_eq!(d.candidates(&summary(), &p).iter().map(|b| b.id.as_str()).collect::<Vec<_>>(), ["s2"]);
+    assert_eq!(
+        d.candidates(&summary(), &p)
+            .iter()
+            .map(|b| b.id.as_str())
+            .collect::<Vec<_>>(),
+        ["s2"]
+    );
     assert_eq!(d.add_bullet("s2", &summary(), &p), None);
-    assert_eq!(ids(&d, &summary()), ["s1", "s2", "s3"], "s2 continues s1: right after it, not at the end");
+    assert_eq!(
+        ids(&d, &summary()),
+        ["s1", "s2", "s3"],
+        "s2 continues s1: right after it, not at the end"
+    );
 }
 
 #[test]
 fn swapping_replaces_a_lead_and_its_continuations_in_place() {
     let (mut d, p) = (draft(), pool());
-    assert!(d.swap_bullet("j1", "j2", &job(), &p).is_some(), "a continuation is added with its lead, not swapped in");
+    assert!(
+        d.swap_bullet("j1", "j2", &job(), &p).is_some(),
+        "a continuation is added with its lead, not swapped in"
+    );
     assert!(d.swap_bullet("j1", "j3", &job(), &p).is_some());
     assert_eq!(d.swap_bullet("j1", "j4", &job(), &p), None);
-    assert_eq!(ids(&d, &job()), ["j4"], "j1 went with j2 and j3, which continued it");
+    assert_eq!(
+        ids(&d, &job()),
+        ["j4"],
+        "j1 went with j2 and j3, which continued it"
+    );
     assert!(d.swap_bullet("j4", "j4", &job(), &p).is_some());
     assert!(d.swap_bullet("zz", "j1", &job(), &p).is_some());
-    assert!(d.swap_bullet("j4", "p1", &job(), &p).is_some(), "p1 is not offered under job1");
+    assert!(
+        d.swap_bullet("j4", "p1", &job(), &p).is_some(),
+        "p1 is not offered under job1"
+    );
 }
 
 #[test]
@@ -363,8 +532,14 @@ fn entries_move_and_sections_move_only_among_the_reorderable_ones() {
     let (mut d, p) = (draft(), pool());
     let movable = &p.reorderable_sections;
     assert_eq!(d.add_entry("projB", "Projects", &p), None);
-    let entries =
-        |d: &ResumeDraft| d.section("Projects").unwrap().entries.iter().map(|e| e.id.clone()).collect::<Vec<_>>();
+    let entries = |d: &ResumeDraft| {
+        d.section("Projects")
+            .unwrap()
+            .entries
+            .iter()
+            .map(|e| e.id.clone())
+            .collect::<Vec<_>>()
+    };
     assert_eq!(entries(&d), ["projA", "projB"]);
     d.move_entry("projB", -1);
     assert_eq!(entries(&d), ["projB", "projA"]);
@@ -374,7 +549,13 @@ fn entries_move_and_sections_move_only_among_the_reorderable_ones() {
     assert_eq!(entries(&d), ["projB", "projA"], "already first");
 
     d.move_section("Open Source", -1, movable);
-    let moved = ["Summary", "Experience", "Open Source", "Education", "Projects"];
+    let moved = [
+        "Summary",
+        "Experience",
+        "Open Source",
+        "Education",
+        "Projects",
+    ];
     assert_eq!(
         titles(&d),
         moved,
@@ -382,7 +563,11 @@ fn entries_move_and_sections_move_only_among_the_reorderable_ones() {
     );
     d.move_section("Experience", 1, movable);
     d.move_section("Open Source", -1, movable);
-    assert_eq!(titles(&d), moved, "a section that is not reorderable never moves; the first one cannot go up");
+    assert_eq!(
+        titles(&d),
+        moved,
+        "a section that is not reorderable never moves; the first one cannot go up"
+    );
     assert_eq!(
         written_titles(&d),
         ["Summary", "Experience", "Education", "Projects"],
@@ -398,23 +583,41 @@ fn what_can_move_reflects_exact_bounds() {
     }
     assert_eq!(d.add_entry("projB", "Projects", &p), None);
     let entries = |d: &ResumeDraft| {
-        [("projA", -1), ("projA", 1), ("projB", -1), ("projB", 1)].map(|(id, by)| d.can_move_entry(id, by))
+        [("projA", -1), ("projA", 1), ("projB", -1), ("projB", 1)]
+            .map(|(id, by)| d.can_move_entry(id, by))
     };
     assert_eq!(entries(&d), [false, true, true, false]);
     d.move_entry("projB", -1);
     assert_eq!(entries(&d), [true, false, false, true]);
 
     let movable = &p.reorderable_sections;
-    for (title, delta) in [("Summary", 1), ("Experience", -1), ("Missing", 1), ("Projects", 0)] {
-        assert!(!d.can_move_section(title, delta, movable), "{title} {delta}");
+    for (title, delta) in [
+        ("Summary", 1),
+        ("Experience", -1),
+        ("Missing", 1),
+        ("Projects", 0),
+    ] {
+        assert!(
+            !d.can_move_section(title, delta, movable),
+            "{title} {delta}"
+        );
     }
     let sections = |d: &ResumeDraft, movable: &HashSet<String>| {
-        [("Projects", -1), ("Projects", 1), ("Open Source", -1), ("Open Source", 1)]
-            .map(|(t, by)| d.can_move_section(t, by, movable))
+        [
+            ("Projects", -1),
+            ("Projects", 1),
+            ("Open Source", -1),
+            ("Open Source", 1),
+        ]
+        .map(|(t, by)| d.can_move_section(t, by, movable))
     };
     assert_eq!(sections(&d, movable), [false, true, true, false]);
     d.move_section("Open Source", -1, movable);
-    assert_eq!(sections(&d, movable), [true, false, false, true], "after swapping, the bounds invert");
+    assert_eq!(
+        sections(&d, movable),
+        [true, false, false, true],
+        "after swapping, the bounds invert"
+    );
     assert_eq!(
         sections(&d, &HashSet::from(["Projects".to_owned()])),
         [false; 4],
@@ -425,15 +628,33 @@ fn what_can_move_reflects_exact_bounds() {
 #[test]
 fn adding_an_entry_only_where_the_pool_says_it_may_go() {
     let (mut d, p) = (draft(), pool());
-    assert!(d.add_entry("job1", "Experience", &p).is_some(), "already on the page");
+    assert!(
+        d.add_entry("job1", "Experience", &p).is_some(),
+        "already on the page"
+    );
     d.remove_entry("job1");
-    assert!(d.add_entry("job1", "Projects", &p).is_some(), "a job goes only in the work history");
+    assert!(
+        d.add_entry("job1", "Projects", &p).is_some(),
+        "a job goes only in the work history"
+    );
     assert!(d.add_entry("nope", "Projects", &p).is_some());
     assert!(d.add_entry("projB", "Experience", &p).is_some());
-    assert!(d.add_entry("projB", "Summary", &p).is_some(), "Summary takes bullets, not entries");
-    assert_eq!(d.addable_entries("Projects", &p).iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), ["projB"]);
+    assert!(
+        d.add_entry("projB", "Summary", &p).is_some(),
+        "Summary takes bullets, not entries"
+    );
+    assert_eq!(
+        d.addable_entries("Projects", &p)
+            .iter()
+            .map(|e| e.id.as_str())
+            .collect::<Vec<_>>(),
+        ["projB"]
+    );
     assert_eq!(d.add_entry("projB", "Projects", &p), None);
-    assert!(d.add_entry("projB", "Open Source", &p).is_some(), "an entry is on the page once");
+    assert!(
+        d.add_entry("projB", "Open Source", &p).is_some(),
+        "an entry is on the page once"
+    );
 }
 
 // MARK: Rules
@@ -453,25 +674,41 @@ fn on_entry(id: &str) -> Target {
 }
 
 fn says(d: &ResumeDraft, p: Option<&ResumePool>, target: Target, words: &str) -> bool {
-    d.issues(p).iter().any(|i| i.target == target && i.message.contains(words))
+    d.issues(p)
+        .iter()
+        .any(|i| i.target == target && i.message.contains(words))
 }
 
 #[test]
 fn an_untouched_version_has_no_issues() {
     let p = pool();
     assert_eq!(draft().issues(Some(&p)), []);
-    assert_eq!(ResumeDraft::parse(p.base.as_ref(), Some(&p)).unwrap().issues(Some(&p)), []);
+    assert_eq!(
+        ResumeDraft::parse(p.base.as_ref(), Some(&p))
+            .unwrap()
+            .issues(Some(&p)),
+        []
+    );
 }
 
 #[test]
 fn a_bullet_or_entry_on_the_page_twice_is_marked() {
     let (mut d, p) = (draft(), pool());
     d.sections[2].entries.push(entry("projB", &["p1", "q1"]));
-    assert!(says(&d, Some(&p), bullet("p1"), "twice"), "even across entries");
-    assert!(says(&d, Some(&p), bullet("p1"), "does not offer"), "p1 is not offered under projB either");
+    assert!(
+        says(&d, Some(&p), bullet("p1"), "twice"),
+        "even across entries"
+    );
+    assert!(
+        says(&d, Some(&p), bullet("p1"), "does not offer"),
+        "p1 is not offered under projB either"
+    );
     d.sections[2].entries[1].bullets = vec![on("q1")];
     d.sections[2].entries.push(entry("projB", &["q1"]));
-    assert!(says(&d, None, on_entry("projB"), "twice"), "an entry once, with no pool too");
+    assert!(
+        says(&d, None, on_entry("projB"), "twice"),
+        "an entry once, with no pool too"
+    );
 }
 
 #[test]
@@ -490,7 +727,10 @@ fn a_bullet_not_offered_under_its_entry_and_an_entry_in_the_wrong_section_are_ma
     assert!(targets(&d, p).contains(&on_entry("ghost")) && targets(&d, p).contains(&bullet("g1")));
     d = draft();
     d.sections[0].bullets.push(on("j4"));
-    assert!(targets(&d, p).contains(&bullet("j4")), "a summary bullet must come from the summary pool");
+    assert!(
+        targets(&d, p).contains(&bullet("j4")),
+        "a summary bullet must come from the summary pool"
+    );
     d = draft();
     d.sections[1].kind = ResumeDraftKind::Bullets;
     d.sections[1].bullets = vec![on("s3")];
@@ -508,41 +748,69 @@ fn a_continuation_that_is_not_directly_after_its_lead_is_marked() {
         targets(&d, Some(&p))
     };
     let wrong = with(vec![on("j2"), on("j1"), on("j3")]);
-    assert!(wrong.contains(&bullet("j2")), "j2 comes first, before its lead");
+    assert!(
+        wrong.contains(&bullet("j2")),
+        "j2 comes first, before its lead"
+    );
     assert!(wrong.contains(&bullet("j3")), "j3 follows j1, not j2");
-    assert!(with(vec![on("j1"), on("j4"), on("j2")]).contains(&bullet("j2")), "something sits between");
+    assert!(
+        with(vec![on("j1"), on("j4"), on("j2")]).contains(&bullet("j2")),
+        "something sits between"
+    );
     assert!(
         with(vec![on("j1"), off("j4"), on("j2")]).is_empty(),
         "a row switched off is not on the page, so j2 is directly after j1"
     );
-    assert!(with(vec![off("j1"), on("j2")]).contains(&bullet("j2")), "its lead is off");
+    assert!(
+        with(vec![off("j1"), on("j2")]).contains(&bullet("j2")),
+        "its lead is off"
+    );
     d.sections[0].bullets = vec![on("s2")];
-    assert!(targets(&d, Some(&p)).contains(&bullet("s2")), "the summary's continuations too");
+    assert!(
+        targets(&d, Some(&p)).contains(&bullet("s2")),
+        "the summary's continuations too"
+    );
 }
 
 #[test]
 fn an_entry_with_no_bullets_may_stay_only_where_the_pool_says_so() {
     let (mut d, p) = (draft(), pool());
     d.sections[1].entries[0].bullets.clear();
-    assert!(targets(&d, Some(&p)).is_empty(), "a job (org and dates) stays as a heading");
+    assert!(
+        targets(&d, Some(&p)).is_empty(),
+        "a job (org and dates) stays as a heading"
+    );
     d.sections[2].entries[0].bullets.clear();
-    assert_eq!(targets(&d, Some(&p)), [on_entry("projA")], "a project with nothing under it is refused");
+    assert_eq!(
+        targets(&d, Some(&p)),
+        [on_entry("projA")],
+        "a project with nothing under it is refused"
+    );
     d.sections[2].entries[0].bullets = vec![off("p1")];
     let issues = d.issues(Some(&p));
-    assert_eq!(issues.len(), 1, "switching its only bullet off leaves it bare");
+    assert_eq!(
+        issues.len(),
+        1,
+        "switching its only bullet off leaves it bare"
+    );
     assert!(
         issues[0].target == on_entry("projA") && issues[0].blocking,
         "the pool says it may not stay bare, so it blocks, as Go refuses it"
     );
 
     // A bare entry has no eligible bullet, so it is not among the pool's entries; its place is in `headings`.
-    let bare =
-        try_pool(&POOL.replace(r#""headings":["#, r#""headings":[{"section":"Open Source","entry":"projBare"},"#))
-            .unwrap();
+    let bare = try_pool(&POOL.replace(
+        r#""headings":["#,
+        r#""headings":[{"section":"Open Source","entry":"projBare"},"#,
+    ))
+    .unwrap();
     assert_eq!(bare.entry("projBare"), None);
     let mut d = draft();
     d.sections[4].entries = vec![entry("projBare", &[])];
-    assert!(targets(&d, Some(&bare)).is_empty(), "listed as a heading there");
+    assert!(
+        targets(&d, Some(&bare)).is_empty(),
+        "listed as a heading there"
+    );
     d.sections[4].entries = vec![entry("projBare", &["p2"])];
     assert_eq!(
         targets(&d, Some(&bare)),
@@ -560,7 +828,10 @@ fn an_entry_with_no_bullets_may_stay_only_where_the_pool_says_so() {
 #[test]
 fn an_empty_page_is_marked_whatever_the_pool() {
     let mut d = draft();
-    assert!(targets(&d, None).is_empty(), "with no pool nothing else is checked");
+    assert!(
+        targets(&d, None).is_empty(),
+        "with no pool nothing else is checked"
+    );
     for s in &mut d.sections {
         s.bullets.clear();
         s.entries.clear();
@@ -610,11 +881,27 @@ fn every_override_rule_of_go_is_marked_on_its_field() {
         assert_eq!(override_problem(f, v), None, "{f:?} {v:?}");
     }
     // Lengths count characters (runes), not bytes.
-    for (f, c, max) in [(Title, "é", 120), (Stack, "a", 120), (Lead, "a", 300), (Dates, "1", 40)] {
-        assert!(!bad(f, &c.repeat(max)) && bad(f, &c.repeat(max + 1)), "{f:?}");
+    for (f, c, max) in [
+        (Title, "é", 120),
+        (Stack, "a", 120),
+        (Lead, "a", 300),
+        (Dates, "1", 40),
+    ] {
+        assert!(
+            !bad(f, &c.repeat(max)) && bad(f, &c.repeat(max + 1)),
+            "{f:?}"
+        );
     }
     // Markup rkb would render.
-    for v in ["{{claim}}", "a }} b", "[a](b)", "*bold*", "`code`", "<b>", "a > b"] {
+    for v in [
+        "{{claim}}",
+        "a }} b",
+        "[a](b)",
+        "*bold*",
+        "`code`",
+        "<b>",
+        "a > b",
+    ] {
         assert!(bad(Title, v) && bad(Lead, v), "{v}");
     }
 }
@@ -625,8 +912,14 @@ fn an_override_problem_is_marked_on_the_entry_and_field_it_is_about() {
     let (mut d, p) = (draft(), pool());
     d.set_override(Lead, "Doubled it 2x", "projA");
     d.set_override(Dates, "2023!", "job1");
-    let over = |entry: &str, field| Target::Override { entry: entry.into(), field };
-    assert_eq!(targets(&d, Some(&p)), [over("job1", Dates), over("projA", Lead)]);
+    let over = |entry: &str, field| Target::Override {
+        entry: entry.into(),
+        field,
+    };
+    assert_eq!(
+        targets(&d, Some(&p)),
+        [over("job1", Dates), over("projA", Lead)]
+    );
     d.set_override(Lead, "", "projA");
     d.set_override(Dates, "2023", "job1");
     assert_eq!(d.issues(Some(&p)), []);
@@ -649,7 +942,11 @@ fn figure_share_warnings_guide_the_editor_without_blocking_when_the_pool_carries
     let selection = r#"{"sections":[{"title":"Summary","bullets":["s1"]},
         {"title":"Experience","entries":[{"entry":"job1","bullets":["i1","i2","i3","i4","c1","u1"]}]}]}"#;
     let mut d = ResumeDraft::parse(Some(&json(selection)), Some(&p)).unwrap();
-    assert_eq!(d.issues(Some(&p)), [], "a draft meeting 85% figured and 75% impact has no issues");
+    assert_eq!(
+        d.issues(Some(&p)),
+        [],
+        "a draft meeting 85% figured and 75% impact has no issues"
+    );
     // s2 and c2 on, i3 and i4 off: 3 impact + 2 count + 2 with none.
     assert_eq!(d.add_bullet("s2", &summary(), &p), None);
     assert_eq!(d.add_bullet("c2", &job(), &p), None);
@@ -657,9 +954,17 @@ fn figure_share_warnings_guide_the_editor_without_blocking_when_the_pool_carries
         assert_eq!(d.set_included(id, false, &job(), &p), None);
     }
     let issues = d.issues(Some(&p));
-    assert!(issues.iter().all(|i| i.target == Target::Page && !i.blocking), "{issues:?}");
+    assert!(
+        issues
+            .iter()
+            .all(|i| i.target == Target::Page && !i.blocking),
+        "{issues:?}"
+    );
     assert_eq!(
-        issues.iter().map(|i| i.message.as_str()).collect::<Vec<_>>(),
+        issues
+            .iter()
+            .map(|i| i.message.as_str())
+            .collect::<Vec<_>>(),
         [
             "Only 5 of 7 bullets carry a figure (71%); rkb's lint requires at least 85%.",
             "Only 3 of 5 quantified bullets carry a percentage, multiple, time or rate (60%); rkb's lint requires at least 75%.",
@@ -673,39 +978,76 @@ fn figure_share_warnings_guide_the_editor_without_blocking_when_the_pool_carries
 fn keywords_are_found_case_and_accent_insensitively_each_once() {
     let of = |text: &str, terms: &[&str]| hits(text, &strings(terms));
     assert_eq!(
-        of("Wrote CUDA kernels for kubernetes, then more cuda.", &["cuda", "Kubernetes", "Rust", "", "CUDA"]),
+        of(
+            "Wrote CUDA kernels for kubernetes, then more cuda.",
+            &["cuda", "Kubernetes", "Rust", "", "CUDA"]
+        ),
         ["cuda", "Kubernetes"]
     );
     assert!(of("", &["a"]).is_empty());
     assert_eq!(of("Résumé", &["resume"]), ["resume"]);
-    assert_eq!(of("Re\u{301}sume\u{301}", &["RÉSUMÉ"]), ["RÉSUMÉ"], "composed or not");
+    assert_eq!(
+        of("Re\u{301}sume\u{301}", &["RÉSUMÉ"]),
+        ["RÉSUMÉ"],
+        "composed or not"
+    );
     assert_eq!(of("Straße", &["STRASSE"]), ["STRASSE"]);
-    assert!(of("か", &["が"]).is_empty(), "a mark outside Latin, Greek and Cyrillic is another letter");
+    assert!(
+        of("か", &["が"]).is_empty(),
+        "a mark outside Latin, Greek and Cyrillic is another letter"
+    );
     assert!(same_ignoring_case("CI/CD", "ci/cd") && !same_ignoring_case("é", "e"));
 }
 
 #[test]
 fn highlighted_runs_join_back_to_the_text_and_mark_every_hit() {
     let runs = |text: &str, terms: &[&str]| -> Vec<String> {
-        segments(text, &strings(terms)).into_iter().map(|(t, hit)| if hit { format!("[{t}]") } else { t }).collect()
+        segments(text, &strings(terms))
+            .into_iter()
+            .map(|(t, hit)| if hit { format!("[{t}]") } else { t })
+            .collect()
     };
     assert_eq!(
-        runs("Wrote CUDA kernels for kubernetes.", &["cuda", "Kubernetes"]),
+        runs(
+            "Wrote CUDA kernels for kubernetes.",
+            &["cuda", "Kubernetes"]
+        ),
         ["Wrote ", "[CUDA]", " kernels for ", "[kubernetes]", "."]
     );
     assert_eq!(runs("no hits", &["go"]), ["no hits"]);
     assert!(runs("", &["go"]).is_empty());
     assert_eq!(runs("abc", &[]), ["abc"]);
-    assert_eq!(runs("GoGo go", &["go"]), ["[GoGo]", " ", "[go]"], "each occurrence; touching ones are one run");
+    assert_eq!(
+        runs("GoGo go", &["go"]),
+        ["[GoGo]", " ", "[go]"],
+        "each occurrence; touching ones are one run"
+    );
     assert_eq!(
         runs("kubernetes", &["kube", "netes", "kubernetes"]),
         ["[kubernetes]"],
         "overlapping hits merge into one run"
     );
-    assert_eq!(runs("a ☕ b", &[""]), ["a ☕ b"], "an empty term matches nothing");
-    assert_eq!(runs("cafe\u{301} x", &["cafe"]), ["[cafe\u{301}]", " x"], "a hit takes the whole character");
-    for text in ["Wrote CUDA kernels", "Résumé café", "ÀÉ x", "a ☕ cuda", "e\u{301}👩‍💻\r\n"] {
-        let joined: String = segments(text, &strings(&["cuda", "e", "é"])).into_iter().map(|s| s.0).collect();
+    assert_eq!(
+        runs("a ☕ b", &[""]),
+        ["a ☕ b"],
+        "an empty term matches nothing"
+    );
+    assert_eq!(
+        runs("cafe\u{301} x", &["cafe"]),
+        ["[cafe\u{301}]", " x"],
+        "a hit takes the whole character"
+    );
+    for text in [
+        "Wrote CUDA kernels",
+        "Résumé café",
+        "ÀÉ x",
+        "a ☕ cuda",
+        "e\u{301}👩‍💻\r\n",
+    ] {
+        let joined: String = segments(text, &strings(&["cuda", "e", "é"]))
+            .into_iter()
+            .map(|s| s.0)
+            .collect();
         assert_eq!(joined, text);
     }
 }

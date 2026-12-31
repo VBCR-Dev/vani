@@ -147,19 +147,33 @@ fn map_known(error: &(dyn Error + 'static), fallback: &str) -> Option<UserFacing
         return Some(map_sqlite_store_error(e));
     }
     if let Some(e) = error.downcast_ref::<ResumeStoreFailure>() {
-        return Some(map_store_failure(&e.code, &e.message, "Could not access saved resumes."));
+        return Some(map_store_failure(
+            &e.code,
+            &e.message,
+            "Could not access saved resumes.",
+        ));
     }
     if let Some(e) = error.downcast_ref::<CoverStoreFailure>() {
         let fallback = "Could not access saved cover letters.";
         return Some(map_store_failure(&e.code, &e.message, fallback));
     }
     if error.is::<VaniCallCancelled>() {
-        return Some(UserFacingError::new("The operation was cancelled.", None, true, None));
+        return Some(UserFacingError::new(
+            "The operation was cancelled.",
+            None,
+            true,
+            None,
+        ));
     }
     if let Some(e) = error.downcast_ref::<serde_json::Error>() {
         // serde's message can quote the value it found, which may be a secret: the detail says only
         // what kind of mismatch and where.
-        let detail = format!("{:?} at line {} column {}", e.classify(), e.line(), e.column());
+        let detail = format!(
+            "{:?} at line {} column {}",
+            e.classify(),
+            e.line(),
+            e.column()
+        );
         return Some(UserFacingError::new(
             "Vani returned data in an unexpected format.",
             Some(&detail),
@@ -174,22 +188,42 @@ fn map_known(error: &(dyn Error + 'static), fallback: &str) -> Option<UserFacing
 
 fn map_bank_error(error: &BankError, fallback: &str) -> UserFacingError {
     const NON_RETRYABLE_CODES: [&str; 8] = [
-        "bad_request", "invalid", "refused", "secret", "too_large", "unsupported", "config", "settings",
+        "bad_request",
+        "invalid",
+        "refused",
+        "secret",
+        "too_large",
+        "unsupported",
+        "config",
+        "settings",
     ];
-    const RETRYABLE_CODES: [&str; 7] =
-        ["busy", "timeout", "stale", "no_reply", "unreadable_reply", "provider", "unavailable"];
+    const RETRYABLE_CODES: [&str; 7] = [
+        "busy",
+        "timeout",
+        "stale",
+        "no_reply",
+        "unreadable_reply",
+        "provider",
+        "unavailable",
+    ];
     // Text that classifies nothing as transient gets no Retry.
-    const TRANSIENT_TEXT: [&str; 6] =
-        ["no reply", "timed out", "timeout", "busy", "locked", "temporarily unavailable"];
+    const TRANSIENT_TEXT: [&str; 6] = [
+        "no reply",
+        "timed out",
+        "timeout",
+        "busy",
+        "locked",
+        "temporarily unavailable",
+    ];
 
     let raw = error.description.trim();
     let long = raw.graphemes(true).count() > UserFacingError::MAX_MESSAGE_LENGTH;
-    let message = match UserFacingError::sanitize_detail(Some(raw), UserFacingError::MAX_MESSAGE_LENGTH)
-    {
-        Some(bounded) if long => format!("{bounded}…"),
-        Some(bounded) => bounded,
-        None => fallback.to_owned(),
-    };
+    let message =
+        match UserFacingError::sanitize_detail(Some(raw), UserFacingError::MAX_MESSAGE_LENGTH) {
+            Some(bounded) if long => format!("{bounded}…"),
+            Some(bounded) => bounded,
+            None => fallback.to_owned(),
+        };
     let lower = raw.to_lowercase();
     let code = error.code.as_deref().map(str::to_lowercase);
 
@@ -199,15 +233,16 @@ fn map_bank_error(error: &BankError, fallback: &str) -> UserFacingError {
         _ => TRANSIENT_TEXT.iter().any(|t| lower.contains(t)),
     };
 
-    let hint = if lower.contains("busy") || lower.contains("lock") || code.as_deref() == Some("busy") {
-        Some("Wait a moment for the other operation to finish, then try again.")
-    } else if lower.contains("binary is missing") {
-        Some("Check your Vani installation and Settings paths.")
-    } else if lower.contains("rebuild the app") {
-        Some("Update Vani Apply to match the installed Vani CLI version.")
-    } else {
-        None
-    };
+    let hint =
+        if lower.contains("busy") || lower.contains("lock") || code.as_deref() == Some("busy") {
+            Some("Wait a moment for the other operation to finish, then try again.")
+        } else if lower.contains("binary is missing") {
+            Some("Check your Vani installation and Settings paths.")
+        } else if lower.contains("rebuild the app") {
+            Some("Update Vani Apply to match the installed Vani CLI version.")
+        } else {
+            None
+        };
 
     let detail = match error.code.as_deref() {
         Some(code) if !code.is_empty() => Some(format!("{code}: {raw}")),
@@ -248,12 +283,16 @@ fn map_resume_failure(failure: &ResumeFailure) -> UserFacingError {
     let (message, can_retry, hint) = match failure.code.as_str() {
         "cancelled" if unpaid => ("The resume step was cancelled.".to_owned(), true, None),
         "cancelled" => ("Stopped after the model responded.".to_owned(), false, None),
-        "bad_request" if clean.is_empty() => {
-            ("Vani did not accept the resume request.".to_owned(), false, None)
-        }
-        "bad_request" => {
-            (format!("Vani did not accept the resume request: {clean}"), false, None)
-        }
+        "bad_request" if clean.is_empty() => (
+            "Vani did not accept the resume request.".to_owned(),
+            false,
+            None,
+        ),
+        "bad_request" => (
+            format!("Vani did not accept the resume request: {clean}"),
+            false,
+            None,
+        ),
         "unknown_key" => (
             "Vani no longer has this posting in its ledger.".to_owned(),
             false,
@@ -279,7 +318,11 @@ fn map_resume_failure(failure: &ResumeFailure) -> UserFacingError {
             unpaid,
             None,
         ),
-        "timeout" => ("The resume operation timed out before finishing.".to_owned(), unpaid, None),
+        "timeout" => (
+            "The resume operation timed out before finishing.".to_owned(),
+            unpaid,
+            None,
+        ),
         "refused" => (
             "The model declined this resume request. Nothing was saved.".to_owned(),
             false,
@@ -290,9 +333,11 @@ fn map_resume_failure(failure: &ResumeFailure) -> UserFacingError {
             unpaid,
             Some("Wait for it to finish, then try again."),
         ),
-        "store" => {
-            ("Vani could not read or save the resume version.".to_owned(), unpaid, None)
-        }
+        "store" => (
+            "Vani could not read or save the resume version.".to_owned(),
+            unpaid,
+            None,
+        ),
         "config" => (
             "Vani's configuration cannot be used for this resume step.".to_owned(),
             false,
@@ -303,22 +348,32 @@ fn map_resume_failure(failure: &ResumeFailure) -> UserFacingError {
             false,
             Some("Check the Anthropic account in Settings or run `anthropic-account doctor`."),
         ),
-        "keychain" if clean.is_empty() => {
-            ("Could not read credentials from the Keychain.".to_owned(), unpaid, None)
-        }
+        "keychain" if clean.is_empty() => (
+            "Could not read credentials from the Keychain.".to_owned(),
+            unpaid,
+            None,
+        ),
         "keychain" => (clean.to_owned(), unpaid, None),
         "settings" => (
             "Vani Apply's draft settings could not be read.".to_owned(),
             false,
             Some("Open Settings and save your draft settings again."),
         ),
-        "render" => (sentence(clean, "Could not render the resume preview."), unpaid, None),
-        "bind" => {
-            (sentence(clean, "Could not save the resume copy for your browsers."), unpaid, None)
-        }
-        "too_large" | "no_reply" | "unreadable_reply" => {
-            (sentence(clean, "Vani's reply could not be read."), unpaid, None)
-        }
+        "render" => (
+            sentence(clean, "Could not render the resume preview."),
+            unpaid,
+            None,
+        ),
+        "bind" => (
+            sentence(clean, "Could not save the resume copy for your browsers."),
+            unpaid,
+            None,
+        ),
+        "too_large" | "no_reply" | "unreadable_reply" => (
+            sentence(clean, "Vani's reply could not be read."),
+            unpaid,
+            None,
+        ),
         _ => (sentence(clean, "The resume operation failed."), false, None),
     };
     let detail = if clean.is_empty() {
@@ -371,7 +426,9 @@ fn map_native_read_error(error: NativeMessagingReadError) -> UserFacingError {
         ),
         NativeMessagingReadError::TooLarge(bytes) => UserFacingError::new(
             "The browser sent a message that was too large to process.",
-            Some(&format!("NativeMessaging.ReadError.tooLarge({bytes} bytes)")),
+            Some(&format!(
+                "NativeMessaging.ReadError.tooLarge({bytes} bytes)"
+            )),
             false,
             None,
         ),
@@ -388,9 +445,11 @@ fn map_sqlite_store_error(error: &SQLiteBankStoreStoreError) -> UserFacingError 
         ),
         E::ExecuteFailed(_) => ("Could not update the answer bank database.", true, None),
         E::PrepareFailed(_) => ("Could not query the answer bank database.", true, None),
-        E::Busy(_) => {
-            ("The answer bank is busy in another process. Try again in a moment.", true, None)
-        }
+        E::Busy(_) => (
+            "The answer bank is busy in another process. Try again in a moment.",
+            true,
+            None,
+        ),
         E::Conflict(_) => (
             "The answer bank changed in another browser while saving. Try again.",
             true,
@@ -429,13 +488,21 @@ fn map_io_error(error: &std::io::Error) -> UserFacingError {
             true,
             Some("Free up disk space and try again."),
         ),
-        K::ReadOnlyFilesystem => {
-            ("The destination folder is read-only and cannot be modified.", false, None)
-        }
-        K::InvalidData => ("The file is damaged or not in the expected format.", false, None),
-        K::ResourceBusy | K::WouldBlock => {
-            ("A required resource is temporarily busy. Try again in a moment.", true, None)
-        }
+        K::ReadOnlyFilesystem => (
+            "The destination folder is read-only and cannot be modified.",
+            false,
+            None,
+        ),
+        K::InvalidData => (
+            "The file is damaged or not in the expected format.",
+            false,
+            None,
+        ),
+        K::ResourceBusy | K::WouldBlock => (
+            "A required resource is temporarily busy. Try again in a moment.",
+            true,
+            None,
+        ),
         K::TimedOut => ("The operation timed out. Try again.", true, None),
         _ => ("A file or system operation failed.", false, None),
     };
@@ -456,7 +523,8 @@ fn map_fallback_error(error: &dyn Error, fallback: &str) -> UserFacingError {
 }
 
 fn sentence(raw: &str, fallback: &str) -> String {
-    let clean = UserFacingError::sanitize_detail(Some(raw), UserFacingError::MAX_TECHNICAL_DETAIL_LENGTH);
+    let clean =
+        UserFacingError::sanitize_detail(Some(raw), UserFacingError::MAX_TECHNICAL_DETAIL_LENGTH);
     let Some(clean) = clean else {
         return fallback.to_owned();
     };

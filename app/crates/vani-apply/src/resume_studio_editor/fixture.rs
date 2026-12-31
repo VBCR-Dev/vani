@@ -10,6 +10,7 @@ use gpui_kit::{AnyWindowHandle, App, AppContext as _, Context, Entity, TestAppCo
 use serde_json::{Value, json};
 use vani_kit::bank_store::BankStore;
 use vani_kit::jobs::Job;
+use vani_kit::resume_draft_store::ResumeDraftStore;
 use vani_kit::resume_edit::ResumeDraftPlace;
 use vani_kit::resume_studio::{ResumeFailure, ResumeStudioClient, ResumeStudioClientTimeouts};
 
@@ -27,7 +28,7 @@ for a in "$@"; do case "$a" in v[0-9]*) v="$a" ;; esac; done
 case "$3" in
 show)
     f="$d/show-$v.json"; [ -n "$v" ] && [ -f "$f" ] || f="$d/show.json"
-    cat "$f"; [ -f "$d/show.fail" ] && exit 1; exit 0 ;;
+    cat "$f"; [ -f "$d/show.fail" ] && exit 1; [ -f "$d/show-$v.fail" ] && exit 1; exit 0 ;;
 use) cat "$d/use.json"; exit 0 ;;
 revalidate) cat "$d/revalidate.json"; exit 0 ;;
 render)
@@ -171,7 +172,12 @@ pub(crate) struct Setup {
 
 impl Default for Setup {
     fn default() -> Self {
-        Self { job: true, versions: true, pool: true, check_error: None }
+        Self {
+            job: true,
+            versions: true,
+            pool: true,
+            check_error: None,
+        }
     }
 }
 
@@ -190,18 +196,29 @@ impl Rig {
         f.put("preview.json", "");
 
         let bank = tempfile::tempdir().unwrap();
-        let store =
-            Arc::new(BankStore::new(bank.path(), BankStore::DEFAULT_MAX_ACTIVITY_BYTES, BankStore::DEFAULT_LOCK_WAIT));
+        let store = Arc::new(BankStore::new(
+            bank.path(),
+            BankStore::DEFAULT_MAX_ACTIVITY_BYTES,
+            BankStore::DEFAULT_LOCK_WAIT,
+        ));
         let runner = f.runner();
-        let client: Rc<dyn Fn(&App) -> ResumeStudioClient> =
-            Rc::new(move |_| ResumeStudioClient::new(runner.clone(), ResumeStudioClientTimeouts::STANDARD));
+        let client: Rc<dyn Fn(&App) -> ResumeStudioClient> = Rc::new(move |_| {
+            ResumeStudioClient::new(runner.clone(), ResumeStudioClientTimeouts::STANDARD)
+        });
         let resume = cx.new(|_| {
-            let mut m = ResumeStudioModel::new(Some(client), Rc::new(move |_| Some(Arc::clone(&store))));
+            let mut m =
+                ResumeStudioModel::new(Some(client), Rc::new(move |_| Some(Arc::clone(&store))));
             m.candidate = Rc::new(|_, _| Some(job()));
             m
         });
         let e = cx.new(|_| ResumeStudioEditor::new(A, resume.clone(), setup.job.then(job)));
-        let r = Self { f, _bank: bank, resume, e, cx };
+        let r = Self {
+            f,
+            _bank: bank,
+            resume,
+            e,
+            cx,
+        };
 
         let known = json!({"pool": setup.pool.then(pool), "check_error": setup.check_error});
         let show = if setup.versions {
@@ -209,22 +226,39 @@ impl Rig {
         } else {
             shown(0, &[], &with(json!({"current": 0, "used": 0}), &known))
         };
-        r.f.write("show.json", &with(show, &json!({"check_error": setup.check_error})));
+        r.f.write(
+            "show.json",
+            &with(show, &json!({"check_error": setup.check_error})),
+        );
         let stored = json!({"selection": null, "eligibility": null});
-        let v2 = with(r.v2(), &json!({"selection": selection2(), "eligibility": null}));
-        let v2 = shown(2, &[r.v3(&stored), v2], &json!({"pool": null, "eligibility_checked": false}));
+        let v2 = with(
+            r.v2(),
+            &json!({"selection": selection2(), "eligibility": null}),
+        );
+        let v2 = shown(
+            2,
+            &[r.v3(&stored), v2],
+            &json!({"pool": null, "eligibility_checked": false}),
+        );
         r.f.write("show-v2.json", &v2);
         r
     }
 
     /// v3: fitted, current, with a PDF and its choice.
     pub fn v3(&self, fields: &Value) -> Value {
-        self.fitted(3, "v3.pdf", &with(json!({"selection": selection(), "current": true}), fields))
+        self.fitted(
+            3,
+            "v3.pdf",
+            &with(json!({"selection": selection(), "current": true}), fields),
+        )
     }
 
     /// v2: an edit in use whose bullets changed since, never fitted.
     pub fn v2(&self) -> Value {
-        version(2, &json!({"source": "edited", "used": true, "eligibility": {"state": "stale"}}))
+        version(
+            2,
+            &json!({"source": "edited", "used": true, "eligibility": {"state": "stale"}}),
+        )
     }
 
     pub fn fitted(&self, n: i64, file: &str, fields: &Value) -> Value {
@@ -245,9 +279,14 @@ impl Rig {
 
     /// After a fit, `show` names v4 (and its choice) first.
     pub fn show_after_fit(&self) {
-        let v4 = self.fitted(4, "v4.pdf", &json!({"source": "edited", "selection": selection2(), "current": true}));
+        let v4 = self.fitted(
+            4,
+            "v4.pdf",
+            &json!({"source": "edited", "selection": selection2(), "current": true}),
+        );
         let v3 = self.v3(&json!({"selection": null, "current": false}));
-        self.f.write("show-v4.json", &shown(4, &[v4, v3], &json!({"current": 4})));
+        self.f
+            .write("show-v4.json", &shown(4, &[v4, v3], &json!({"current": 4})));
     }
 
     /// An unfitted render that left its page at `path`.
@@ -259,6 +298,30 @@ impl Rig {
         self.f.write("preview.json", &reply);
     }
 
+    /// Another window for the same job, the first gone without a word, as after a crash.
+    pub fn reopen(&mut self) {
+        let resume = self.resume.clone();
+        self.e = self
+            .cx
+            .new(|_| ResumeStudioEditor::new(A, resume, Some(job())));
+    }
+
+    pub fn drafts(&self) -> ResumeDraftStore {
+        ResumeDraftStore::beside(self._bank.path())
+    }
+
+    /// Has every write of a draft fail, until `path` is deleted.
+    pub fn block_drafts(&self) -> PathBuf {
+        let folder = self.drafts().path(A).parent().unwrap().to_owned();
+        std::fs::write(&folder, "in the way").unwrap();
+        folder
+    }
+
+    /// Until the draft file holds what the window does.
+    pub async fn kept(&mut self) {
+        self.until("the draft file", |e, _| e.is_kept()).await;
+    }
+
     pub fn preview_file(&self, body: &str) -> PathBuf {
         let path = self.f.path("resumes/.tmp/preview-424242.html");
         std::fs::write(&path, body).unwrap();
@@ -266,7 +329,10 @@ impl Rig {
     }
 
     pub fn fails(&self, step: &str, code: &str, message: &str) {
-        self.f.write(&format!("{step}.json"), &json!({"error": message, "code": code}));
+        self.f.write(
+            &format!("{step}.json"),
+            &json!({"error": message, "code": code}),
+        );
         self.f.put(&format!("{step}.fail"), "");
     }
 
@@ -283,7 +349,10 @@ impl Rig {
     }
 
     pub fn calls_with(&self, part: &str) -> Vec<String> {
-        self.calls().into_iter().filter(|c| c.contains(part)).collect()
+        self.calls()
+            .into_iter()
+            .filter(|c| c.contains(part))
+            .collect()
     }
 
     pub fn update<R>(
@@ -322,7 +391,10 @@ impl Rig {
     /// The Studio window on this editor.
     pub async fn studio(&mut self, app: &TestApp, size: (f32, f32)) -> Shown {
         let (e, mut cx) = (self.e.clone(), self.cx.clone());
-        Shown::new(app, size, &mut cx, |window, cx| cx.new(|cx| ResumeStudioWindow::over(e, window, cx))).await
+        Shown::new(app, size, &mut cx, |window, cx| {
+            cx.new(|cx| ResumeStudioWindow::over(e, window, cx))
+        })
+        .await
     }
 
     pub async fn until(&mut self, what: &str, done: impl Fn(&ResumeStudioEditor, &App) -> bool) {
@@ -341,10 +413,21 @@ impl Rig {
 pub(crate) fn words(window: AnyWindowHandle, cx: &mut TestAppContext) -> String {
     use gpui_kit::base::test_support::{ElementSnapshot, TextSnapshot, texts};
     use gpui_kit::test::TestQueryExt as _;
-    let (texts, elements) = cx.update_window(window, |_, window, _| (texts(window), window.elements())).unwrap();
-    let said = |e: &ElementSnapshot| [e.label().map(ToOwned::to_owned), e.value().map(ToOwned::to_owned)];
+    let (texts, elements) = cx
+        .update_window(window, |_, window, _| (texts(window), window.elements()))
+        .unwrap();
+    let said = |e: &ElementSnapshot| {
+        [
+            e.label().map(ToOwned::to_owned),
+            e.value().map(ToOwned::to_owned),
+        ]
+    };
     let texts = texts.iter().map(TextSnapshot::text).map(ToOwned::to_owned);
-    let named = elements.iter().flat_map(said).flatten().filter(|s| !s.is_empty());
+    let named = elements
+        .iter()
+        .flat_map(said)
+        .flatten()
+        .filter(|s| !s.is_empty());
     texts.chain(named).collect::<Vec<_>>().join("\n")
 }
 
@@ -362,7 +445,10 @@ impl Shown {
         build: impl FnOnce(&mut gpui_kit::Window, &mut App) -> Entity<V> + 'static,
     ) -> Self {
         let (window, _) = app.window(size, cx, build).await;
-        Self { window, cx: cx.clone() }
+        Self {
+            window,
+            cx: cx.clone(),
+        }
     }
 
     pub fn act<R>(&mut self, f: impl FnOnce(&mut gpui_kit::Window, &mut App) -> R) -> R {
@@ -385,7 +471,9 @@ impl Shown {
     /// The accessible name of the element, which is a button's words.
     #[track_caller]
     pub fn label(&mut self, id: impl Into<gpui_kit::ElementId>) -> String {
-        self.find(id).and_then(|e| e.label().map(ToString::to_string)).unwrap_or_default()
+        self.find(id)
+            .and_then(|e| e.label().map(ToString::to_string))
+            .unwrap_or_default()
     }
 
     /// Whether the element is there and takes a click.

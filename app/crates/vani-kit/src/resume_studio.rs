@@ -27,7 +27,9 @@ use time::OffsetDateTime;
 use unicode_properties::{GeneralCategory, UnicodeGeneralCategory};
 
 use crate::drafting::{self, DraftRunner, DraftRunnerInvocation, DraftRunnerInvokeOptions};
-use crate::resume_studio_replies::{ResumeCoverage, ResumeCurrentSet, ResumeDiff, ResumeGaps, ResumeRedraft};
+use crate::resume_studio_replies::{
+    ResumeCoverage, ResumeCurrentSet, ResumeDiff, ResumeGaps, ResumeRedraft,
+};
 use crate::resume_versions::{instruction_problem, names_problem};
 use crate::vani_process::{self, CancelFlag, VaniProcessOutcome};
 use crate::wire::{WireError, WireObject, WireStruct, wire_struct};
@@ -102,7 +104,9 @@ impl From<Value> for ResumeJSON {
             Value::Number(n) => n.as_f64().map_or(Self::Null, Self::Number),
             Value::String(s) => Self::String(s),
             Value::Array(a) => Self::Array(a.into_iter().map(Self::from).collect()),
-            Value::Object(o) => Self::Object(o.into_iter().map(|(k, v)| (k, Self::from(v))).collect()),
+            Value::Object(o) => {
+                Self::Object(o.into_iter().map(|(k, v)| (k, Self::from(v))).collect())
+            }
         }
     }
 }
@@ -118,11 +122,13 @@ impl Serialize for ResumeJSON {
         match self {
             Self::Null => s.serialize_unit(),
             Self::Bool(v) => s.serialize_bool(*v),
-            Self::Number(v) if !v.is_finite() => {
-                Err(serde::ser::Error::custom("a number that is not finite is not JSON"))
-            }
+            Self::Number(v) if !v.is_finite() => Err(serde::ser::Error::custom(
+                "a number that is not finite is not JSON",
+            )),
             // A whole number is written without a fraction, as Swift writes it.
-            Self::Number(v) if v.fract() == 0.0 && v.abs() < 9_007_199_254_740_992.0 => s.serialize_i64(*v as i64),
+            Self::Number(v) if v.fract() == 0.0 && v.abs() < 9_007_199_254_740_992.0 => {
+                s.serialize_i64(*v as i64)
+            }
             Self::Number(v) => s.serialize_f64(*v),
             Self::String(v) => s.serialize_str(v),
             Self::Array(v) => v.serialize(s),
@@ -142,7 +148,11 @@ pub struct ResumeCost {
 
 impl ResumeCost {
     pub fn new(usd: Option<f64>, complete: bool, turns: i64) -> Self {
-        Self { usd, complete, turns }
+        Self {
+            usd,
+            complete,
+            turns,
+        }
     }
 
     /// Whether any model turn was paid for. An incomplete cost is a lower bound, so it counts as charged.
@@ -179,7 +189,12 @@ impl ResumeChecks {
         fit: impl Into<String>,
         figures: impl Into<String>,
     ) -> Self {
-        Self { eligibility: eligibility.into(), lint: lint.into(), fit: fit.into(), figures: figures.into() }
+        Self {
+            eligibility: eligibility.into(),
+            lint: lint.into(),
+            fit: fit.into(),
+            figures: figures.into(),
+        }
     }
 }
 
@@ -187,7 +202,11 @@ impl WireStruct for ResumeChecks {
     fn from_wire(c: &WireObject) -> Result<Self, WireError> {
         let state = |key: &str| -> Result<String, WireError> {
             let s: String = c.required(key)?;
-            if s.is_empty() { Err(WireError::refused("a check state is empty")) } else { Ok(s) }
+            if s.is_empty() {
+                Err(WireError::refused("a check state is empty"))
+            } else {
+                Ok(s)
+            }
         };
         Ok(Self {
             eligibility: state("eligibility")?,
@@ -207,13 +226,19 @@ pub struct ResumeBulletRef {
 
 impl ResumeBulletRef {
     pub fn new(id: impl Into<String>, text_hash: impl Into<String>) -> Self {
-        Self { id: id.into(), text_hash: text_hash.into() }
+        Self {
+            id: id.into(),
+            text_hash: text_hash.into(),
+        }
     }
 }
 
 impl WireStruct for ResumeBulletRef {
     fn from_wire(c: &WireObject) -> Result<Self, WireError> {
-        Ok(Self { id: c.required("id")?, text_hash: c.required("text_hash")? })
+        Ok(Self {
+            id: c.required("id")?,
+            text_hash: c.required("text_hash")?,
+        })
     }
 }
 
@@ -249,7 +274,16 @@ impl ResumeEligibility {
     }
 
     pub fn stale_ids(&self) -> Vec<String> {
-        [&self.reworded, &self.gone, &self.ineligible, &self.unverified].into_iter().flatten().cloned().collect()
+        [
+            &self.reworded,
+            &self.gone,
+            &self.ineligible,
+            &self.unverified,
+        ]
+        .into_iter()
+        .flatten()
+        .cloned()
+        .collect()
     }
 }
 
@@ -328,11 +362,12 @@ impl WireStruct for ResumeVersion {
         fit_lines.retain(|_, n| (1..=50).contains(n));
         // A verdict this app cannot read is "unknown", never a pass and never absent.
         let eligibility = c.contains_value("eligibility").then(|| {
-            c.lenient("eligibility").unwrap_or_else(|| ResumeEligibility {
-                state: "unknown".into(),
-                why: Some("this app could not read the verdict".into()),
-                ..Default::default()
-            })
+            c.lenient("eligibility")
+                .unwrap_or_else(|| ResumeEligibility {
+                    state: "unknown".into(),
+                    why: Some("this app could not read the verdict".into()),
+                    ..Default::default()
+                })
         });
         Ok(Self {
             version,
@@ -399,8 +434,16 @@ pub struct ResumeBudget {
 }
 
 impl ResumeBudget {
-    pub fn new(daily_cap_usd: Option<f64>, spent_usd: Option<f64>, remaining_usd: Option<f64>) -> Self {
-        Self { daily_cap_usd, spent_usd, remaining_usd }
+    pub fn new(
+        daily_cap_usd: Option<f64>,
+        spent_usd: Option<f64>,
+        remaining_usd: Option<f64>,
+    ) -> Self {
+        Self {
+            daily_cap_usd,
+            spent_usd,
+            remaining_usd,
+        }
     }
 }
 
@@ -435,7 +478,14 @@ impl ResumeEstimate {
         price_source: Option<String>,
         cap_reached: bool,
     ) -> Self {
-        Self { turns, input_tokens, max_output_tokens, max_usd, price_source, cap_reached }
+        Self {
+            turns,
+            input_tokens,
+            max_output_tokens,
+            max_usd,
+            price_source,
+            cap_reached,
+        }
     }
 }
 
@@ -450,7 +500,11 @@ impl WireStruct for ResumeEstimate {
             price_source: c.lenient("price_source"),
             cap_reached: c.lenient("cap_reached").unwrap_or(false),
         };
-        if e.turns >= 1 && e.input_tokens >= 0 && e.max_output_tokens >= 0 && e.max_usd.is_finite() && e.max_usd >= 0.0
+        if e.turns >= 1
+            && e.input_tokens >= 0
+            && e.max_output_tokens >= 0
+            && e.max_usd.is_finite()
+            && e.max_usd >= 0.0
         {
             Ok(e)
         } else {
@@ -487,7 +541,9 @@ impl WireStruct for ResumeDryRun {
         let estimate = if c.contains("estimate") {
             Some(c.required("estimate")?)
         } else if opus_usable {
-            return Err(WireError::refused("estimate: a usable model has no estimate"));
+            return Err(WireError::refused(
+                "estimate: a usable model has no estimate",
+            ));
         } else {
             None
         };
@@ -523,12 +579,16 @@ pub struct ResumeRendered {
 impl WireStruct for ResumeRendered {
     fn from_wire(c: &WireObject) -> Result<Self, WireError> {
         if c.required::<bool>("saved")? {
-            return Err(WireError::refused("saved: an unfitted render saved a version"));
+            return Err(WireError::refused(
+                "saved: an unfitted render saved a version",
+            ));
         }
         let html_path = c.required("html_path")?;
         let checks: ResumeChecks = c.required("checks")?;
         if checks.fit != "not_run" {
-            return Err(WireError::refused("checks: an unfitted render claims a fit result"));
+            return Err(WireError::refused(
+                "checks: an unfitted render claims a fit result",
+            ));
         }
         Ok(Self {
             key: c.lenient("key"),
@@ -622,7 +682,13 @@ impl ResumeUsed {
         name: impl Into<String>,
         pdf_sha256: impl Into<String>,
     ) -> Self {
-        Self { key: key.into(), version, pdf_path: pdf_path.into(), name: name.into(), pdf_sha256: pdf_sha256.into() }
+        Self {
+            key: key.into(),
+            version,
+            pdf_path: pdf_path.into(),
+            name: name.into(),
+            pdf_sha256: pdf_sha256.into(),
+        }
     }
 }
 
@@ -638,7 +704,9 @@ impl WireStruct for ResumeUsed {
         if u.version >= 1 && !u.pdf_path.is_empty() && !u.pdf_sha256.is_empty() {
             Ok(u)
         } else {
-            Err(WireError::refused("pdf_path: use named no version or no PDF"))
+            Err(WireError::refused(
+                "pdf_path: use named no version or no PDF",
+            ))
         }
     }
 }
@@ -665,7 +733,13 @@ impl ResumeFailure {
         attempt_recorded: bool,
         eligibility: Option<ResumeEligibility>,
     ) -> Self {
-        Self { code: code.into(), message: message.into(), cost, attempt_recorded, eligibility }
+        Self {
+            code: code.into(),
+            message: message.into(),
+            cost,
+            attempt_recorded,
+            eligibility,
+        }
     }
 }
 
@@ -682,6 +756,7 @@ impl std::error::Error for ResumeFailure {}
 
 /// A step's result. `Cancelled` is the owner stopping it: not a failure, and it has no message.
 #[derive(Debug, Clone, PartialEq)]
+#[allow(clippy::large_enum_variant)]
 pub enum ResumeOutcome<Value> {
     Success(Value),
     Failure(ResumeFailure),
@@ -754,12 +829,21 @@ impl ResumeStudioClientCall {
         timeout: Duration,
         uses_model: bool,
     ) -> Self {
-        let mut arguments: Vec<String> =
-            ["jobs", "resume", verb, "--json"].iter().chain(flags).map(|s| (*s).to_owned()).collect();
+        let mut arguments: Vec<String> = ["jobs", "resume", verb, "--json"]
+            .iter()
+            .chain(flags)
+            .map(|s| (*s).to_owned())
+            .collect();
         arguments.extend(more_flags);
         arguments.push(key.to_owned());
         arguments.extend(version.map(ResumeStudioClient::version_argument));
-        Self { arguments, timeout, uses_model, max_bytes: ResumeStudioClient::MAX_REPLY_BYTES, input: None }
+        Self {
+            arguments,
+            timeout,
+            uses_model,
+            max_bytes: ResumeStudioClient::MAX_REPLY_BYTES,
+            input: None,
+        }
     }
 }
 
@@ -769,7 +853,10 @@ fn failure(code: impl Into<String>, message: impl Into<String>) -> ResumeFailure
 }
 
 /// A reply that decoded but does not answer what was asked is unreadable, not a success.
-fn checked<T>(outcome: ResumeOutcome<T>, problem: impl FnOnce(&T) -> Option<String>) -> ResumeOutcome<T> {
+fn checked<T>(
+    outcome: ResumeOutcome<T>,
+    problem: impl FnOnce(&T) -> Option<String>,
+) -> ResumeOutcome<T> {
     match outcome {
         ResumeOutcome::Success(value) => match problem(&value) {
             Some(why) => ResumeOutcome::Failure(failure("unreadable_reply", why)),
@@ -813,9 +900,21 @@ impl ResumeStudioClient {
         format!("v{n}")
     }
 
-    pub(crate) fn estimate_call(&self, key: &str, redraft: Option<&ResumeRedraft>) -> ResumeStudioClientCall {
+    pub(crate) fn estimate_call(
+        &self,
+        key: &str,
+        redraft: Option<&ResumeRedraft>,
+    ) -> ResumeStudioClientCall {
         let flags = redraft.map(ResumeRedraft::arguments).unwrap_or_default();
-        ResumeStudioClientCall::new("build", &["--dry-run"], flags, key, None, self.timeouts.estimate, true)
+        ResumeStudioClientCall::new(
+            "build",
+            &["--dry-run"],
+            flags,
+            key,
+            None,
+            self.timeouts.estimate,
+            true,
+        )
     }
 
     pub(crate) fn build_call(
@@ -833,17 +932,41 @@ impl ResumeStudioClient {
     }
 
     pub(crate) fn diff_call(&self, key: &str, from: i64, to: i64) -> ResumeStudioClientCall {
-        let mut call = ResumeStudioClientCall::new("diff", &[], vec![], key, Some(from), self.timeouts.diff, false);
+        let mut call = ResumeStudioClientCall::new(
+            "diff",
+            &[],
+            vec![],
+            key,
+            Some(from),
+            self.timeouts.diff,
+            false,
+        );
         call.arguments.push(Self::version_argument(to));
         call
     }
 
     pub(crate) fn current_call(&self, key: &str, version: i64) -> ResumeStudioClientCall {
-        ResumeStudioClientCall::new("current", &[], vec![], key, Some(version), self.timeouts.current, false)
+        ResumeStudioClientCall::new(
+            "current",
+            &[],
+            vec![],
+            key,
+            Some(version),
+            self.timeouts.current,
+            false,
+        )
     }
 
     pub(crate) fn coverage_call(&self, key: &str, version: Option<i64>) -> ResumeStudioClientCall {
-        ResumeStudioClientCall::new("coverage", &[], vec![], key, version, self.timeouts.coverage, false)
+        ResumeStudioClientCall::new(
+            "coverage",
+            &[],
+            vec![],
+            key,
+            version,
+            self.timeouts.coverage,
+            false,
+        )
     }
 
     pub(crate) fn gaps_call(&self, key: &str, dry_run: bool) -> ResumeStudioClientCall {
@@ -852,46 +975,106 @@ impl ResumeStudioClient {
     }
 
     pub(crate) fn render_preview_call(&self, key: &str, edit: &[u8]) -> ResumeStudioClientCall {
-        let mut call = ResumeStudioClientCall::new("render", &[], vec![], key, None, self.timeouts.render, false);
+        let mut call = ResumeStudioClientCall::new(
+            "render",
+            &[],
+            vec![],
+            key,
+            None,
+            self.timeouts.render,
+            false,
+        );
         call.input = Some(edit.to_vec());
         call
     }
 
-    pub(crate) fn render_fit_call(&self, key: &str, edit: &[u8], from: Option<i64>) -> ResumeStudioClientCall {
-        let from = from.map(|n| vec!["--from".to_owned(), Self::version_argument(n)]).unwrap_or_default();
+    pub(crate) fn render_fit_call(
+        &self,
+        key: &str,
+        edit: &[u8],
+        from: Option<i64>,
+    ) -> ResumeStudioClientCall {
+        let from = from
+            .map(|n| vec!["--from".to_owned(), Self::version_argument(n)])
+            .unwrap_or_default();
+        let mut call = ResumeStudioClientCall::new(
+            "render",
+            &["--fit"],
+            from,
+            key,
+            None,
+            self.timeouts.render_fit,
+            false,
+        );
+        call.input = Some(edit.to_vec());
+        call
+    }
+
+    pub(crate) fn show_call(
+        &self,
+        key: &str,
+        version: Option<i64>,
+        check: bool,
+    ) -> ResumeStudioClientCall {
+        let (flags, timeout): (&[&str], _) = if check {
+            (&[], self.timeouts.show)
+        } else {
+            (&["--no-check"], self.timeouts.show_stored)
+        };
         let mut call =
-            ResumeStudioClientCall::new("render", &["--fit"], from, key, None, self.timeouts.render_fit, false);
-        call.input = Some(edit.to_vec());
-        call
-    }
-
-    pub(crate) fn show_call(&self, key: &str, version: Option<i64>, check: bool) -> ResumeStudioClientCall {
-        let (flags, timeout): (&[&str], _) =
-            if check { (&[], self.timeouts.show) } else { (&["--no-check"], self.timeouts.show_stored) };
-        let mut call = ResumeStudioClientCall::new("show", flags, vec![], key, version, timeout, false);
+            ResumeStudioClientCall::new("show", flags, vec![], key, version, timeout, false);
         call.max_bytes = Self::MAX_SHOW_BYTES;
         call
     }
 
     pub(crate) fn use_call(&self, key: &str, version: i64) -> ResumeStudioClientCall {
-        ResumeStudioClientCall::new("use", &[], vec![], key, Some(version), self.timeouts.r#use, false)
+        ResumeStudioClientCall::new(
+            "use",
+            &[],
+            vec![],
+            key,
+            Some(version),
+            self.timeouts.r#use,
+            false,
+        )
     }
 
     pub(crate) fn revalidate_call(&self, key: &str, version: i64) -> ResumeStudioClientCall {
-        ResumeStudioClientCall::new("revalidate", &[], vec![], key, Some(version), self.timeouts.revalidate, false)
+        ResumeStudioClientCall::new(
+            "revalidate",
+            &[],
+            vec![],
+            key,
+            Some(version),
+            self.timeouts.revalidate,
+            false,
+        )
     }
 
     /// A key vani could not have issued, or one that would read as a flag, is never passed; nor is a
     /// version that is not `v1` to `v9999`.
     pub(crate) fn refuse_key(key: &str, version: Option<i64>) -> Option<ResumeFailure> {
-        let control = |c: char| matches!(c.general_category(), GeneralCategory::Control | GeneralCategory::Format);
-        if key.is_empty() || key.len() > Self::MAX_KEY_BYTES || key.starts_with('-') || key.chars().any(control) {
-            return Some(failure("bad_request", "this posting's key is not one Vani issued"));
+        let control = |c: char| {
+            matches!(
+                c.general_category(),
+                GeneralCategory::Control | GeneralCategory::Format
+            )
+        };
+        if key.is_empty()
+            || key.len() > Self::MAX_KEY_BYTES
+            || key.starts_with('-')
+            || key.chars().any(control)
+        {
+            return Some(failure(
+                "bad_request",
+                "this posting's key is not one Vani issued",
+            ));
         }
         match version {
-            Some(v) if !(1..=9999).contains(&v) => {
-                Some(failure("bad_request", format!("v{v} is not a version (v1 to v9999)")))
-            }
+            Some(v) if !(1..=9999).contains(&v) => Some(failure(
+                "bad_request",
+                format!("v{v} is not a version (v1 to v9999)"),
+            )),
             _ => None,
         }
     }
@@ -946,13 +1129,19 @@ impl ResumeStudioClient {
         to: i64,
         cancellation: Option<&Arc<CancelFlag>>,
     ) -> ResumeOutcome<ResumeDiff> {
-        if let Some(refusal) = Self::refuse_key(key, Some(from)).or_else(|| Self::refuse_key(key, Some(to))) {
+        if let Some(refusal) =
+            Self::refuse_key(key, Some(from)).or_else(|| Self::refuse_key(key, Some(to)))
+        {
             return ResumeOutcome::Failure(refusal);
         }
-        checked(self.perform(key, self.diff_call(key, from, to), cancellation), |d: &ResumeDiff| {
-            let answers = d.from.version == from && d.to.version == to && d.same == d.lists_are_empty();
-            (!answers).then(|| format!("vani's comparison does not describe v{from} and v{to}, or contradicts itself"))
-        })
+        checked(
+            self.perform(key, self.diff_call(key, from, to), cancellation),
+            |d: &ResumeDiff| {
+                let answers =
+                    d.from.version == from && d.to.version == to && d.same == d.lists_are_empty();
+                (!answers).then(|| format!("vani's comparison does not describe v{from} and v{to}, or contradicts itself"))
+            },
+        )
     }
 
     /// Make a stored version the current one: what the Studio shows and the next redraft starts from. Nothing
@@ -966,9 +1155,13 @@ impl ResumeStudioClient {
         if let Some(refusal) = Self::refuse_key(key, Some(version)) {
             return ResumeOutcome::Failure(refusal);
         }
-        checked(self.perform(key, self.current_call(key, version), cancellation), |r: &ResumeCurrentSet| {
-            (r.version != version).then(|| format!("vani answered for v{}, not v{version}", r.version))
-        })
+        checked(
+            self.perform(key, self.current_call(key, version), cancellation),
+            |r: &ResumeCurrentSet| {
+                (r.version != version)
+                    .then(|| format!("vani answered for v{}, not v{version}", r.version))
+            },
+        )
     }
 
     /// Which of the posting's keywords a version's bullets cover (the job's base selection when `version` is
@@ -982,24 +1175,37 @@ impl ResumeStudioClient {
         if let Some(refusal) = Self::refuse_key(key, version) {
             return ResumeOutcome::Failure(refusal);
         }
-        checked(self.perform(key, self.coverage_call(key, version), cancellation), |r: &ResumeCoverage| {
-            version.filter(|v| r.version != Some(*v)).map(|v| format!("vani measured another version than v{v}"))
-        })
+        checked(
+            self.perform(key, self.coverage_call(key, version), cancellation),
+            |r: &ResumeCoverage| {
+                version
+                    .filter(|v| r.version != Some(*v))
+                    .map(|v| format!("vani measured another version than v{v}"))
+            },
+        )
     }
 
     /// Hand the terms no eligible bullet covers to the career session. `dry_run` says which terms and writes
     /// nothing; without it a line is appended to the hand-off file. A real write that comes back as a dry run
     /// (or the reverse) is refused as unreadable: one must never pass for the other.
-    pub fn gaps(&self, key: &str, dry_run: bool, cancellation: Option<&Arc<CancelFlag>>) -> ResumeOutcome<ResumeGaps> {
-        checked(self.perform(key, self.gaps_call(key, dry_run), cancellation), |r: &ResumeGaps| {
-            let why = match (dry_run, r.dry_run) {
-                (true, false) => "vani's reply is not a dry run",
-                (false, true) => "vani's reply says it was a dry run",
-                (true, true) if r.written => "vani's dry run says it wrote",
-                _ => return None,
-            };
-            Some(why.into())
-        })
+    pub fn gaps(
+        &self,
+        key: &str,
+        dry_run: bool,
+        cancellation: Option<&Arc<CancelFlag>>,
+    ) -> ResumeOutcome<ResumeGaps> {
+        checked(
+            self.perform(key, self.gaps_call(key, dry_run), cancellation),
+            |r: &ResumeGaps| {
+                let why = match (dry_run, r.dry_run) {
+                    (true, false) => "vani's reply is not a dry run",
+                    (false, true) => "vani's reply says it was a dry run",
+                    (true, true) if r.written => "vani's dry run says it wrote",
+                    _ => return None,
+                };
+                Some(why.into())
+            },
+        )
     }
 
     /// What Go certainly refuses, refused here so nothing odd is put in an argument list: an instruction over
@@ -1013,7 +1219,8 @@ impl ResumeStudioClient {
         if let Some(problem) = redraft.instruction.as_deref().and_then(instruction_problem) {
             return Some(failure("bad_instruction", problem));
         }
-        names_problem(redraft.scope.as_deref(), &redraft.lock).map(|problem| failure("bad_scope", problem))
+        names_problem(redraft.scope.as_deref(), &redraft.lock)
+            .map(|problem| failure("bad_scope", problem))
     }
 
     /// Render the owner's edit (JSON, at most 64 KiB) without fitting it: a page to look at, nothing saved.
@@ -1060,7 +1267,12 @@ impl ResumeStudioClient {
     }
 
     /// Check version `version` afresh and bind it for applying; a stale or unchecked one is refused.
-    pub fn r#use(&self, key: &str, version: i64, cancellation: Option<&Arc<CancelFlag>>) -> ResumeOutcome<ResumeUsed> {
+    pub fn r#use(
+        &self,
+        key: &str,
+        version: i64,
+        cancellation: Option<&Arc<CancelFlag>>,
+    ) -> ResumeOutcome<ResumeUsed> {
         if let Some(refusal) = Self::refuse_key(key, Some(version)) {
             return ResumeOutcome::Failure(refusal);
         }
@@ -1083,9 +1295,10 @@ impl ResumeStudioClient {
     pub(crate) fn refuse_edit(edit: &[u8]) -> Option<ResumeFailure> {
         match edit.len() {
             0 => Some(failure("bad_edit", "the edit is empty")),
-            n if n > Self::MAX_EDIT_BYTES => {
-                Some(failure("bad_edit", format!("the edit is over {} KiB", Self::MAX_EDIT_BYTES >> 10)))
-            }
+            n if n > Self::MAX_EDIT_BYTES => Some(failure(
+                "bad_edit",
+                format!("the edit is over {} KiB", Self::MAX_EDIT_BYTES >> 10),
+            )),
             _ => None,
         }
     }
@@ -1117,7 +1330,9 @@ impl ResumeStudioClient {
             }
             DraftRunnerInvocation::Failure(reply) => ResumeOutcome::Failure(failure(
                 reply.code.unwrap_or_else(|| "provider".into()),
-                reply.error.unwrap_or_else(|| "vani could not be started".into()),
+                reply
+                    .error
+                    .unwrap_or_else(|| "vani could not be started".into()),
             )),
             DraftRunnerInvocation::Output(out) => Self::decode(&out, key, &call),
         }
@@ -1139,19 +1354,37 @@ impl ResumeStudioClient {
         }
         let reply: Option<Value> = serde_json::from_slice(&out.stdout).ok();
         let error = reply.as_ref().and_then(|v| ErrorReply::deserialize(v).ok());
-        if let Some(ErrorReply { error: Some(message), code, cost, attempt_recorded, eligibility }) = error {
-            let code = code.filter(|c| !c.is_empty()).unwrap_or_else(|| "unknown".into());
+        if let Some(ErrorReply {
+            error: Some(message),
+            code,
+            cost,
+            attempt_recorded,
+            eligibility,
+        }) = error
+        {
+            let code = code
+                .filter(|c| !c.is_empty())
+                .unwrap_or_else(|| "unknown".into());
             // vani ended itself on the SIGTERM this app sent: the owner's own stop, not an error...
             // unless model turns were paid for, which the owner is told (the attempt is on record).
             if code == "cancelled" && !cost.as_ref().is_some_and(ResumeCost::was_charged) {
                 return ResumeOutcome::Cancelled;
             }
-            return ResumeOutcome::Failure(ResumeFailure::new(code, message, cost, attempt_recorded, eligibility));
+            return ResumeOutcome::Failure(ResumeFailure::new(
+                code,
+                message,
+                cost,
+                attempt_recorded,
+                eligibility,
+            ));
         }
         if out.status == Some(0) {
             return match reply.as_ref().and_then(|v| T::deserialize(v).ok()) {
                 Some(value) => {
-                    let named = reply.as_ref().and_then(|v| Named::deserialize(v).ok()).and_then(|n| n.key);
+                    let named = reply
+                        .as_ref()
+                        .and_then(|v| Named::deserialize(v).ok())
+                        .and_then(|n| n.key);
                     if named.is_some_and(|k| k != key) {
                         return ResumeOutcome::Failure(failure(
                             "unreadable_reply",
@@ -1218,7 +1451,9 @@ struct Named {
 
 impl WireStruct for Named {
     fn from_wire(c: &WireObject) -> Result<Self, WireError> {
-        Ok(Self { key: c.optional("key")? })
+        Ok(Self {
+            key: c.optional("key")?,
+        })
     }
 }
 

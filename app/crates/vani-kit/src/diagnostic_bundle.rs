@@ -96,7 +96,10 @@ impl DiagnosticBundleClient {
 impl DiagnosticBundleBackend for DiagnosticBundleClient {
     fn export_diagnostic_bundle(&self, payload: &[u8]) -> Result<Vec<u8>, BankError> {
         if payload.is_empty() || payload.len() > MAX_ASSEMBLED_PAYLOAD_BYTES {
-            return Err(refusal("diagnostic payload size out of bounds", "bad_request"));
+            return Err(refusal(
+                "diagnostic payload size out of bounds",
+                "bad_request",
+            ));
         }
         let mut env = vani_process::environment(
             self.config_path.as_deref(),
@@ -106,13 +109,7 @@ impl DiagnosticBundleBackend for DiagnosticBundleClient {
         );
         match &self.jarvis {
             JarvisLocationState::Absent => {}
-            JarvisLocationState::Configured(loc) => {
-                env.insert("VANI_JARVIS_BINARY".into(), loc.binary.clone());
-                env.insert("VANI_JARVIS_ROOT".into(), loc.root.clone());
-                if !loc.bank.is_empty() {
-                    env.insert("VANI_JARVIS_BANK".into(), loc.bank.clone());
-                }
-            }
+            JarvisLocationState::Configured(loc) => env.extend(loc.environment()),
             JarvisLocationState::Broken(reason) => {
                 let why = format!("Jarvis is configured but unusable: {reason}");
                 return Err(refusal(&why, "E_DIAGNOSTIC_SCREEN"));
@@ -132,11 +129,17 @@ impl DiagnosticBundleBackend for DiagnosticBundleClient {
             return Err(refusal(why, "diagnostic"));
         }
         if outcome.timed_out {
-            let why = format!("vani support bundle timed out after {} s", self.timeout.as_secs());
+            let why = format!(
+                "vani support bundle timed out after {} s",
+                self.timeout.as_secs()
+            );
             return Err(refusal(&why, "timeout"));
         }
         if outcome.truncated {
-            let why = format!("vani support bundle reply exceeded {} bytes", Self::MAX_OUTPUT_BYTES);
+            let why = format!(
+                "vani support bundle reply exceeded {} bytes",
+                Self::MAX_OUTPUT_BYTES
+            );
             return Err(refusal(&why, "diagnostic"));
         }
         if outcome.status == Some(0) {
@@ -146,7 +149,9 @@ impl DiagnosticBundleBackend for DiagnosticBundleClient {
         if let Some(why) = reply["error"].as_str().filter(|w| !w.is_empty()) {
             return Err(refusal(why, reply["code"].as_str().unwrap_or("diagnostic")));
         }
-        let status = outcome.status.map_or_else(|| "unknown".to_owned(), |s| s.to_string());
+        let status = outcome
+            .status
+            .map_or_else(|| "unknown".to_owned(), |s| s.to_string());
         let why = format!("vani support bundle exited with status {status}");
         Err(refusal(&why, "diagnostic"))
     }
@@ -203,12 +208,16 @@ pub fn checked_upload_id(raw: Option<&Value>) -> Option<String> {
 }
 
 fn is_upload_id(id: &str) -> bool {
-    (1..=MAX_UPLOAD_ID_LENGTH).contains(&id.len()) && id.chars().all(|c| UPLOAD_ID_ALLOWED.contains(c))
+    (1..=MAX_UPLOAD_ID_LENGTH).contains(&id.len())
+        && id.chars().all(|c| UPLOAD_ID_ALLOWED.contains(c))
 }
 
 fn check_upload(op: &str, upload_id: &str, chunk_count: i64) -> Result<(), BankError> {
     if !is_upload_id(upload_id) {
-        return Err(refusal(&format!("{op} needs a valid uploadId"), "bad_request"));
+        return Err(refusal(
+            &format!("{op} needs a valid uploadId"),
+            "bad_request",
+        ));
     }
     if !(1..=MAX_CHUNK_COUNT).contains(&chunk_count) {
         let why = format!("chunkCount must be between 1 and {MAX_CHUNK_COUNT}");
@@ -218,7 +227,10 @@ fn check_upload(op: &str, upload_id: &str, chunk_count: i64) -> Result<(), BankE
 }
 
 fn capture_too_large() -> BankError {
-    refusal(&format!("diagnostic capture exceeds {MAX_TOTAL_BYTES} bytes"), "too_large")
+    refusal(
+        &format!("diagnostic capture exceeds {MAX_TOTAL_BYTES} bytes"),
+        "too_large",
+    )
 }
 
 /// Refusals are `BankError`; a file that could not be written is its `std::io::Error`.
@@ -247,7 +259,8 @@ pub fn stage_chunk(
     }
 
     let part = format!("{chunk_index}.part");
-    if staged_bytes(&upload_dir, &part).saturating_add(chunk.len() as u64) > MAX_TOTAL_BYTES as u64 {
+    if staged_bytes(&upload_dir, &part).saturating_add(chunk.len() as u64) > MAX_TOTAL_BYTES as u64
+    {
         return Err(capture_too_large().into());
     }
     replace_file(&upload_dir.join(part), chunk.as_bytes())?;
@@ -318,7 +331,10 @@ pub fn bank_identifying_words(bank: &Bank) -> Vec<String> {
 }
 
 fn is_identifying_answer(answer: &Answer) -> bool {
-    if matches!(answer.kind, FieldKind::Email | FieldKind::Tel | FieldKind::Url) {
+    if matches!(
+        answer.kind,
+        FieldKind::Email | FieldKind::Tel | FieldKind::Url
+    ) {
         return true;
     }
     let mut haystack = answer.key.clone();
@@ -351,8 +367,10 @@ fn sweep_stale(root: &Path) {
         let meta = entry.metadata();
         let modified = meta.as_ref().ok().and_then(|m| m.modified().ok());
         // One whose age cannot be read is stale; one from the future is not.
-        let stale = modified
-            .is_none_or(|m| now.duration_since(m).is_ok_and(|age| age > STALE_AGE_SECONDS));
+        let stale = modified.is_none_or(|m| {
+            now.duration_since(m)
+                .is_ok_and(|age| age > STALE_AGE_SECONDS)
+        });
         if stale {
             let path = entry.path();
             let _ = if meta.is_ok_and(|m| m.is_dir()) {
@@ -367,21 +385,24 @@ fn sweep_stale(root: &Path) {
 /// Safari's route: diagnostic export runs in the login agent over XPC.
 impl DiagnosticBundleBackend for XPCAgentClient {
     fn export_diagnostic_bundle(&self, payload: &[u8]) -> Result<Vec<u8>, BankError> {
-        let answer = self.call::<Result<Vec<u8>, String>>(Self::INGEST_CALL_TIMEOUT, |agent, done| {
-            agent.export_diagnostic_bundle(
-                payload,
-                Box::new(move |data, error| {
-                    done.set(data.ok_or_else(|| {
-                        error.unwrap_or_else(|| "the agent sent no result".to_owned())
-                    }));
-                }),
-            );
-        });
+        let answer =
+            self.call::<Result<Vec<u8>, String>>(Self::INGEST_CALL_TIMEOUT, |agent, done| {
+                agent.export_diagnostic_bundle(
+                    payload,
+                    Box::new(move |data, error| {
+                        done.set(data.ok_or_else(|| {
+                            error.unwrap_or_else(|| "the agent sent no result".to_owned())
+                        }));
+                    }),
+                );
+            });
         match answer {
             Some(reply) => reply.map_err(|why| refusal(&why, "diagnostic")),
             None => {
                 let reply = Value::Object(Self::unreachable());
-                let why = reply["error"].as_str().unwrap_or("the agent sent no result");
+                let why = reply["error"]
+                    .as_str()
+                    .unwrap_or("the agent sent no result");
                 Err(refusal(why, reply["code"].as_str().unwrap_or("diagnostic")))
             }
         }

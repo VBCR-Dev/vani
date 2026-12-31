@@ -15,10 +15,11 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Bounds, Context, Entity, FocusHandle, Hsla, InteractiveElement as _, IntoElement,
-    KeyDownEvent, ParentElement as _, PathBuilder, Pixels, Point, Render, RenderOnce, Role, SharedString,
-    StatefulInteractiveElement as _, Styled, Subscription, UniformListScrollHandle, Window, canvas, div, fill, point,
-    px, relative, rems, size, uniform_list,
+    AnyElement, App, AppContext as _, Bounds, Context, Entity, FocusHandle, Hsla,
+    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, PathBuilder, Pixels,
+    Point, Render, RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled,
+    Subscription, UniformListScrollHandle, Window, canvas, div, fill, point, px, relative, rems,
+    size, uniform_list,
 };
 use vani_kit::job_list_presentation::JobsPageIndex;
 use vani_kit::jobs::{self, Job, JobFilter, JobFreshSource, JobPay, JobsStats, JobsStatsSalary};
@@ -127,8 +128,16 @@ impl InsightsPanel {
         let jobs = self.jobs.read(cx);
         let is_filtered = !jobs.filter().is_empty();
         let words = jobs.stats().map(|s| {
-            let roles = format!("{} {}", s.total, if s.total == 1 { "role" } else { "roles" });
-            (roles, basis_text(s), s.insight.as_ref().and_then(|i| i.warning.clone()))
+            let roles = format!(
+                "{} {}",
+                s.total,
+                if s.total == 1 { "role" } else { "roles" }
+            );
+            (
+                roles,
+                basis_text(s),
+                s.insight.as_ref().and_then(|i| i.warning.clone()),
+            )
         });
         let mode = self.layout_mode;
         let picker = segmented(
@@ -152,7 +161,11 @@ impl InsightsPanel {
             .map(|this| match words {
                 None => this.child(div().flex_1()),
                 Some((roles, basis, warning)) => this
-                    .child(heading("insights.total", roles, 2).flex_shrink_0().font_headline())
+                    .child(
+                        heading("insights.total", roles, 2)
+                            .flex_shrink_0()
+                            .font_headline(),
+                    )
                     .child(
                         div()
                             .flex_1()
@@ -174,13 +187,22 @@ impl InsightsPanel {
                             .child(one_line("insights.warning", w))
                     })),
             })
-            .child(div().id("jobs.insights.layout").flex_shrink_0().child(picker))
+            .child(
+                div()
+                    .id("jobs.insights.layout")
+                    .flex_shrink_0()
+                    .child(picker),
+            )
             .when(is_filtered, |this| {
-                this.child(Button::new("insights.clearFilters").outline().small().label("Clear Filters").on_click(
-                    cx.listener(|this, _, _, cx| {
-                        this.jobs.update(cx, |jobs, cx| jobs.clear_filter(cx));
-                    }),
-                ))
+                this.child(
+                    Button::new("insights.clearFilters")
+                        .outline()
+                        .small()
+                        .label("Clear Filters")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.jobs.update(cx, |jobs, cx| jobs.clear_filter(cx));
+                        })),
+                )
             })
     }
 
@@ -280,13 +302,20 @@ impl InsightsPanel {
     fn fit_bars(&self, stats: &JobsStats, scrolls: bool, cx: &mut Context<Self>) -> LabeledBars {
         let fits = &self.jobs.read(cx).filter().fits;
         let rows = fit_rows(&stats.fit, fits, cx);
-        LabeledBars::new("insights.fit", rows, scrolls).on_tap("Toggles fit filter", self.filtering(toggle_fit))
+        LabeledBars::new("insights.fit", rows, scrolls)
+            .on_tap("Toggles fit filter", self.filtering(toggle_fit))
     }
 
     fn where_bars(&self, stats: &JobsStats, scrolls: bool, cx: &mut Context<Self>) -> AnyElement {
         let rows = where_rows(stats, self.jobs.read(cx).filter(), cx);
         if rows.is_empty() {
-            return unavailable("insights.places.empty", "No locations", IconName::MapPinOff, cx).into_any_element();
+            return unavailable(
+                "insights.places.empty",
+                "No locations",
+                IconName::MapPinOff,
+                cx,
+            )
+            .into_any_element();
         }
         LabeledBars::new("insights.places", rows, scrolls)
             .on_tap("Toggles location filter", self.filtering(toggle_place))
@@ -310,7 +339,13 @@ impl InsightsPanel {
     fn scatter(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let index = self.jobs.read(cx).page_index().clone();
         if index.scatter_points.is_empty() {
-            unavailable("insights.scatter.empty", "No dated roles", IconName::CircleDashed, cx).into_any_element()
+            unavailable(
+                "insights.scatter.empty",
+                "No dated roles",
+                IconName::CircleDashed,
+                cx,
+            )
+            .into_any_element()
         } else if self.scatter_mode == ScatterPresentationMode::Table {
             self.scatter_table(&index).into_any_element()
         } else {
@@ -327,7 +362,10 @@ impl InsightsPanel {
     ) -> impl IntoElement + use<> {
         let points = &index.scatter_points;
         let selection = self.jobs.read(cx).selection().map(str::to_owned);
-        let selected = selection.as_ref().and_then(|key| index.by_key.get(key)).map(|job| Dot::new(job, cx));
+        let selected = selection
+            .as_ref()
+            .and_then(|key| index.by_key.get(key))
+            .map(|job| Dot::new(job, cx));
         let dots: Vec<Dot> = points.iter().map(|job| Dot::new(job, cx)).collect();
         let grid = cx.theme().border;
         let outline = cx.theme().background;
@@ -338,13 +376,17 @@ impl InsightsPanel {
             move |bounds, (), window, _| {
                 for day in AGE_TICKS {
                     let x = bounds.left() + bounds.size.width * age_place(day);
-                    window
-                        .paint_quad(fill(Bounds::new(point(x, bounds.top()), size(px(1.), bounds.size.height)), grid));
+                    window.paint_quad(fill(
+                        Bounds::new(point(x, bounds.top()), size(px(1.), bounds.size.height)),
+                        grid,
+                    ));
                 }
                 for value in RELEVANCE_TICKS {
                     let y = bounds.top() + bounds.size.height * (1. - value as f32 / 100.);
-                    window
-                        .paint_quad(fill(Bounds::new(point(bounds.left(), y), size(bounds.size.width, px(1.))), grid));
+                    window.paint_quad(fill(
+                        Bounds::new(point(bounds.left(), y), size(bounds.size.width, px(1.))),
+                        grid,
+                    ));
                 }
                 for dot in dots {
                     dot.paint(bounds, 3., None, window);
@@ -380,9 +422,17 @@ impl InsightsPanel {
                 .collect::<Vec<_>>()
         });
         let label = format!("Relevance against age for {} roles", points.len());
-        let current = selection.and_then(|key| index.by_key.get(&key)).map(|job| point_accessibility_label(job));
-        let tick =
-            |text: String| div().absolute().whitespace_nowrap().font_caption2().line_height(rems(0.75)).child(text);
+        let current = selection
+            .and_then(|key| index.by_key.get(&key))
+            .map(|job| point_accessibility_label(job));
+        let tick = |text: String| {
+            div()
+                .absolute()
+                .whitespace_nowrap()
+                .font_caption2()
+                .line_height(rems(0.75))
+                .child(text)
+        };
         v_flex()
             .size_full()
             .text_secondary(cx)
@@ -401,11 +451,19 @@ impl InsightsPanel {
                     .min_h_0()
                     .w_full()
                     .items_stretch()
-                    .child(div().w(rems(1.375)).flex_shrink_0().relative().my(PLOT_INSET).children(
-                        RELEVANCE_TICKS.map(|v| {
-                            tick(v.to_string()).right(px(2.)).top(relative(1. - v as f32 / 100.)).mt(rems(-0.375))
-                        }),
-                    ))
+                    .child(
+                        div()
+                            .w(rems(1.375))
+                            .flex_shrink_0()
+                            .relative()
+                            .my(PLOT_INSET)
+                            .children(RELEVANCE_TICKS.map(|v| {
+                                tick(v.to_string())
+                                    .right(px(2.))
+                                    .top(relative(1. - v as f32 / 100.))
+                                    .mt(rems(-0.375))
+                            })),
+                    )
                     .child(
                         div()
                             .id("insights.scatter.plot")
@@ -419,14 +477,24 @@ impl InsightsPanel {
                             .p(PLOT_INSET)
                             .rounded(px(6.))
                             .border_1()
-                            .border_color(if is_focused { cx.theme().ring } else { gpui_kit::transparent_black() })
+                            .border_color(if is_focused {
+                                cx.theme().ring
+                            } else {
+                                gpui_kit::transparent_black()
+                            })
                             .on_click(cx.listener(|this, event: &gpui_kit::ClickEvent, _, cx| {
                                 if !event.is_keyboard() {
                                     this.select_nearest(event.position(), cx);
                                 }
                             }))
                             .on_key_down(cx.listener(Self::plot_key))
-                            .child(div().relative().size_full().child(drawing).children(buttons.into_iter().flatten())),
+                            .child(
+                                div()
+                                    .relative()
+                                    .size_full()
+                                    .child(drawing)
+                                    .children(buttons.into_iter().flatten()),
+                            ),
                     ),
             )
             .child(
@@ -442,7 +510,10 @@ impl InsightsPanel {
                         if day == MAX_AGE {
                             tick.right_0()
                         } else {
-                            tick.left(relative(age_place(day))).w(rems(2.)).ml(rems(-1.)).text_center()
+                            tick.left(relative(age_place(day)))
+                                .w(rems(2.))
+                                .ml(rems(-1.))
+                                .text_center()
                         }
                     })),
             )
@@ -459,7 +530,11 @@ impl InsightsPanel {
             "right" | "down" => self.step_selection(1, cx),
             "enter" | "space" => {
                 let jobs = self.jobs.read(cx);
-                let first = jobs.page_index().scatter_points.first().map(|job| job.key.clone());
+                let first = jobs
+                    .page_index()
+                    .scatter_points
+                    .first()
+                    .map(|job| job.key.clone());
                 if let (None, Some(first)) = (jobs.selection(), first) {
                     select(&self.jobs, &first, cx);
                 }
@@ -476,7 +551,9 @@ impl InsightsPanel {
         if count == 0 {
             return;
         }
-        let current = jobs.selection().and_then(|key| points.iter().position(|job| job.key == key));
+        let current = jobs
+            .selection()
+            .and_then(|key| points.iter().position(|job| job.key == key));
         let next = match current {
             Some(at) => (at as isize + delta).rem_euclid(count),
             None if delta >= 0 => 0,
@@ -486,7 +563,9 @@ impl InsightsPanel {
         select(&self.jobs, &job.key, cx);
         // The dots are not told one by one as the arrows move over them.
         let feedback = cx.global::<AppModels>().feedback.clone();
-        feedback.update(cx, |f, cx| f.announce_status(&point_accessibility_label(&job), cx));
+        feedback.update(cx, |f, cx| {
+            f.announce_status(&point_accessibility_label(&job), cx)
+        });
     }
 
     /// Selects the role whose dot is nearest the click (the kit's rule).
@@ -501,7 +580,11 @@ impl InsightsPanel {
                 Some((f64::from(at.x), f64::from(at.y)))
             })
             .collect();
-        if let Some(i) = jobs::nearest((f64::from(at.x), f64::from(at.y)), &placed, jobs::DEFAULT_RADIUS) {
+        if let Some(i) = jobs::nearest(
+            (f64::from(at.x), f64::from(at.y)),
+            &placed,
+            jobs::DEFAULT_RADIUS,
+        ) {
             select(&self.jobs, &index.scatter_points[i].key, cx);
         }
     }
@@ -515,7 +598,14 @@ impl InsightsPanel {
             let selection = jobs.read(cx).selection().map(str::to_owned);
             range
                 .filter_map(|i| index.scatter_points.get(i))
-                .map(|job| scatter_row(job, selection.as_deref() == Some(job.key.as_str()), &jobs, cx))
+                .map(|job| {
+                    scatter_row(
+                        job,
+                        selection.as_deref() == Some(job.key.as_str()),
+                        &jobs,
+                        cx,
+                    )
+                })
                 .collect()
         })
         .track_scroll(&self.table_scroll)
@@ -534,7 +624,13 @@ impl InsightsPanel {
 
 impl Render for InsightsPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let root = v_flex().id("insights.panel").test_support().w_full().min_w_0().px_3().py_2();
+        let root = v_flex()
+            .id("insights.panel")
+            .test_support()
+            .w_full()
+            .min_w_0()
+            .px_3()
+            .py_2();
         let jobs = self.jobs.read(cx);
         if !jobs.view().is_ranked() {
             // Vani refuses stats of postings no run has triaged (no fit or score to chart).
@@ -567,14 +663,25 @@ impl Render for InsightsPanel {
                 .test_support()
                 .w_full()
                 .overflow_x_scrollbar()
-                .child(h_flex().items_start().gap_3().pb_4().children(self.cards(&stats, window, cx)))
+                .child(
+                    h_flex()
+                        .items_start()
+                        .gap_3()
+                        .pb_4()
+                        .children(self.cards(&stats, window, cx)),
+                )
                 .into_any_element(),
-            (None, Some(error)) => notice("insights.error", error, IconName::TriangleAlert, cx).into_any_element(),
+            (None, Some(error)) => {
+                notice("insights.error", error, IconName::TriangleAlert, cx).into_any_element()
+            }
             (None, None) => h_flex()
                 .w_full()
                 .min_h(px(120.))
                 .justify_center()
-                .child(AccessibleSpinner::new("insights.loading", "Loading insights"))
+                .child(AccessibleSpinner::new(
+                    "insights.loading",
+                    "Loading insights",
+                ))
                 .into_any_element(),
         };
         root.gap_2().child(self.summary(cx)).child(content)
@@ -585,14 +692,24 @@ impl Render for InsightsPanel {
 /// low one.
 pub(crate) fn basis_text(s: &JobsStats) -> String {
     let count = |of: &BTreeMap<String, i64>, name: &str| of.get(name).copied().unwrap_or(0);
-    let parts: Vec<String> = [("rank", "by DevPrism rank"), ("fit", "by triage fit"), ("none", "unread")]
-        .into_iter()
-        .map(|(name, words)| (count(&s.basis, name), words))
-        .filter(|(n, _)| *n > 0)
-        .map(|(n, words)| format!("{n} {words}"))
-        .collect();
-    let (dated, seen) = (count(&s.fresh_source, "posted"), count(&s.fresh_source, "seen"));
-    format!("relevance: {} · dated by board {dated}, by first sight {seen}", parts.join(", "))
+    let parts: Vec<String> = [
+        ("rank", "by DevPrism rank"),
+        ("fit", "by triage fit"),
+        ("none", "unread"),
+    ]
+    .into_iter()
+    .map(|(name, words)| (count(&s.basis, name), words))
+    .filter(|(n, _)| *n > 0)
+    .map(|(n, words)| format!("{n} {words}"))
+    .collect();
+    let (dated, seen) = (
+        count(&s.fresh_source, "posted"),
+        count(&s.fresh_source, "seen"),
+    );
+    format!(
+        "relevance: {} · dated by board {dated}, by first sight {seen}",
+        parts.join(", ")
+    )
 }
 
 // MARK: - Small pieces
@@ -622,7 +739,12 @@ fn segmented(
 }
 
 /// A line that says why there is nothing to chart.
-fn notice(id: &'static str, text: impl Into<SharedString>, icon: IconName, cx: &App) -> gpui_kit::Div {
+fn notice(
+    id: &'static str,
+    text: impl Into<SharedString>,
+    icon: IconName,
+    cx: &App,
+) -> gpui_kit::Div {
     h_flex()
         .w_full()
         .items_start()
@@ -633,7 +755,12 @@ fn notice(id: &'static str, text: impl Into<SharedString>, icon: IconName, cx: &
 }
 
 /// What a card shows when its part of the stats is empty.
-fn unavailable(id: &'static str, title: &'static str, icon: IconName, cx: &App) -> impl IntoElement + use<> {
+fn unavailable(
+    id: &'static str,
+    title: &'static str,
+    icon: IconName,
+    cx: &App,
+) -> impl IntoElement + use<> {
     v_flex()
         .size_full()
         .min_h(px(100.))
@@ -666,11 +793,17 @@ fn age_place(days: i64) -> f32 {
 /// Where the role's dot is, as parts of the plot from its top left. Nothing for one that cannot be placed.
 fn place(job: &Job) -> Option<(f32, f32)> {
     let relevance = job.relevance.filter(|r| r.is_finite())?;
-    Some((age_place(job.age_days?), 1. - (relevance.clamp(0., 100.) / 100.) as f32))
+    Some((
+        age_place(job.age_days?),
+        1. - (relevance.clamp(0., 100.) / 100.) as f32,
+    ))
 }
 
 fn position((x, y): (f32, f32), plot: Bounds<Pixels>) -> Point<Pixels> {
-    point(plot.left() + plot.size.width * x, plot.top() + plot.size.height * y)
+    point(
+        plot.left() + plot.size.width * x,
+        plot.top() + plot.size.height * y,
+    )
 }
 
 struct Dot {
@@ -681,7 +814,11 @@ struct Dot {
 
 impl Dot {
     fn new(job: &Job, cx: &App) -> Self {
-        Self { at: place(job), seen: is_seen(job), color: fit_color(fit_code(job), cx) }
+        Self {
+            at: place(job),
+            seen: is_seen(job),
+            color: fit_color(fit_code(job), cx),
+        }
     }
 
     fn paint(&self, plot: Bounds<Pixels>, radius: f32, outline: Option<Hsla>, window: &mut Window) {
@@ -690,7 +827,16 @@ impl Dot {
         if let Some(outline) = outline {
             self.shape(at, radius + 1.5, outline, window);
         }
-        self.shape(at, radius, if outline.is_some() { self.color } else { self.color.opacity(0.8) }, window);
+        self.shape(
+            at,
+            radius,
+            if outline.is_some() {
+                self.color
+            } else {
+                self.color.opacity(0.8)
+            },
+            window,
+        );
     }
 
     fn shape(&self, at: Point<Pixels>, radius: f32, color: Hsla, window: &mut Window) {
@@ -713,7 +859,10 @@ impl Dot {
 }
 
 fn fit_code(job: &Job) -> &str {
-    job.triage.as_ref().and_then(|t| t.get("role_fit")).map_or("none", String::as_str)
+    job.triage
+        .as_ref()
+        .and_then(|t| t.get("role_fit"))
+        .map_or("none", String::as_str)
 }
 
 fn is_seen(job: &Job) -> bool {
@@ -729,13 +878,16 @@ fn fit_codes() -> Vec<String> {
 /// The colours' key, for the tiers that are on the chart.
 fn fit_key(points: &[Arc<Job>], cx: &App) -> impl IntoElement + use<> {
     let shown: BTreeSet<&str> = points.iter().map(|job| fit_code(job)).collect();
-    let entries = fit_codes().into_iter().filter(|code| shown.contains(code.as_str())).map(|code| {
-        h_flex()
-            .gap_1()
-            .flex_shrink_0()
-            .child(div().size(px(7.)).rounded_full().bg(fit_color(&code, cx)))
-            .child(Job::label(&code))
-    });
+    let entries = fit_codes()
+        .into_iter()
+        .filter(|code| shown.contains(code.as_str()))
+        .map(|code| {
+            h_flex()
+                .gap_1()
+                .flex_shrink_0()
+                .child(div().size(px(7.)).rounded_full().bg(fit_color(&code, cx)))
+                .child(Job::label(&code))
+        });
     h_flex()
         .flex_shrink_0()
         .flex_wrap()
@@ -747,31 +899,58 @@ fn fit_key(points: &[Arc<Job>], cx: &App) -> impl IntoElement + use<> {
 
 /// Relevance as it is shown: a whole number from 0 to 100, or nothing when there is none to show.
 fn shown_relevance(job: &Job) -> Option<i64> {
-    job.relevance.filter(|r| r.is_finite()).map(|r| r.clamp(0., 100.).round() as i64)
+    job.relevance
+        .filter(|r| r.is_finite())
+        .map(|r| r.clamp(0., 100.).round() as i64)
 }
 
 /// The description of a scatter point or table row for assistive technology, always including role fit,
 /// relevance, age, and date source.
 pub fn point_accessibility_label(job: &Job) -> String {
-    let mut parts = vec![job.title.clone(), job.company.clone(), format!("fit {}", Job::label(fit_code(job)))];
+    let mut parts = vec![
+        job.title.clone(),
+        job.company.clone(),
+        format!("fit {}", Job::label(fit_code(job))),
+    ];
     parts.extend(shown_relevance(job).map(|r| format!("relevance {r}")));
     parts.extend(job.age_days.map(|age| match age {
         0 => "today".to_owned(),
         1 => "1 day old".to_owned(),
         _ => format!("{age} days old"),
     }));
-    parts.push(if is_seen(job) { "dated by first sight" } else { "dated by board" }.to_owned());
+    parts.push(
+        if is_seen(job) {
+            "dated by first sight"
+        } else {
+            "dated by board"
+        }
+        .to_owned(),
+    );
     parts.join(", ")
 }
 
-fn scatter_row(job: &Arc<Job>, is_selected: bool, jobs: &Entity<JobsModel>, cx: &App) -> impl IntoElement + use<> {
+fn scatter_row(
+    job: &Arc<Job>,
+    is_selected: bool,
+    jobs: &Entity<JobsModel>,
+    cx: &App,
+) -> impl IntoElement + use<> {
     let code = fit_code(job);
     let tint = fit_color(code, cx);
     let accent = SemanticTone::Accent.foreground(cx);
     let relevance = shown_relevance(job).map_or("—".to_owned(), |r| r.to_string());
-    let age = job.age_days.map_or("—".to_owned(), |age| if age == 0 { "today".into() } else { format!("{age}d") });
-    let (source, symbol) =
-        if is_seen(job) { ("First seen", IconName::Triangle) } else { ("Board date", IconName::Circle) };
+    let age = job.age_days.map_or("—".to_owned(), |age| {
+        if age == 0 {
+            "today".into()
+        } else {
+            format!("{age}d")
+        }
+    });
+    let (source, symbol) = if is_seen(job) {
+        ("First seen", IconName::Triangle)
+    } else {
+        ("Board date", IconName::Circle)
+    };
     let (key, jobs) = (job.key.clone(), jobs.clone());
     let words = v_flex()
         .flex_1()
@@ -806,7 +985,12 @@ fn scatter_row(job: &Arc<Job>, is_selected: bool, jobs: &Entity<JobsModel>, cx: 
                 )
                 .child(format!("Rel {relevance}"))
                 .child(age)
-                .child(h_flex().gap(px(2.)).child(Icon::new(symbol).with_size(px(8.))).child(source)),
+                .child(
+                    h_flex()
+                        .gap(px(2.))
+                        .child(Icon::new(symbol).with_size(px(8.)))
+                        .child(source),
+                ),
         );
     div().w_full().pb_1().pr_4().child(
         row_button(
@@ -823,14 +1007,23 @@ fn scatter_row(job: &Arc<Job>, is_selected: bool, jobs: &Entity<JobsModel>, cx: 
 }
 
 /// A list row that is a button: a check and a border as well as a tint when it is selected.
-fn row_button(id: impl Into<SharedString>, label: impl Into<SharedString>, is_selected: bool, accent: Hsla) -> Button {
+fn row_button(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    is_selected: bool,
+    accent: Hsla,
+) -> Button {
     Button::new(id.into())
         .ghost()
         .w_full()
         .px_1p5()
         .rounded(px(4.))
         .border_1()
-        .border_color(if is_selected { accent } else { gpui_kit::transparent_black() })
+        .border_color(if is_selected {
+            accent
+        } else {
+            gpui_kit::transparent_black()
+        })
         .when(is_selected, |this| this.bg(accent.opacity(0.1)))
         .accessibility_label(label)
         .aria_selected(is_selected)
@@ -838,7 +1031,10 @@ fn row_button(id: impl Into<SharedString>, label: impl Into<SharedString>, is_se
 }
 
 fn check(accent: Hsla) -> Icon {
-    Icon::new(IconName::Check).with_size(px(11.)).flex_shrink_0().text_color(accent)
+    Icon::new(IconName::Check)
+        .with_size(px(11.))
+        .flex_shrink_0()
+        .text_color(accent)
 }
 
 // MARK: - Bars
@@ -865,7 +1061,11 @@ impl BarRow {
     /// Full accessibility label combining the row label, total count, and any structured detail.
     pub fn accessibility_label(&self) -> String {
         let line = format!("{}: {}", self.label, self.total());
-        match self.accessibility_detail.as_deref().filter(|d| !d.is_empty()) {
+        match self
+            .accessibility_detail
+            .as_deref()
+            .filter(|d| !d.is_empty())
+        {
             Some(detail) => format!("{line}, {detail}"),
             None => line,
         }
@@ -901,11 +1101,23 @@ pub struct LabeledBars {
 impl LabeledBars {
     /// `id` gets "." and the row's id for each row.
     pub fn new(id: &'static str, rows: Vec<BarRow>, scrolls_vertically: bool) -> Self {
-        debug_assert!(rows.iter().all(BarRow::is_told_without_color), "{id}: a colour is not told in words");
-        Self { id, rows, scrolls_vertically, on_tap: None }
+        debug_assert!(
+            rows.iter().all(BarRow::is_told_without_color),
+            "{id}: a colour is not told in words"
+        );
+        Self {
+            id,
+            rows,
+            scrolls_vertically,
+            on_tap: None,
+        }
     }
 
-    pub fn on_tap(mut self, hint: impl Into<SharedString>, action: impl Fn(&str, &mut App) + 'static) -> Self {
+    pub fn on_tap(
+        mut self,
+        hint: impl Into<SharedString>,
+        action: impl Fn(&str, &mut App) + 'static,
+    ) -> Self {
         self.on_tap = Some((hint.into(), Rc::new(action)));
         self
     }
@@ -913,10 +1125,22 @@ impl LabeledBars {
 
 impl RenderOnce for LabeledBars {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let top = self.rows.iter().map(BarRow::total).max().unwrap_or(0).max(1);
+        let top = self
+            .rows
+            .iter()
+            .map(BarRow::total)
+            .max()
+            .unwrap_or(0)
+            .max(1);
         let accent = SemanticTone::Accent.foreground(cx);
         // As wide in every row as the longest, so bars of the same length stand for the same count.
-        let extra = self.rows.iter().map(BarRow::extra_letters).max().unwrap_or(0) as f32 * 0.4375;
+        let extra = self
+            .rows
+            .iter()
+            .map(BarRow::extra_letters)
+            .max()
+            .unwrap_or(0) as f32
+            * 0.4375;
         let rows = self.rows.into_iter().map(|row| {
             let id = SharedString::from(format!("{}.{}", self.id, row.id));
             let label = row.accessibility_label();
@@ -946,7 +1170,10 @@ impl RenderOnce for LabeledBars {
                     .into_any_element(),
             }
         });
-        let rows = v_flex().w_full().gap(px(2.)).children(rows.collect::<Vec<_>>());
+        let rows = v_flex()
+            .w_full()
+            .gap(px(2.))
+            .children(rows.collect::<Vec<_>>());
         if self.scrolls_vertically {
             div()
                 .id(SharedString::from(format!("{}.rows", self.id)))
@@ -985,7 +1212,11 @@ fn bar_row_content(row: &BarRow, top: i64, extra: f32, cx: &App) -> impl IntoEle
                 .h(rems(0.5625))
                 .rounded(px(2.))
                 .overflow_hidden()
-                .children(row.segments.iter().map(|(n, color)| div().h_full().w(part(*n)).bg(*color))),
+                .children(
+                    row.segments
+                        .iter()
+                        .map(|(n, color)| div().h_full().w(part(*n)).bg(*color)),
+                ),
         )
         .when(extra > 0., |this| {
             let badge = row.badge.as_ref().filter(|b| !b.is_empty()).map(|badge| {
@@ -1023,7 +1254,9 @@ fn bar_row_content(row: &BarRow, top: i64, extra: f32, cx: &App) -> impl IntoEle
 }
 
 fn accent_tint(is_on: bool, cx: &App) -> Hsla {
-    SemanticTone::Accent.foreground(cx).opacity(if is_on { 1. } else { 0.3 })
+    SemanticTone::Accent
+        .foreground(cx)
+        .opacity(if is_on { 1. } else { 0.3 })
 }
 
 fn quiet_tint(opacity: f32, cx: &App) -> Hsla {
@@ -1074,7 +1307,12 @@ fn toggle_place(filter: &mut JobFilter, id: &str) {
 /// most roles name, then roles that name no state. Tapping filters.
 fn where_rows(stats: &JobsStats, filter: &JobFilter, cx: &App) -> Vec<BarRow> {
     let remote = stats.remote_listed.unwrap_or(0);
-    let unstated = stats.remote_scope.as_ref().and_then(|s| s.get("unstated")).copied().unwrap_or(0);
+    let unstated = stats
+        .remote_scope
+        .as_ref()
+        .and_then(|s| s.get("unstated"))
+        .copied()
+        .unwrap_or(0);
     let is_clear = !filter.remote_only && filter.states.is_empty();
     // Remote roles are in the selection: only remote, widened to remote, or no place filter.
     let remote_in = filter.remote_only || filter.widens_to_remote() || is_clear;
@@ -1084,7 +1322,10 @@ fn where_rows(stats: &JobsStats, filter: &JobFilter, cx: &App) -> Vec<BarRow> {
         rows.push(BarRow {
             id: REMOTE_ID.to_owned(),
             label: "Remote".to_owned(),
-            segments: vec![(stated, accent_tint(remote_in, cx)), (unstated, accent_tint(remote_in, cx).opacity(0.45))],
+            segments: vec![
+                (stated, accent_tint(remote_in, cx)),
+                (unstated, accent_tint(remote_in, cx).opacity(0.45)),
+            ],
             is_selected: filter.remote_only,
             detail_text: Some(format!("{stated} scoped")),
             accessibility_detail: Some(format!("{stated} with stated scope, {unstated} unstated")),
@@ -1102,10 +1343,20 @@ fn where_rows(stats: &JobsStats, filter: &JobFilter, cx: &App) -> Vec<BarRow> {
             ..BarRow::default()
         });
     };
-    for (code, n) in stats.states_by_count().into_iter().take(if remote > 0 { 5 } else { 6 }) {
+    for (code, n) in stats
+        .states_by_count()
+        .into_iter()
+        .take(if remote > 0 { 5 } else { 6 })
+    {
         state(code.clone(), code, n, 1.);
     }
-    if let Some(none) = stats.state.as_ref().and_then(|s| s.get("none")).copied().filter(|n| *n > 0) {
+    if let Some(none) = stats
+        .state
+        .as_ref()
+        .and_then(|s| s.get("none"))
+        .copied()
+        .filter(|n| *n > 0)
+    {
         state("none".to_owned(), "No state listed".to_owned(), none, 0.6);
     }
     rows
@@ -1113,11 +1364,21 @@ fn where_rows(stats: &JobsStats, filter: &JobFilter, cx: &App) -> Vec<BarRow> {
 
 fn keyword_bars(stats: &JobsStats, scrolls: bool, cx: &App) -> AnyElement {
     if stats.keywords.is_empty() {
-        return unavailable("insights.keywords.empty", "No keywords", IconName::TextSearch, cx).into_any_element();
+        return unavailable(
+            "insights.keywords.empty",
+            "No keywords",
+            IconName::TextSearch,
+            cx,
+        )
+        .into_any_element();
     }
     let rows = stats.keywords.iter().take(8).map(|keyword| {
         let is_target = keyword.target == Some(true);
-        let tint = if is_target { SemanticTone::Healthy.foreground(cx) } else { quiet_tint(0.5, cx) };
+        let tint = if is_target {
+            SemanticTone::Healthy.foreground(cx)
+        } else {
+            quiet_tint(0.5, cx)
+        };
         BarRow {
             id: keyword.term.clone(),
             label: keyword.term.clone(),
@@ -1132,7 +1393,13 @@ fn keyword_bars(stats: &JobsStats, scrolls: bool, cx: &App) -> AnyElement {
 
 fn company_bars(stats: &JobsStats, scrolls: bool, cx: &App) -> AnyElement {
     if stats.companies.is_empty() {
-        return unavailable("insights.companies.empty", "No companies", IconName::Building2, cx).into_any_element();
+        return unavailable(
+            "insights.companies.empty",
+            "No companies",
+            IconName::Building2,
+            cx,
+        )
+        .into_any_element();
     }
     let rows = stats.companies.iter().take(8).map(|company| BarRow {
         id: company.company.clone(),
@@ -1161,10 +1428,24 @@ struct Column {
 }
 
 /// Columns with the count over each: it reads as one picture with every count in its name.
-fn column_chart(id: &'static str, name: &str, columns: Vec<Column>, cx: &App) -> impl IntoElement + use<> {
-    let total = |column: &Column| column.segments.iter().map(|(n, _)| (*n).max(0)).sum::<i64>();
+fn column_chart(
+    id: &'static str,
+    name: &str,
+    columns: Vec<Column>,
+    cx: &App,
+) -> impl IntoElement + use<> {
+    let total = |column: &Column| {
+        column
+            .segments
+            .iter()
+            .map(|(n, _)| (*n).max(0))
+            .sum::<i64>()
+    };
     let top = columns.iter().map(total).max().unwrap_or(0).max(1) as f32;
-    let counts: Vec<String> = columns.iter().map(|c| format!("{} {}", c.label, total(c))).collect();
+    let counts: Vec<String> = columns
+        .iter()
+        .map(|c| format!("{} {}", c.label, total(c)))
+        .collect();
     let labels: Vec<_> = columns.iter().map(|c| tick_lines(&c.label)).collect();
     let bars = columns.iter().map(|column| {
         let n = total(column);
@@ -1183,9 +1464,21 @@ fn column_chart(id: &'static str, name: &str, columns: Vec<Column>, cx: &App) ->
                     .child(n.to_string()),
             )
             // The count over the tallest column needs the rest of the height.
-            .children(column.segments.iter().rev().filter(|(n, _)| *n > 0).map(|(n, color)| {
-                div().w(relative(0.62)).max_w(px(44.)).flex_shrink_0().h(relative(*n as f32 / top * 0.84)).bg(*color)
-            }))
+            .children(
+                column
+                    .segments
+                    .iter()
+                    .rev()
+                    .filter(|(n, _)| *n > 0)
+                    .map(|(n, color)| {
+                        div()
+                            .w(relative(0.62))
+                            .max_w(px(44.))
+                            .flex_shrink_0()
+                            .h(relative(*n as f32 / top * 0.84))
+                            .bg(*color)
+                    }),
+            )
     });
     v_flex()
         .id(id)
@@ -1205,16 +1498,27 @@ fn column_chart(id: &'static str, name: &str, columns: Vec<Column>, cx: &App) ->
                 .border_color(cx.theme().muted_foreground.opacity(0.5))
                 .children(bars.collect::<Vec<_>>()),
         )
-        .child(h_flex().flex_shrink_0().w_full().items_start().pt(px(2.)).children(labels.into_iter().map(|lines| {
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .items_center()
-                .font_caption2()
-                .line_height(rems(0.8125))
-                .text_secondary(cx)
-                .children(lines.into_iter().map(|line| div().whitespace_nowrap().child(line)))
-        })))
+        .child(
+            h_flex()
+                .flex_shrink_0()
+                .w_full()
+                .items_start()
+                .pt(px(2.))
+                .children(labels.into_iter().map(|lines| {
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .items_center()
+                        .font_caption2()
+                        .line_height(rems(0.8125))
+                        .text_secondary(cx)
+                        .children(
+                            lines
+                                .into_iter()
+                                .map(|line| div().whitespace_nowrap().child(line)),
+                        )
+                })),
+        )
 }
 
 /// A long range is told on two lines, so it does not run into the next column's: "150k–" and "200k".
@@ -1231,29 +1535,67 @@ fn age_bars(stats: &JobsStats, height: f32, cx: &App) -> impl IntoElement + use<
     let columns = stats
         .age
         .iter()
-        .map(|b| Column { label: b.label.clone(), segments: vec![(b.posted, accent), (b.seen, seen)] })
+        .map(|b| Column {
+            label: b.label.clone(),
+            segments: vec![(b.posted, accent), (b.seen, seen)],
+        })
         .collect();
     let key = [("Board date", accent), ("First seen", seen)];
-    v_flex().w_full().h(px(height)).gap_1().child(column_chart("insights.age", "Age", columns, cx)).child(
-        h_flex().flex_shrink_0().gap_3().font_caption2().line_height(rems(0.875)).text_secondary(cx).children(
-            key.map(|(name, color)| h_flex().gap_1().child(div().size(px(7.)).rounded(px(1.)).bg(color)).child(name)),
-        ),
-    )
+    v_flex()
+        .w_full()
+        .h(px(height))
+        .gap_1()
+        .child(column_chart("insights.age", "Age", columns, cx))
+        .child(
+            h_flex()
+                .flex_shrink_0()
+                .gap_3()
+                .font_caption2()
+                .line_height(rems(0.875))
+                .text_secondary(cx)
+                .children(key.map(|(name, color)| {
+                    h_flex()
+                        .gap_1()
+                        .child(div().size(px(7.)).rounded(px(1.)).bg(color))
+                        .child(name)
+                })),
+        )
 }
 
 /// Stated yearly pay, by the middle of each role's range.
 fn pay_bars(salary: &JobsStatsSalary, height: f32, cx: &App) -> impl IntoElement + use<> {
     let content = if salary.listed == 0 {
-        unavailable("insights.pay.empty", "No stated pay", IconName::Banknote, cx).into_any_element()
+        unavailable(
+            "insights.pay.empty",
+            "No stated pay",
+            IconName::Banknote,
+            cx,
+        )
+        .into_any_element()
     } else {
         let tint = SemanticTone::Info.foreground(cx);
-        let columns =
-            salary.buckets.iter().map(|b| Column { label: b.label.clone(), segments: vec![(b.n, tint)] }).collect();
+        let columns = salary
+            .buckets
+            .iter()
+            .map(|b| Column {
+                label: b.label.clone(),
+                segments: vec![(b.n, tint)],
+            })
+            .collect();
         column_chart("insights.pay", "Pay", columns, cx).into_any_element()
     };
-    v_flex().w_full().h(px(height)).gap_1().child(v_flex().flex_1().min_h_0().w_full().child(content)).child(
-        Label::new(pay_caption(salary)).id("insights.pay.caption").flex_shrink_0().font_caption().text_secondary(cx),
-    )
+    v_flex()
+        .w_full()
+        .h(px(height))
+        .gap_1()
+        .child(v_flex().flex_1().min_h_0().w_full().child(content))
+        .child(
+            Label::new(pay_caption(salary))
+                .id("insights.pay.caption")
+                .flex_shrink_0()
+                .font_caption()
+                .text_secondary(cx),
+        )
 }
 
 pub(crate) fn pay_caption(salary: &JobsStatsSalary) -> String {

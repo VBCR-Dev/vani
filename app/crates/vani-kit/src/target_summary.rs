@@ -74,7 +74,12 @@ pub struct TargetSummaryClientOptions {
 
 impl Default for TargetSummaryClientOptions {
     fn default() -> Self {
-        Self { config_path: None, state_dir: None, timeout: TargetSummaryClient::TIMEOUT, refusal: None }
+        Self {
+            config_path: None,
+            state_dir: None,
+            timeout: TargetSummaryClient::TIMEOUT,
+            refusal: None,
+        }
     }
 }
 

@@ -20,7 +20,13 @@ use crate::test_app::{TestApp, act, shows};
 pub(crate) fn png(width: u32, height: u32) -> Vec<u8> {
     fn crc(bytes: &[u8]) -> u32 {
         !bytes.iter().fold(!0_u32, |crc, b| {
-            (0..8).fold(crc ^ u32::from(*b), |c, _| if c & 1 == 1 { (c >> 1) ^ 0xedb8_8320 } else { c >> 1 })
+            (0..8).fold(crc ^ u32::from(*b), |c, _| {
+                if c & 1 == 1 {
+                    (c >> 1) ^ 0xedb8_8320
+                } else {
+                    c >> 1
+                }
+            })
         })
     }
     fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
@@ -29,7 +35,9 @@ pub(crate) fn png(width: u32, height: u32) -> Vec<u8> {
         out.extend(&body);
         out.extend(crc(&body).to_be_bytes());
     }
-    let row: Vec<u8> = std::iter::once(0).chain((0..width).flat_map(|_| [51, 128, 204, 255])).collect();
+    let row: Vec<u8> = std::iter::once(0)
+        .chain((0..width).flat_map(|_| [51, 128, 204, 255]))
+        .collect();
     let raw = row.repeat(height as usize);
     let (mut a, mut b) = (1_u32, 0_u32);
     for byte in &raw {
@@ -46,7 +54,12 @@ pub(crate) fn png(width: u32, height: u32) -> Vec<u8> {
     }
     zlib.extend(((b << 16) | a).to_be_bytes());
     let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
-    let head = [&width.to_be_bytes()[..], &height.to_be_bytes()[..], &[8, 6, 0, 0, 0]].concat();
+    let head = [
+        &width.to_be_bytes()[..],
+        &height.to_be_bytes()[..],
+        &[8, 6, 0, 0, 0],
+    ]
+    .concat();
     chunk(&mut out, b"IHDR", &head);
     chunk(&mut out, b"IDAT", &zlib);
     chunk(&mut out, b"IEND", &[]);
@@ -55,7 +68,10 @@ pub(crate) fn png(width: u32, height: u32) -> Vec<u8> {
 
 /// An ICO of PNGs of these sizes.
 fn ico(sizes: &[u8]) -> Vec<u8> {
-    let images: Vec<_> = sizes.iter().map(|s| png(u32::from(*s), u32::from(*s))).collect();
+    let images: Vec<_> = sizes
+        .iter()
+        .map(|s| png(u32::from(*s), u32::from(*s)))
+        .collect();
     let mut out = vec![0, 0, 1, 0, sizes.len() as u8, 0];
     let mut at = 6 + 16 * sizes.len();
     for (size, image) in sizes.iter().zip(&images) {
@@ -106,7 +122,10 @@ fn a_lookup_never_reads_the_disk(cx: &mut TestAppContext) {
     let path = write(dir.path(), "acme.png", &png(32, 32));
     let calls = Calls::default();
     reset(MAX, counted(&calls), cx);
-    assert!(matches!(lookup(&path, cx), CompanyLogoImagesLookup::Uncached));
+    assert!(matches!(
+        lookup(&path, cx),
+        CompanyLogoImagesLookup::Uncached
+    ));
     cx.run_until_parked();
     assert!(calls.lock().unwrap().is_empty());
     assert_eq!(cx.update(CompanyLogoImages::count), 0);
@@ -121,18 +140,31 @@ async fn a_load_decodes_off_the_ui_thread_and_is_kept(cx: &mut TestAppContext) {
     let on_ui = Arc::new(AtomicUsize::new(0));
     let seen = Arc::clone(&on_ui);
     let watched: CompanyLogoImagesDecoder = Arc::new(move |path, svg| {
-        seen.fetch_add(usize::from(std::thread::current().id() == here), Ordering::SeqCst);
+        seen.fetch_add(
+            usize::from(std::thread::current().id() == here),
+            Ordering::SeqCst,
+        );
         decode(path, svg)
     });
     reset(MAX, watched, cx);
 
     let loaded = load(&path, cx).await.expect("the icon");
     assert_eq!((loaded.size(0).width.0, loaded.size(0).height.0), (32, 24));
-    assert_eq!(on_ui.load(Ordering::SeqCst), 0, "the disk read and the decode must be off the UI thread");
-    let CompanyLogoImagesLookup::Hit(cached) = lookup(&path, cx) else { panic!("not kept") };
+    assert_eq!(
+        on_ui.load(Ordering::SeqCst),
+        0,
+        "the disk read and the decode must be off the UI thread"
+    );
+    let CompanyLogoImagesLookup::Hit(cached) = lookup(&path, cx) else {
+        panic!("not kept")
+    };
     assert!(Arc::ptr_eq(&cached, &loaded));
     assert!(Arc::ptr_eq(&load(&path, cx).await.unwrap(), &loaded));
-    assert_eq!(calls.lock().unwrap()[&path], 1, "a second load must not decode again");
+    assert_eq!(
+        calls.lock().unwrap()[&path],
+        1,
+        "a second load must not decode again"
+    );
 }
 
 #[gpui_kit::test]
@@ -146,7 +178,9 @@ async fn loads_of_one_path_at_once_read_it_once(cx: &mut TestAppContext) {
         decode(path, svg)
     });
     reset(MAX, slow, cx);
-    let loads: Vec<_> = (0..16).map(|_| cx.update(|cx| CompanyLogoImages::load(&path, cx))).collect();
+    let loads: Vec<_> = (0..16)
+        .map(|_| cx.update(|cx| CompanyLogoImages::load(&path, cx)))
+        .collect();
     let mut images = Vec::new();
     for load in loads {
         images.push(load.await.expect("the icon"));
@@ -160,22 +194,36 @@ async fn a_missing_or_broken_file_is_remembered(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let whole = png(32, 32);
     let paths = [
-        dir.path().join("does-not-exist.png").to_str().unwrap().to_owned(),
+        dir.path()
+            .join("does-not-exist.png")
+            .to_str()
+            .unwrap()
+            .to_owned(),
         write(dir.path(), "corrupt.png", b"not a valid png"),
         write(dir.path(), "empty.png", b""),
         write(dir.path(), "cut.png", &whole[..whole.len() / 2]),
-        write(dir.path(), "page.svg", b"<svg xmlns='http://www.w3.org/2000/svg'/>"),
+        write(
+            dir.path(),
+            "page.svg",
+            b"<svg xmlns='http://www.w3.org/2000/svg'/>",
+        ),
         write(dir.path(), "no-sizes.ico", &ico(&[])),
         dir.path().to_str().unwrap().to_owned(),
     ];
     let calls = Calls::default();
     reset(MAX, counted(&calls), cx);
     for path in &paths {
-        assert!(matches!(lookup(path, cx), CompanyLogoImagesLookup::Uncached), "{path}");
+        assert!(
+            matches!(lookup(path, cx), CompanyLogoImagesLookup::Uncached),
+            "{path}"
+        );
         for _ in 0..2 {
             assert!(load(path, cx).await.is_none(), "{path}");
         }
-        assert!(matches!(lookup(path, cx), CompanyLogoImagesLookup::Missing), "{path}");
+        assert!(
+            matches!(lookup(path, cx), CompanyLogoImagesLookup::Missing),
+            "{path}"
+        );
         assert_eq!(calls.lock().unwrap()[path], 1, "{path}");
     }
 }
@@ -208,12 +256,21 @@ async fn only_the_least_recently_used_icon_is_dropped(cx: &mut TestAppContext) {
     }
     assert_eq!(cx.update(CompanyLogoImages::count), 3);
     // The first is used again, so the second is now the oldest.
-    assert!(matches!(lookup(&paths[0], cx), CompanyLogoImagesLookup::Hit(_)));
+    assert!(matches!(
+        lookup(&paths[0], cx),
+        CompanyLogoImagesLookup::Hit(_)
+    ));
     assert!(load(&paths[3], cx).await.is_some());
     assert_eq!(cx.update(CompanyLogoImages::count), 3);
-    assert!(matches!(lookup(&paths[1], cx), CompanyLogoImagesLookup::Uncached));
+    assert!(matches!(
+        lookup(&paths[1], cx),
+        CompanyLogoImagesLookup::Uncached
+    ));
     for kept in [0, 2, 3] {
-        assert!(matches!(lookup(&paths[kept], cx), CompanyLogoImagesLookup::Hit(_)), "{kept}");
+        assert!(
+            matches!(lookup(&paths[kept], cx), CompanyLogoImagesLookup::Hit(_)),
+            "{kept}"
+        );
     }
 }
 
@@ -228,12 +285,18 @@ async fn a_thousand_rows_over_six_hundred_icons_all_hit(cx: &mut TestAppContext)
     };
     reset(MAX, Arc::new(move |_, _| Some(Arc::clone(&image))), cx);
     let rows: Vec<_> = (0..1000).map(|i| format!("logo-{}", i % 600)).collect();
-    let loads: Vec<_> = rows.iter().map(|path| cx.update(|cx| CompanyLogoImages::load(path, cx))).collect();
+    let loads: Vec<_> = rows
+        .iter()
+        .map(|path| cx.update(|cx| CompanyLogoImages::load(path, cx)))
+        .collect();
     for load in loads {
         assert!(load.await.is_some());
     }
     assert_eq!(cx.update(CompanyLogoImages::count), 600);
-    assert!(rows.iter().all(|path| matches!(lookup(path, cx), CompanyLogoImagesLookup::Hit(_))));
+    assert!(
+        rows.iter()
+            .all(|path| matches!(lookup(path, cx), CompanyLogoImagesLookup::Hit(_)))
+    );
 }
 
 /// What a reset forgot does not come back when its read ends.
@@ -266,15 +329,30 @@ impl Render for Pieces {
             .flex_col()
             .gap_2()
             .child(Chip::new("Closed", SemanticTone::Problem).help("chip", "No longer listed"))
-            .child(CompanyAvatar::new("Acme Robotics", Some(self.logo.clone()), 34.))
+            .child(CompanyAvatar::new(
+                "Acme Robotics",
+                Some(self.logo.clone()),
+                34.,
+            ))
             .child(CompanyAvatar::new("Zed", None, 34.))
             .child(ScoreBadge { score })
-            .child(StatePill::new(IconName::Hourglass, "12 awaiting triage", SemanticTone::Warning))
-            .child(JobBadge { mark: Some(JobMark::Saved) })
+            .child(StatePill::new(
+                IconName::Hourglass,
+                "12 awaiting triage",
+                SemanticTone::Warning,
+            ))
+            .child(JobBadge {
+                mark: Some(JobMark::Saved),
+            })
             .child(JobBadge { mark: None })
             .child(TriageNowButton { waiting: 12 })
-            .children([-5., 0., 40., 72., 900., f64::NAN].map(|value| div().h(px(6.)).child(ScoreBar { value })))
-            .child(BackToTopButton::new("top", true, move |_, cx| this.update(cx, |t, _| t.scrolled += 1)))
+            .children(
+                [-5., 0., 40., 72., 900., f64::NAN]
+                    .map(|value| div().h(px(6.)).child(ScoreBar { value })),
+            )
+            .child(BackToTopButton::new("top", true, move |_, cx| {
+                this.update(cx, |t, _| t.scrolled += 1)
+            }))
             .child(BackToTopButton::new("not-shown", false, |_, _| {}))
     }
 }
@@ -293,13 +371,19 @@ async fn the_pieces_draw_and_the_icon_replaces_its_monogram(cx: &mut TestAppCont
     std::fs::write(app.path("logo.png"), png(64, 64)).unwrap();
     let logo = app.path("logo.png").to_str().unwrap().to_owned();
     let path = logo.clone();
-    let (window, view) =
-        app.window((600., 700.), cx, move |_, cx| gpui_kit::AppContext::new(cx, |_| Pieces { logo, scrolled: 0 })).await;
+    let (window, view) = app
+        .window((600., 700.), cx, move |_, cx| {
+            gpui_kit::AppContext::new(cx, |_| Pieces { logo, scrolled: 0 })
+        })
+        .await;
     assert!(shows(window, "jobs.triage_now", cx));
     assert!(shows(window, "top", cx));
     assert!(!shows(window, "not-shown", cx));
     eventually(cx, "the icon", |cx| {
-        matches!(CompanyLogoImages::cached_image(&path, cx), CompanyLogoImagesLookup::Hit(_))
+        matches!(
+            CompanyLogoImages::cached_image(&path, cx),
+            CompanyLogoImagesLookup::Hit(_)
+        )
     })
     .await;
     act(window, cx, |window, cx| window.click("top", cx));
@@ -307,7 +391,9 @@ async fn the_pieces_draw_and_the_icon_replaces_its_monogram(cx: &mut TestAppCont
 
     // No status was read, so a run cannot start and is not offered.
     act(window, cx, |window, cx| window.click("jobs.triage_now", cx));
-    app.models.pipeline.read_with(cx, |m, _| assert!(m.run_sheet().is_none()));
+    app.models
+        .pipeline
+        .read_with(cx, |m, _| assert!(m.run_sheet().is_none()));
 
     crate::jobs_fixture::script(&app.path("vani"), &format!("#!/bin/sh\necho '{STATUS}'\n"));
     let read = app.models.pipeline.update(cx, |m, cx| m.refresh(true, cx));
@@ -317,10 +403,15 @@ async fn the_pieces_draw_and_the_icon_replaces_its_monogram(cx: &mut TestAppCont
     act(window, cx, |_, _| {});
     act(window, cx, |window, cx| window.click("jobs.triage_now", cx));
     app.models.pipeline.read_with(cx, |m, _| {
-        assert_eq!(m.run_sheet().map(|s| s.source), Some(RunSheetSource::TriageNow));
+        assert_eq!(
+            m.run_sheet().map(|s| s.source),
+            Some(RunSheetSource::TriageNow)
+        );
         assert!(!m.starting_run());
     });
-    app.models.app.read_with(cx, |m, _| assert_eq!(m.pane(), Pane::Pipeline));
+    app.models
+        .app
+        .read_with(cx, |m, _| assert_eq!(m.pane(), Pane::Pipeline));
 }
 
 #[test]
@@ -332,7 +423,10 @@ fn tones_follow_the_reading() {
     let states = [
         (RetriageRowState::Queued, SemanticTone::Neutral),
         (RetriageRowState::Done { changed: true }, SemanticTone::Info),
-        (RetriageRowState::Done { changed: false }, SemanticTone::Accent),
+        (
+            RetriageRowState::Done { changed: false },
+            SemanticTone::Accent,
+        ),
         (RetriageRowState::Failed("no".into()), SemanticTone::Warning),
         (RetriageRowState::NotAsked, SemanticTone::Neutral),
     ];
@@ -343,7 +437,8 @@ fn tones_follow_the_reading() {
 
 #[test]
 fn a_bar_never_leaves_its_track() {
-    let fractions = [f64::NEG_INFINITY, -1., 0., 50., 100., 1e9, f64::NAN].map(|value| ScoreBar { value }.fraction());
+    let fractions = [f64::NEG_INFINITY, -1., 0., 50., 100., 1e9, f64::NAN]
+        .map(|value| ScoreBar { value }.fraction());
     assert_eq!(fractions, [0., 0., 0., 0.5, 1., 1., 0.]);
 }
 
@@ -354,8 +449,14 @@ fn the_details_are_copied_as_plain_lines() {
     job.url = Some("https://boards.example.com/acme/1".into());
     job.description = Some("**Build** things.\n<b>Now</b>".into());
     let text = job_details_text(&job, None);
-    assert!(text.starts_with("Engineer at Acme\nAustin, TX\nhttps://boards.example.com/acme/1\n\n"), "{text}");
-    assert!(text.ends_with("**Build** things.\n<b>Now</b>"), "the posting's text is not changed: {text}");
+    assert!(
+        text.starts_with("Engineer at Acme\nAustin, TX\nhttps://boards.example.com/acme/1\n\n"),
+        "{text}"
+    );
+    assert!(
+        text.ends_with("**Build** things.\n<b>Now</b>"),
+        "the posting's text is not changed: {text}"
+    );
     assert!(job_details_text(&job, Some("The whole posting.")).ends_with("\n\nThe whole posting."));
     let bare = Job::new("k", "", "Engineer", "ranked");
     assert_eq!(job_details_text(&bare, None), "Engineer");

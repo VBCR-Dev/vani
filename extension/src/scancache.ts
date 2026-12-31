@@ -1,6 +1,6 @@
 // Shared per-document scan coordinator used by content.ts and tracker.ts.
 // Caches the latest FormScan per `strict` mode, shares a single MutationObserver
-// per observed Document/ShadowRoot with tracker.ts, tracks open shadow hosts
+// per observed Document/ShadowRoot with tracker.ts, tracks shadow hosts
 // incrementally from MutationRecord.addedNodes, and invalidates on DOM,
 // relevant attribute, frame load, input/change, and explicit fill mutations.
 import type { FieldInfo } from "./types";
@@ -15,8 +15,11 @@ import {
   sameValues,
   scanForm,
 } from "./extract";
+import { shadowRootOf } from "./composeddom";
 
 export const MAX_OBSERVED_ROOTS = 64;
+/** The most custom elements without a shadow root that are kept and looked at again, per root. */
+export const MAX_LATENT_HOSTS = 5_000;
 
 /** Attributes that can alter control visibility, eligibility, widget type, or ARIA choice state. */
 export const SCAN_INVALIDATE_ATTRS = [
@@ -91,11 +94,21 @@ function sameFilledBy(a: FieldInfo["filledBy"], b: FieldInfo["filledBy"]): boole
   return a.key === b.key && a.review === b.review && a.meaning === b.meaning;
 }
 
-function trackAddedShadowHosts(node: Node, hosts: Set<Element>): void {
+function addLatent(latent: Set<Element>, els: readonly Element[]): void {
+  for (const el of els) {
+    if (latent.size >= MAX_LATENT_HOSTS) return;
+    latent.add(el);
+  }
+}
+
+function trackAddedShadowHosts(node: Node, hosts: Set<Element>, latent: Set<Element>): void {
   if (node.nodeType !== 1) return;
   const el = node as Element;
-  if (el.shadowRoot) hosts.add(el);
-  for (const nested of collectShadowHosts(el)) hosts.add(nested);
+  const without: Element[] = [];
+  if (shadowRootOf(el)) hosts.add(el);
+  else if (el.localName?.includes("-")) without.push(el);
+  for (const nested of collectShadowHosts(el, undefined, without)) hosts.add(nested);
+  addLatent(latent, without);
 }
 
 const coordinators = new WeakMap<Document, ScanCoordinator>();
@@ -115,6 +128,8 @@ export function createScanCoordinator(doc: Document, onDispose?: () => void): Sc
   const mutationListeners = new Map<Document | ShadowRoot, Set<RootMutationHandler>>();
   const pruneListeners = new Set<RootPruneHandler>();
   const shadowHostsByRoot = new WeakMap<ParentNode, Set<Element>>();
+  // Custom elements seen without a shadow root. attachShadow makes no mutation record, so each scan looks at them again.
+  const latentHosts = new Map<ParentNode, Set<Element>>();
 
   function invalidate(): void {
     if (loose !== null || strict !== null) invalidations++;
@@ -134,11 +149,13 @@ export function createScanCoordinator(doc: Document, onDispose?: () => void): Sc
         if (rec.type === "childList") {
           shouldInvalidate = true;
           if (knownHosts && rec.addedNodes) {
-            for (const n of Array.from(rec.addedNodes)) trackAddedShadowHosts(n, knownHosts);
+            let latent = latentHosts.get(root);
+            if (!latent) latentHosts.set(root, latent = new Set());
+            for (const n of Array.from(rec.addedNodes)) trackAddedShadowHosts(n, knownHosts, latent);
           }
           if (knownHosts && knownHosts.size > 0 && rec.removedNodes && rec.removedNodes.length > 0) {
             for (const h of [...knownHosts]) {
-              if (h.isConnected === false || !h.shadowRoot) knownHosts.delete(h);
+              if (h.isConnected === false || !shadowRootOf(h)) knownHosts.delete(h);
             }
           }
         } else if (rec.type === "attributes") {
@@ -167,6 +184,23 @@ export function createScanCoordinator(doc: Document, onDispose?: () => void): Sc
     }
   }
 
+  /** Move custom elements that have gained a shadow root to the known hosts; the cached scans lack that root, so they go. */
+  function promoteLatentHosts(): void {
+    let gained = false;
+    for (const [root, latent] of latentHosts) {
+      const hosts = shadowHostsByRoot.get(root);
+      for (const el of latent) {
+        if (el.isConnected === false) latent.delete(el);
+        else if (hosts && shadowRootOf(el)) {
+          latent.delete(el);
+          hosts.add(el);
+          gained = true;
+        }
+      }
+    }
+    if (gained) invalidate();
+  }
+
   function pruneObservers(): void {
     let prunedAny = false;
     for (const [r, mo] of [...observers]) {
@@ -176,6 +210,7 @@ export function createScanCoordinator(doc: Document, onDispose?: () => void): Sc
       observers.delete(r);
       mutationListeners.delete(r);
       shadowHostsByRoot.delete(r);
+      latentHosts.delete(r);
       const offs = rootCleanups.get(r);
       if (offs) {
         for (const c of offs) { try { c(); } catch { /* ignore */ } }
@@ -273,6 +308,7 @@ export function createScanCoordinator(doc: Document, onDispose?: () => void): Sc
   function scan(opts: ScanOptions = {}): FormScan {
     const isStrict = opts.strict === true;
     flushPendingMutations();
+    promoteLatentHosts();
 
     if (opts.fresh !== true) {
       const cached = isStrict ? strict : loose;
@@ -300,14 +336,17 @@ export function createScanCoordinator(doc: Document, onDispose?: () => void): Sc
         if (!set) return undefined;
         const live: Element[] = [];
         for (const h of [...set]) {
-          if (h.isConnected === false || !h.shadowRoot) set.delete(h);
+          if (h.isConnected === false || !shadowRootOf(h)) set.delete(h);
           else live.push(h);
         }
         return live;
       },
-      onShadowHosts: (root: ParentNode, hosts: readonly Element[]) => {
+      onShadowHosts: (root: ParentNode, hosts: readonly Element[], without: readonly Element[]) => {
         if (root.nodeType !== 9 && root.nodeType !== 11) return;
         shadowHostsByRoot.set(root, new Set(hosts));
+        const latent = new Set<Element>();
+        addLatent(latent, without);
+        latentHosts.set(root, latent);
       },
     });
 
@@ -336,6 +375,7 @@ export function createScanCoordinator(doc: Document, onDispose?: () => void): Sc
     rootCleanups.clear();
     mutationListeners.clear();
     pruneListeners.clear();
+    latentHosts.clear();
     loose = null;
     strict = null;
     onDispose?.();

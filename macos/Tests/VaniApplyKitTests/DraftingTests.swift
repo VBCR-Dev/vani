@@ -478,6 +478,17 @@ final class DraftingTests: XCTestCase {
         }
     }
 
+    func testPrepareForwardsAJarvisSocket() throws {
+        let vani = try tempDir(self).appendingPathComponent("vani")
+        let jarvis = JarvisLocation(binary: "", root: "", socket: "/run/jarvis.sock")
+        let runner = DraftRunner(vaniBinary: vani, keys: .noKey, jarvis: .configured(jarvis))
+        guard case let .launch(launch) = runner.prepare(["draft"]) else {
+            return XCTFail("a Jarvis that is only a socket must not refuse the launch")
+        }
+        XCTAssertEqual(launch.environment["VANI_JARVIS_SOCKET"], "/run/jarvis.sock")
+        XCTAssertNil(launch.environment["VANI_JARVIS_BINARY"])
+    }
+
     func testRunDraftForwardsJarvisEnvironmentWhenConfigured() throws {
         let dir = try tempDir(self)
         let vani = dir.appendingPathComponent("vani")
@@ -568,6 +579,62 @@ final class DraftingTests: XCTestCase {
         if case .broken = JarvisLocation.load(from: storeDir, environment: ["VANI_JARVIS_BINARY": "relative/jarvis", "VANI_JARVIS_ROOT": rootDir.path]) {
         } else {
             XCTFail("expected invalid VANI_JARVIS_* env vars to load as .broken")
+        }
+    }
+
+    func testJarvisSocketIsAJarvisWithOrWithoutABinary() throws {
+        let dir = try tempDir(self)
+        let rootDir = dir.appendingPathComponent("jarvis-root", isDirectory: true)
+        try FileManager.default.createDirectory(at: rootDir, withIntermediateDirectories: true)
+        let bin = dir.appendingPathComponent("jarvis-bin")
+        try Data("#!/bin/sh\nexit 0\n".utf8).write(to: bin)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: bin.path)
+        let storeDir = dir.appendingPathComponent("store", isDirectory: true)
+        try FileManager.default.createDirectory(at: storeDir, withIntermediateDirectories: true)
+        let sock = "/nonexistent/jarvis.sock"
+        let alone = JarvisLocation(binary: "", root: "", socket: sock)
+        let both = JarvisLocation(binary: bin.path, root: rootDir.path, socket: sock)
+
+        // The variables. A socket nobody listens on yet is still a Jarvis: vani refuses per call.
+        XCTAssertEqual(JarvisLocation.load(from: storeDir, environment: ["VANI_JARVIS_SOCKET": sock]), .configured(alone))
+        XCTAssertEqual(
+            JarvisLocation.load(from: storeDir, environment: [
+                "VANI_JARVIS_SOCKET": sock, "VANI_JARVIS_BINARY": bin.path, "VANI_JARVIS_ROOT": rootDir.path,
+            ]),
+            .configured(both)
+        )
+        XCTAssertEqual(
+            JarvisLocation.load(from: storeDir, environment: ["VANI_JARVIS_SOCKET": "run/jarvis.sock"]),
+            .broken("jarvis socket path must be absolute")
+        )
+        // Half a fallback is a mistake, not a socket alone.
+        XCTAssertEqual(
+            JarvisLocation.load(from: storeDir, environment: ["VANI_JARVIS_SOCKET": sock, "VANI_JARVIS_BINARY": bin.path]),
+            .broken("jarvis binary and root must be set")
+        )
+
+        // What vani is given: nothing for what is not set.
+        XCTAssertEqual(alone.environment, ["VANI_JARVIS_SOCKET": sock])
+        XCTAssertEqual(both.environment, [
+            "VANI_JARVIS_SOCKET": sock, "VANI_JARVIS_BINARY": bin.path, "VANI_JARVIS_ROOT": rootDir.path,
+        ])
+
+        // jarvis.json.
+        func holding(_ body: String) throws -> JarvisLocation.State {
+            try Data(body.utf8).write(to: storeDir.appendingPathComponent(JarvisLocation.fileName))
+            return JarvisLocation.load(from: storeDir, environment: [:])
+        }
+        XCTAssertEqual(try holding(#"{"socket":"\#(sock)"}"#), .configured(alone))
+        XCTAssertEqual(try holding(#"{"socket":"\#(sock)","binary":"\#(bin.path)","root":"\#(rootDir.path)"}"#), .configured(both))
+        for (body, why) in [
+            (#"{"socket":7}"#, "jarvis.json has an invalid socket field"),
+            (#"{"socket":null}"#, "jarvis.json has an invalid socket field"),
+            (#"{"socket":""}"#, "jarvis.json is missing binary or root"),
+            (#"{"socket":"jarvis.sock"}"#, "jarvis socket path must be absolute"),
+            (#"{"socket":"\#(sock)","binary":7,"root":"\#(rootDir.path)"}"#, "jarvis.json is missing binary or root"),
+            (#"{"socket":"\#(sock)","binary":"\#(bin.path)"}"#, "jarvis binary and root must be set"),
+        ] {
+            XCTAssertEqual(try holding(body), .broken(why), body)
         }
     }
 

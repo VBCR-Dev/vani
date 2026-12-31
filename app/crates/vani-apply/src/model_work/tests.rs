@@ -29,7 +29,9 @@ async fn work_goes_on_when_nobody_waits_for_it(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-async fn a_completion_gives_its_result_whether_it_ends_before_or_after_it_is_awaited(cx: &mut TestAppContext) {
+async fn a_completion_gives_its_result_whether_it_ends_before_or_after_it_is_awaited(
+    cx: &mut TestAppContext,
+) {
     assert_eq!(Completion::ready(3).await, 3);
     let (done, end) = Completion::pending();
     cx.update(|cx| run_app(cx, async move |_| end.finish(4)));
@@ -80,5 +82,9 @@ async fn a_pause_is_real_time(cx: &mut TestAppContext) {
     crate::jobs_fixture::wait_for_processes(cx);
     let started = std::time::Instant::now();
     crate::jobs_fixture::pause(cx, 200).await;
-    assert!(started.elapsed() >= std::time::Duration::from_millis(190), "{:?}", started.elapsed());
+    assert!(
+        started.elapsed() >= std::time::Duration::from_millis(190),
+        "{:?}",
+        started.elapsed()
+    );
 }

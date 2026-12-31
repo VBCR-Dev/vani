@@ -17,9 +17,10 @@ use gpui_kit::component::{GlobalState, Icon, Sizable as _, TitleBar, h_flex, v_f
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyView, AnyWindowHandle, App, AppContext as _, Bounds, Context, Decorations, Entity, Global,
-    InteractiveElement as _, IntoElement, KeyBinding, Menu, MenuItem, ParentElement as _, PromptLevel, Render, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, TitlebarOptions, Window,
-    WindowBounds, WindowOptions, actions, div, px, size,
+    InteractiveElement as _, IntoElement, KeyBinding, Menu, MenuItem, ParentElement as _,
+    PromptLevel, Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Task, TitlebarOptions, Window, WindowBounds, WindowOptions, actions, div, px,
+    size,
 };
 #[cfg(any(target_os = "macos", test))]
 use vani_kit::app_kit::TerminateReply;
@@ -183,7 +184,8 @@ fn set_up(models: &AppModels, cx: &mut App) -> Task<Result<()>> {
             windows.main = None;
         }
         let studios = std::mem::take(&mut windows.studios);
-        let (gone, kept): (Vec<_>, Vec<_>) = studios.into_iter().partition(|(_, w)| w.window_id() == id);
+        let (gone, kept): (Vec<_>, Vec<_>) =
+            studios.into_iter().partition(|(_, w)| w.window_id() == id);
         windows.studios = kept;
         for (key, _) in gone {
             StudioWindows::forget(&key, cx);
@@ -193,7 +195,7 @@ fn set_up(models: &AppModels, cx: &mut App) -> Task<Result<()>> {
     // The Tailored resume card's Open Studio: a window per job key, an open one brought forward.
     let resume = models.jobs.read(cx).resume.clone();
     resume.update(cx, |resume, _| {
-        resume.open_studio = Some(Rc::new(|key, cx| open_studio(key, cx)));
+        resume.open_studio = Some(Rc::new(open_studio));
     });
     open_main_window(cx)
 }
@@ -202,7 +204,10 @@ fn window_options(title: &str, ask: gpui_kit::Size<gpui_kit::Pixels>, cx: &App) 
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, ask, cx))),
         window_min_size: Some(size(px(820.), px(520.))),
-        titlebar: Some(TitlebarOptions { title: Some(title.to_owned().into()), ..Default::default() }),
+        titlebar: Some(TitlebarOptions {
+            title: Some(title.to_owned().into()),
+            ..Default::default()
+        }),
         app_id: Some(APP_ID.to_owned()),
         ..Default::default()
     }
@@ -231,7 +236,10 @@ fn open_main_window(cx: &mut App) -> Task<Result<()>> {
 pub fn reveal_main_window(cx: &mut App) {
     cx.activate(true);
     let main = cx.default_global::<Windows>().main;
-    if main.is_some_and(|w| w.update(cx, |_, window, _| window.activate_window()).is_ok()) {
+    if main.is_some_and(|w| {
+        w.update(cx, |_, window, _| window.activate_window())
+            .is_ok()
+    }) {
         return;
     }
     let opening = open_main_window(cx);
@@ -246,13 +254,23 @@ pub fn reveal_main_window(cx: &mut App) {
 /// The Resume Studio of the posting `key`: its window brought forward, or a new one.
 pub fn open_studio(key: &str, cx: &mut App) {
     let key = SharedString::from(key.to_owned());
-    let open = cx.default_global::<Windows>().studios.iter().find(|(k, _)| *k == key).map(|(_, w)| *w);
-    if open.is_some_and(|w| w.update(cx, |_, window, _| window.activate_window()).is_ok()) {
+    let open = cx
+        .default_global::<Windows>()
+        .studios
+        .iter()
+        .find(|(k, _)| *k == key)
+        .map(|(_, w)| *w);
+    if open.is_some_and(|w| {
+        w.update(cx, |_, window, _| window.activate_window())
+            .is_ok()
+    }) {
         return;
     }
     let options = window_options("Resume Studio", size(px(1320.), px(840.)), cx);
     let opening = gpui_kit::open_window(options, cx, move |window, cx| {
-        cx.default_global::<Windows>().studios.push((key.clone(), window.window_handle()));
+        cx.default_global::<Windows>()
+            .studios
+            .push((key.clone(), window.window_handle()));
         vani_chrome::follow_system_appearance(window, cx);
         cx.new(|cx| ResumeStudioWindow::new(key, window, cx))
     });
@@ -260,7 +278,9 @@ pub fn open_studio(key: &str, cx: &mut App) {
         if let Err(e) = opening.await {
             cx.update(|cx| {
                 let app = cx.global::<AppModels>().app.clone();
-                app.update(cx, |app, cx| app.set_action_error(format!("The Resume Studio did not open: {e:#}"), cx));
+                app.update(cx, |app, cx| {
+                    app.set_action_error(format!("The Resume Studio did not open: {e:#}"), cx)
+                });
             });
         }
     })
@@ -269,8 +289,8 @@ pub fn open_studio(key: &str, cx: &mut App) {
 
 // MARK: - Quitting
 
-/// Asks once when any Resume Studio window holds edits that were not fitted: they are a draft, never a version, so
-/// quitting would drop them. Then saves the open note drafts, for at most `JobsModel::QUIT_FLUSH_TIMEOUT`. A draft
+/// Keeps the edits of the Resume Studio windows that were not fitted, for the next time their job is opened, and asks
+/// once when any could not be kept: quitting would drop them. Then saves the open note drafts, for at most `JobsModel::QUIT_FLUSH_TIMEOUT`. A draft
 /// that could not be saved is never dropped silently: the owner chooses to stay or to quit without it.
 pub fn quit(cx: &mut App) {
     // A demo's edits are synthetic, and its `quit` must not wait on a question nobody is there to answer.
@@ -306,8 +326,11 @@ fn quit_answered(quits: bool, cx: &mut App) {
 pub fn should_terminate(cx: &mut App) -> TerminateReply {
     let unsaved = demo_mode::root().is_none()
         && !cx.default_global::<Windows>().may_end
-        && (StudioWindows::quit_prompt(cx).is_some()
-            || cx.try_global::<AppModels>().is_some_and(|models| models.jobs.read(cx).has_note_drafts()));
+        && (StudioWindows::keeps_any(cx)
+            || StudioWindows::quit_prompt(cx).is_some()
+            || cx
+                .try_global::<AppModels>()
+                .is_some_and(|models| models.jobs.read(cx).has_note_drafts()));
     if !unsaved {
         return TerminateReply::Now;
     }
@@ -316,20 +339,17 @@ pub fn should_terminate(cx: &mut App) -> TerminateReply {
     TerminateReply::Later
 }
 
-/// How long the notes have to be saved when the host asks: it ends the process 5 s after that
+/// How long the notes and the resume edits have to be saved when the host asks: it ends the process 5 s after that
 /// (`appQuitGrace`, cmd/vani/app_host.go).
 const HOST_QUIT_FLUSH_TIMEOUT: Duration = Duration::from_secs(3);
 
-/// Ends the app when the Go host asks for it. The host does not wait for an answer, so nothing is asked: the open note
-/// drafts are saved, and what is lost is said on stderr.
+/// Ends the app when the Go host asks for it. The host does not wait for an answer, so nothing is asked: the resume
+/// edits are kept and the open note drafts saved, and what is lost is said on stderr.
 pub fn quit_with_host(bridge: Arc<Bridge>, cx: &mut App) {
     cx.spawn(async move |cx| {
         bridge.quit_requested().await;
+        let kept = cx.update(|cx| StudioWindows::keep_all(HOST_QUIT_FLUSH_TIMEOUT, cx));
         let flush = cx.update(|cx| {
-            let resumes = StudioWindows::dirty_jobs(cx).len();
-            if resumes > 0 {
-                eprintln!("vani: app: quitting with resume edits that were not fitted, in {resumes} Resume Studio(s)");
-            }
             let jobs = cx.try_global::<AppModels>()?.jobs.clone();
             jobs.update(cx, |jobs, cx| {
                 jobs.has_note_drafts().then(|| jobs.flush_note_drafts(HOST_QUIT_FLUSH_TIMEOUT, cx))
@@ -339,6 +359,11 @@ pub fn quit_with_host(bridge: Arc<Bridge>, cx: &mut App) {
             Some(flush) => flush.await.len(),
             None => 0,
         };
+        kept.await;
+        let resumes = cx.update(|cx| StudioWindows::dirty_jobs(cx).len());
+        if resumes > 0 {
+            eprintln!("vani: app: quitting with resume edits that could not be kept, in {resumes} Resume Studio(s)");
+        }
         if unsaved > 0 {
             eprintln!("vani: app: quitting with {unsaved} note(s) that could not be saved");
         }
@@ -348,14 +373,24 @@ pub fn quit_with_host(bridge: Arc<Bridge>, cx: &mut App) {
 }
 
 async fn may_quit(cx: &mut gpui_kit::AsyncApp) -> bool {
+    cx.update(|cx| StudioWindows::keep_all(JobsModel::QUIT_FLUSH_TIMEOUT, cx))
+        .await;
     if let Some(prompt) = cx.update(|cx| StudioWindows::quit_prompt(cx))
-        && !ask(&prompt.title, &prompt.message, &prompt.stay, &prompt.quit, cx).await
+        && !ask(
+            &prompt.title,
+            &prompt.message,
+            &prompt.stay,
+            &prompt.quit,
+            cx,
+        )
+        .await
     {
         return false;
     }
     let jobs = cx.update(|cx| cx.global::<AppModels>().jobs.clone());
     let flush = jobs.update(cx, |jobs, cx| {
-        jobs.has_note_drafts().then(|| jobs.flush_note_drafts(JobsModel::QUIT_FLUSH_TIMEOUT, cx))
+        jobs.has_note_drafts()
+            .then(|| jobs.flush_note_drafts(JobsModel::QUIT_FLUSH_TIMEOUT, cx))
     });
     let unsaved = match flush {
         Some(flush) => flush.await.len(),
@@ -364,14 +399,23 @@ async fn may_quit(cx: &mut gpui_kit::AsyncApp) -> bool {
     if unsaved == 0 {
         return true;
     }
-    let title =
-        if unsaved == 1 { "A note was not saved".to_owned() } else { format!("{unsaved} notes were not saved") };
+    let title = if unsaved == 1 {
+        "A note was not saved".to_owned()
+    } else {
+        format!("{unsaved} notes were not saved")
+    };
     let message = "Vani could not save what you typed in the Jobs notes. Quitting now loses it.";
     ask(&title, message, "Stay", "Quit and Discard", cx).await
 }
 
 /// Whether the owner chose `leave`. No answer, or no window to ask in, is `stay`.
-async fn ask(title: &str, message: &str, stay: &str, leave: &str, cx: &mut gpui_kit::AsyncApp) -> bool {
+async fn ask(
+    title: &str,
+    message: &str,
+    stay: &str,
+    leave: &str,
+    cx: &mut gpui_kit::AsyncApp,
+) -> bool {
     let (title, message) = (title.to_owned(), message.to_owned());
     let answers = [stay.to_owned(), leave.to_owned()];
     if cx.update(|cx| cx.active_window().is_none() && cx.windows().is_empty()) {
@@ -381,7 +425,9 @@ async fn ask(title: &str, message: &str, stay: &str, leave: &str, cx: &mut gpui_
         }
     }
     let asked = cx.update(|cx| {
-        let window = cx.active_window().or_else(|| cx.windows().first().copied())?;
+        let window = cx
+            .active_window()
+            .or_else(|| cx.windows().first().copied())?;
         window
             .update(cx, |_, window, cx| {
                 window.activate_window();
@@ -441,7 +487,11 @@ fn menus() -> Vec<Menu> {
         ]);
         vec![app, edit, window, help]
     } else {
-        vec![Menu::new("File").items([MenuItem::action("Quit", Quit)]), edit, help]
+        vec![
+            Menu::new("File").items([MenuItem::action("Quit", Quit)]),
+            edit,
+            help,
+        ]
     }
 }
 
@@ -496,12 +546,18 @@ fn on_active_window(cx: &mut App, f: impl FnOnce(&mut Window, &mut App) + 'stati
 
 /// Prompts for a save location and runs `vani support bundle --json --out <path>` in the background. The result ends
 /// when the bundle is written or the owner cancelled; `on_start` runs once a file was chosen.
-pub fn save_diagnostic_bundle(on_start: Option<Rc<dyn Fn(&mut App)>>, cx: &mut App) -> Completion<()> {
+pub fn save_diagnostic_bundle(
+    on_start: Option<Rc<dyn Fn(&mut App)>>,
+    cx: &mut App,
+) -> Completion<()> {
     let path = external::save_path("vani-support-bundle.json", cx);
     run_app(cx, async move |cx| {
         let Some(path) = path.await else { return };
         let app = cx.update(|cx| cx.global::<AppModels>().app.clone());
-        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
         let work = cx.update(|cx| {
             if let Some(on_start) = on_start {
                 on_start(cx);
@@ -521,7 +577,10 @@ pub fn save_diagnostic_bundle(on_start: Option<Rc<dyn Fn(&mut App)>>, cx: &mut A
                 let notice = if warnings.is_empty() {
                     format!("Saved redacted diagnostic bundle to {name} ({bytes} bytes).")
                 } else {
-                    format!("Saved diagnostic bundle to {name} ({bytes} bytes). {}", warnings.join(" "))
+                    format!(
+                        "Saved diagnostic bundle to {name} ({bytes} bytes). {}",
+                        warnings.join(" ")
+                    )
                 };
                 app.update(cx, |app, cx| app.set_notice(notice, cx));
                 external::reveal(&[path], cx);
@@ -555,7 +614,12 @@ const SIDEBAR_WIDTH: f32 = 180.;
 
 impl ContentView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let AppModels { app, pipeline, feedback, .. } = cx.global::<AppModels>().clone();
+        let AppModels {
+            app,
+            pipeline,
+            feedback,
+            ..
+        } = cx.global::<AppModels>().clone();
         vani_chrome::follow_system_appearance(window, cx);
         let subscriptions = vec![
             cx.observe_in(&app, window, |this, _, window, cx| this.sync(window, cx)),
@@ -620,10 +684,16 @@ impl ContentView {
     /// The sidebar mark for the Pipeline row: nothing while healthy or unread.
     fn pipeline_badge(&self, cx: &App) -> Option<(IconName, SemanticTone, &'static str)> {
         match self.pipeline.read(cx).health()? {
-            PipelineHealth::Problem => Some((IconName::CircleX, SemanticTone::Problem, "The pipeline needs attention")),
-            PipelineHealth::Warning => {
-                Some((IconName::TriangleAlert, SemanticTone::Warning, "The pipeline needs a look"))
-            }
+            PipelineHealth::Problem => Some((
+                IconName::CircleX,
+                SemanticTone::Problem,
+                "The pipeline needs attention",
+            )),
+            PipelineHealth::Warning => Some((
+                IconName::TriangleAlert,
+                SemanticTone::Warning,
+                "The pipeline needs a look",
+            )),
             PipelineHealth::Healthy => None,
         }
     }
@@ -669,19 +739,28 @@ impl ContentView {
             .flex_1()
             .min_w_0()
             .gap_1()
-            .child(Label::new(failure.message).id("store.error").selectable(true))
+            .child(
+                Label::new(failure.message)
+                    .id("store.error")
+                    .selectable(true),
+            )
             .child(
                 Label::new("Editing is paused so nothing overwrites your answers.")
                     .id("store.editingPaused")
                     .text_secondary(cx),
             )
             .children(details.map(|detail| {
-                Disclosure::new("store.errorDetails", "Details", self.store_details_open, move |_, _, cx| {
-                    this.update(cx, |this, cx| {
-                        this.store_details_open = !this.store_details_open;
-                        cx.notify();
-                    });
-                })
+                Disclosure::new(
+                    "store.errorDetails",
+                    "Details",
+                    self.store_details_open,
+                    move |_, _, cx| {
+                        this.update(cx, |this, cx| {
+                            this.store_details_open = !this.store_details_open;
+                            cx.notify();
+                        });
+                    },
+                )
                 .child(
                     Label::new(detail)
                         .id("store.errorDetails.text")
@@ -731,7 +810,11 @@ impl ContentView {
                 .bg(SemanticTone::Warning.surface_fill(cx))
                 .border_b_1()
                 .border_color(SemanticTone::Warning.border(cx))
-                .child(Icon::new(IconName::TriangleAlert).mt(px(2.)).text_color(SemanticTone::Warning.foreground(cx)))
+                .child(
+                    Icon::new(IconName::TriangleAlert)
+                        .mt(px(2.))
+                        .text_color(SemanticTone::Warning.foreground(cx)),
+                )
                 .child(words)
                 .children(buttons),
         )
@@ -763,15 +846,29 @@ impl Render for ContentView {
             .relative()
             .children(self.top(window, cx))
             .child(
-                h_flex().flex_1().min_h_0().w_full().items_stretch().child(self.sidebar(cx)).child(
-                    // Every pane fills the column from the top, so the layout does not jump when panes change.
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .min_h_0()
-                        .children(self.store_error_banner(cx))
-                        .child(div().id(pane_id).test_support().flex_1().min_h_0().w_full().child(self.pane.clone())),
-                ),
+                h_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .items_stretch()
+                    .child(self.sidebar(cx))
+                    .child(
+                        // Every pane fills the column from the top, so the layout does not jump when panes change.
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .min_h_0()
+                            .children(self.store_error_banner(cx))
+                            .child(
+                                div()
+                                    .id(pane_id)
+                                    .test_support()
+                                    .flex_1()
+                                    .min_h_0()
+                                    .w_full()
+                                    .child(self.pane.clone()),
+                            ),
+                    ),
             )
             .child(self.feedback.clone())
     }

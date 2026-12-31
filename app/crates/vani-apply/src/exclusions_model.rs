@@ -2,7 +2,9 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use gpui_kit::{App, Context, Entity};
-use vani_kit::exclusions::{ExclusionLists, ExclusionListsField, Exclusions, ExclusionsClient, ExclusionsEditor};
+use vani_kit::exclusions::{
+    ExclusionLists, ExclusionListsField, Exclusions, ExclusionsClient, ExclusionsEditor,
+};
 
 use crate::feedback_coordinator::FeedbackCoordinator;
 use crate::model_work::{Completion, Inbox, announce, blocking, run};
@@ -34,20 +36,31 @@ impl ExclusionsModel {
     ) -> Self {
         let current = Arc::new(Mutex::new(client(cx)));
         let said: Inbox<Said> = Inbox::default();
-        let (using, saved, announced, changed) = (Arc::clone(&current), said.clone(), said.clone(), said.clone());
+        let (using, saved, announced, changed) = (
+            Arc::clone(&current),
+            said.clone(),
+            said.clone(),
+            said.clone(),
+        );
         let editor = ExclusionsEditor::new(
             Arc::new(move || using.lock().unwrap_or_else(PoisonError::into_inner).clone()),
             Arc::new(move || saved.put(Said::Saved)),
-            Some(Arc::new(move |message| announced.put(Said::Announced(message.to_owned())))),
+            Some(Arc::new(move |message| {
+                announced.put(Said::Announced(message.to_owned()))
+            })),
         );
         editor.set_on_change(Some(Arc::new(move || changed.put(Said::Changed))));
         cx.spawn(async move |this, cx| {
             loop {
                 let told = match said.next().await {
                     Said::Changed => this.update(cx, |_, cx| cx.notify()),
-                    Said::Announced(message) => this.update(cx, |m, cx| announce(m.feedback.as_ref(), &message, cx)),
+                    Said::Announced(message) => {
+                        this.update(cx, |m, cx| announce(m.feedback.as_ref(), &message, cx))
+                    }
                     // Outside the model: what reloads Jobs may read it.
-                    Said::Saved => this.update(cx, |_, _| ()).map(|()| cx.update(|cx| on_saved(cx))),
+                    Said::Saved => this
+                        .update(cx, |_, _| ())
+                        .map(|()| cx.update(|cx| on_saved(cx))),
                 };
                 if told.is_err() {
                     return;
@@ -55,7 +68,12 @@ impl ExclusionsModel {
             }
         })
         .detach();
-        Self { editor, client, current, feedback }
+        Self {
+            editor,
+            client,
+            current,
+            feedback,
+        }
     }
 
     /// What Settings shows and edits.

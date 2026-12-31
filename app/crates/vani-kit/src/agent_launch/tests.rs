@@ -7,7 +7,12 @@ const EXE: &str = "/Applications/Vani Apply.app/Contents/MacOS/VaniApply";
 const SWITCH: &str = AgentLaunch::ARGUMENT;
 
 fn from(arguments: &[&str]) -> (AgentLaunch, Option<String>) {
-    AgentLaunch::from(&arguments.iter().map(|a| (*a).to_owned()).collect::<Vec<_>>())
+    AgentLaunch::from(
+        &arguments
+            .iter()
+            .map(|a| (*a).to_owned())
+            .collect::<Vec<_>>(),
+    )
 }
 
 fn read(rest: &[&str]) -> (AgentLaunch, Option<String>) {
@@ -18,7 +23,12 @@ fn read(rest: &[&str]) -> (AgentLaunch, Option<String>) {
 fn absent_registers_silently() {
     assert_eq!(read(&[]), (AgentLaunch::Register, None));
     // macOS adds its own launch arguments; they are not the switch.
-    let finder = ["-NSDocumentRevisionsDebugMode", "YES", "-ApplePersistenceIgnoreState", "YES"];
+    let finder = [
+        "-NSDocumentRevisionsDebugMode",
+        "YES",
+        "-ApplePersistenceIgnoreState",
+        "YES",
+    ];
     assert_eq!(read(&finder), (AgentLaunch::Register, None));
     assert_eq!(from(&[]), (AgentLaunch::Register, None));
 }
@@ -39,7 +49,9 @@ fn falsy_registers_silently() {
 
 #[test]
 fn empty_or_garbage_registers_and_says_why() {
-    for v in ["", " ", "maybe", "YESS", "2", "on", "y", "\0", "YES\nNO", "YES\n"] {
+    for v in [
+        "", " ", "maybe", "YESS", "2", "on", "y", "\0", "YES\nNO", "YES\n",
+    ] {
         let (mode, problem) = read(&[SWITCH, v]);
         assert_eq!(mode, AgentLaunch::Register, "{v:?}");
         assert!(problem.is_some(), "{v:?}");
@@ -48,26 +60,48 @@ fn empty_or_garbage_registers_and_says_why() {
 
 #[test]
 fn a_missing_value_registers_and_says_why() {
-    let problem = "-VaniApplyNoAgent has no value; give YES to leave the login agent alone. Registering it.";
-    assert_eq!(read(&[SWITCH]), (AgentLaunch::Register, Some(problem.to_owned())));
+    let problem =
+        "-VaniApplyNoAgent has no value; give YES to leave the login agent alone. Registering it.";
+    assert_eq!(
+        read(&[SWITCH]),
+        (AgentLaunch::Register, Some(problem.to_owned()))
+    );
     // The next token is another flag, not a value.
     let flag = [SWITCH, "-NSDocumentRevisionsDebugMode", "YES"];
-    assert_eq!(read(&flag), (AgentLaunch::Register, Some(problem.to_owned())));
+    assert_eq!(
+        read(&flag),
+        (AgentLaunch::Register, Some(problem.to_owned()))
+    );
 }
 
 #[test]
 fn the_last_occurrence_wins() {
-    assert_eq!(read(&[SWITCH, "NO", SWITCH, "YES"]).0, AgentLaunch::LeaveAlone);
-    assert_eq!(read(&[SWITCH, "YES", SWITCH, "NO"]).0, AgentLaunch::Register);
+    assert_eq!(
+        read(&[SWITCH, "NO", SWITCH, "YES"]).0,
+        AgentLaunch::LeaveAlone
+    );
+    assert_eq!(
+        read(&[SWITCH, "YES", SWITCH, "NO"]).0,
+        AgentLaunch::Register
+    );
     assert_eq!(read(&[SWITCH, "YES", SWITCH]).0, AgentLaunch::Register);
 }
 
 #[test]
 fn near_misses_register_and_say_why() {
-    for a in ["-VaniApplyNoAgent=YES", "-vaniapplynoagent", "-VANIAPPLYNOAGENT"] {
+    for a in [
+        "-VaniApplyNoAgent=YES",
+        "-vaniapplynoagent",
+        "-VANIAPPLYNOAGENT",
+    ] {
         let (mode, problem) = read(&[a, "YES"]);
         assert_eq!(mode, AgentLaunch::Register, "{a}");
-        assert_eq!(problem, Some(format!("\"{a}\" is not -VaniApplyNoAgent YES. Registering the login agent.")));
+        assert_eq!(
+            problem,
+            Some(format!(
+                "\"{a}\" is not -VaniApplyNoAgent YES. Registering the login agent."
+            ))
+        );
     }
     // Argument 0 is the executable, never the switch.
     assert_eq!(from(&[SWITCH, "YES"]), (AgentLaunch::Register, None));

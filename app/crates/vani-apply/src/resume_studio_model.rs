@@ -10,6 +10,7 @@ use vani_kit::demo_mode;
 use vani_kit::jobs::Job;
 use vani_kit::resume_binding::{self, ResumeBoundCenter};
 use vani_kit::resume_card::ResumeSummary;
+use vani_kit::resume_draft_store::ResumeDraftStore;
 use vani_kit::resume_store::ResumeStore;
 use vani_kit::resume_studio::{
     ResumeDryRun, ResumeFailure, ResumeOutcome, ResumeSaved, ResumeStudioClient, ResumeUsed,
@@ -58,6 +59,7 @@ pub struct ResumeStudioModel {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+#[allow(clippy::large_enum_variant)]
 pub enum ResumeStudioModelPhase {
     Idle,
     /// Asking vani what a build would cost (`build --dry-run`). Spends nothing.
@@ -179,6 +181,13 @@ impl ResumeStudioModel {
         &self.phase
     }
 
+    /// Where the Studio windows keep edits that are not fitted yet: beside the answer bank. A demo keeps none, so
+    /// that each run starts alike.
+    pub fn drafts(&self, cx: &App) -> Option<ResumeDraftStore> {
+        let bank = (self.bank_store)(cx).filter(|_| demo_mode::root().is_none())?;
+        Some(ResumeDraftStore::beside(&bank.directory))
+    }
+
     pub fn known_pdf(&self) -> &BTreeMap<String, ResumeStudioModelKnownPDF> {
         &self.known_pdf
     }
@@ -204,7 +213,11 @@ impl ResumeStudioModel {
         use ResumeStudioModelPhase::*;
         self.external_ops > 0
             || match self.phase {
-                Estimating { .. } | Confirming { .. } | Building { .. } | Revalidating { .. } | Using { .. } => true,
+                Estimating { .. }
+                | Confirming { .. }
+                | Building { .. }
+                | Revalidating { .. }
+                | Using { .. } => true,
                 Idle | Built { .. } | Used { .. } | Failed { .. } => false,
             }
     }
@@ -230,11 +243,18 @@ impl ResumeStudioModel {
     }
 
     /// The Studio saved a version (a fitted edit): remember its PDF and let the Jobs tab re-show the posting.
-    pub fn note_saved(&mut self, key: &str, saved: &ResumeSaved, cx: &mut Context<Self>) -> Completion<()> {
+    pub fn note_saved(
+        &mut self,
+        key: &str,
+        saved: &ResumeSaved,
+        cx: &mut Context<Self>,
+    ) -> Completion<()> {
         self.remember(key, saved);
         cx.notify();
         let (changed, key) = (Rc::clone(&self.on_change), key.to_owned());
-        run(cx, async move |_, cx| cx.update(|cx| changed(&key, cx)).await)
+        run(cx, async move |_, cx| {
+            cx.update(|cx| changed(&key, cx)).await
+        })
     }
 
     /// The estimate is in and the confirmation is open.
@@ -247,7 +267,8 @@ impl ResumeStudioModel {
 
     /// The confirmation the Jobs window's sheet shows: not one a Studio window shows itself.
     pub fn confirming_in_jobs(&self) -> bool {
-        self.confirming().is_some() && self.confirmation_host == ResumeStudioModelConfirmationHost::Jobs
+        self.confirming().is_some()
+            && self.confirmation_host == ResumeStudioModelConfirmationHost::Jobs
     }
 
     /// The confirmation for `key` that a Studio window shows (its Redraft sheet).
@@ -258,7 +279,8 @@ impl ResumeStudioModel {
 
     /// Why nothing can start for `job` right now, or `None` when it can.
     pub fn blocked_reason(&self, _job: &Job) -> Option<&'static str> {
-        self.is_busy().then_some("Another resume step is running. Wait for it to finish, or cancel it.")
+        self.is_busy()
+            .then_some("Another resume step is running. Wait for it to finish, or cancel it.")
     }
 
     // MARK: Build
@@ -273,17 +295,25 @@ impl ResumeStudioModel {
         host: ResumeStudioModelConfirmationHost,
         cx: &mut Context<Self>,
     ) {
-        let Some(client) = self.client.clone() else { return };
+        let Some(client) = self.client.clone() else {
+            return;
+        };
         if self.blocked_reason(job).is_some() {
             return;
         }
         self.active_redraft = redraft.clone();
         self.confirmation_host = host;
         let key = job.key.clone();
-        let (flag, generation) = self.begin(ResumeStudioModelPhase::Estimating { key: key.clone() }, Op::Estimate, cx);
+        let (flag, generation) = self.begin(
+            ResumeStudioModelPhase::Estimating { key: key.clone() },
+            Op::Estimate,
+            cx,
+        );
         let c = client(cx);
         let asked = key.clone();
-        let work = blocking(cx, move || c.estimate(&asked, redraft.as_ref(), Some(&flag)));
+        let work = blocking(cx, move || {
+            c.estimate(&asked, redraft.as_ref(), Some(&flag))
+        });
         run(cx, async move |this, cx| {
             let result = work.await;
             let _ = this.update(cx, |m, cx| {
@@ -292,7 +322,9 @@ impl ResumeStudioModel {
                 }
                 let next = match result {
                     ResumeOutcome::Success(dry) => ResumeStudioModelPhase::Confirming { key, dry },
-                    ResumeOutcome::Failure(failure) => ResumeStudioModelPhase::Failed { key, failure },
+                    ResumeOutcome::Failure(failure) => {
+                        ResumeStudioModelPhase::Failed { key, failure }
+                    }
                     ResumeOutcome::Cancelled => ResumeStudioModelPhase::Idle,
                 };
                 m.set_phase(next, cx);
@@ -302,7 +334,9 @@ impl ResumeStudioModel {
 
     /// The owner confirmed the cost: ask Opus. This is what spends. Refused while Opus cannot run or the cap is spent.
     pub fn confirm(&mut self, cx: &mut Context<Self>) {
-        let Some((key, dry)) = self.confirming() else { return };
+        let Some((key, dry)) = self.confirming() else {
+            return;
+        };
         if words::confirmation(dry, self.active_redraft.as_ref()).can_confirm {
             self.build(key.to_owned(), false, cx);
         }
@@ -312,20 +346,30 @@ impl ResumeStudioModel {
     /// Offered only on a confirmation that says Opus cannot run, and never taken for the paid path. Never for
     /// a redraft: the base selection is not a redraft and would not keep what was kept.
     pub fn confirm_base(&mut self, cx: &mut Context<Self>) {
-        let Some((key, dry)) = self.confirming() else { return };
+        let Some((key, dry)) = self.confirming() else {
+            return;
+        };
         if !dry.opus_usable && self.active_redraft.is_none() && dry.from.is_none() {
             self.build(key.to_owned(), true, cx);
         }
     }
 
     fn build(&mut self, key: String, allow_base: bool, cx: &mut Context<Self>) {
-        let Some(client) = self.client.clone() else { return };
+        let Some(client) = self.client.clone() else {
+            return;
+        };
         let redraft = self.active_redraft.clone();
-        let phase = ResumeStudioModelPhase::Building { key: key.clone(), allow_base, cancelling: false };
+        let phase = ResumeStudioModelPhase::Building {
+            key: key.clone(),
+            allow_base,
+            cancelling: false,
+        };
         let (flag, generation) = self.begin(phase, Op::Estimate, cx);
         let c = client(cx);
         let asked = key.clone();
-        let work = blocking(cx, move || c.build(&asked, allow_base, redraft.as_ref(), Some(&flag)));
+        let work = blocking(cx, move || {
+            c.build(&asked, allow_base, redraft.as_ref(), Some(&flag))
+        });
         self.finish_save(key, generation, work, cx);
     }
 
@@ -346,10 +390,22 @@ impl ResumeStudioModel {
                 match result {
                     ResumeOutcome::Success(saved) => {
                         m.remember(&key, &saved);
-                        m.set_phase(ResumeStudioModelPhase::Built { key: key.clone(), saved }, cx);
+                        m.set_phase(
+                            ResumeStudioModelPhase::Built {
+                                key: key.clone(),
+                                saved,
+                            },
+                            cx,
+                        );
                     }
                     ResumeOutcome::Failure(failure) => {
-                        m.set_phase(ResumeStudioModelPhase::Failed { key: key.clone(), failure }, cx);
+                        m.set_phase(
+                            ResumeStudioModelPhase::Failed {
+                                key: key.clone(),
+                                failure,
+                            },
+                            cx,
+                        );
                         return None;
                     }
                     // A version saved a moment before the stop is kept (vani writes it on a context a stop does
@@ -368,12 +424,18 @@ impl ResumeStudioModel {
 
     /// Drop what went stale from version `version` and rebuild it with fit. No model, so nothing is spent.
     pub fn revalidate(&mut self, job: &Job, version: i64, cx: &mut Context<Self>) {
-        let Some(client) = self.client.clone() else { return };
+        let Some(client) = self.client.clone() else {
+            return;
+        };
         if self.blocked_reason(job).is_some() {
             return;
         }
         let key = job.key.clone();
-        let phase = ResumeStudioModelPhase::Revalidating { key: key.clone(), version, cancelling: false };
+        let phase = ResumeStudioModelPhase::Revalidating {
+            key: key.clone(),
+            version,
+            cancelling: false,
+        };
         let (flag, generation) = self.begin(phase, Op::Revalidate(version), cx);
         let c = client(cx);
         let asked = key.clone();
@@ -386,12 +448,17 @@ impl ResumeStudioModel {
     /// "Use for this job": `use KEY vN` checks the version afresh (a stale or unchecked one is refused), then
     /// its PDF is read, checked and saved for the browsers under the job's posting and application addresses.
     pub fn r#use(&mut self, job: &Job, version: i64, cx: &mut Context<Self>) {
-        let Some(client) = self.client.clone() else { return };
+        let Some(client) = self.client.clone() else {
+            return;
+        };
         if self.blocked_reason(job).is_some() {
             return;
         }
         let key = job.key.clone();
-        let phase = ResumeStudioModelPhase::Using { key: key.clone(), version };
+        let phase = ResumeStudioModelPhase::Using {
+            key: key.clone(),
+            version,
+        };
         let (flag, generation) = self.begin(phase, Op::Use(version), cx);
         let (c, bank) = (client(cx), (self.bank_store)(cx));
         let targets = resume_binding::targets(job.url.as_deref(), job.apply_url.as_deref());
@@ -403,7 +470,8 @@ impl ResumeStudioModel {
                 ResumeOutcome::Success(used) => used,
             };
             let Some(bank) = bank else {
-                let why = "the answer bank is not open in this window, so there is nowhere to save it";
+                let why =
+                    "the answer bank is not open in this window, so there is nowhere to save it";
                 return UseResult::Failed(bind_failure(&used, why));
             };
             let center = ResumeBoundCenter::default_center();
@@ -421,16 +489,32 @@ impl ResumeStudioModel {
                 let changed = match result {
                     UseResult::Bound(used, note) => {
                         let version = used.version;
-                        let known =
-                            ResumeStudioModelKnownPDF { version, path: used.pdf_path, sha256: Some(used.pdf_sha256) };
+                        let known = ResumeStudioModelKnownPDF {
+                            version,
+                            path: used.pdf_path,
+                            sha256: Some(used.pdf_sha256),
+                        };
                         m.known_pdf.insert(key.clone(), known);
-                        m.set_phase(ResumeStudioModelPhase::Used { key: key.clone(), version, note }, cx);
+                        m.set_phase(
+                            ResumeStudioModelPhase::Used {
+                                key: key.clone(),
+                                version,
+                                note,
+                            },
+                            cx,
+                        );
                         true
                     }
                     UseResult::Failed(failure) => {
                         // `use` may have marked the version used in vani before the browsers' copy failed.
                         let marked = failure.code == "bind";
-                        m.set_phase(ResumeStudioModelPhase::Failed { key: key.clone(), failure }, cx);
+                        m.set_phase(
+                            ResumeStudioModelPhase::Failed {
+                                key: key.clone(),
+                                failure,
+                            },
+                            cx,
+                        );
                         marked
                     }
                     UseResult::Cancelled => {
@@ -460,13 +544,29 @@ impl ResumeStudioModel {
                 self.generation += 1;
                 self.set_phase(ResumeStudioModelPhase::Idle, cx);
             }
-            ResumeStudioModelPhase::Building { key, allow_base, .. } => {
+            ResumeStudioModelPhase::Building {
+                key, allow_base, ..
+            } => {
                 self.stop();
-                self.set_phase(ResumeStudioModelPhase::Building { key, allow_base, cancelling: true }, cx);
+                self.set_phase(
+                    ResumeStudioModelPhase::Building {
+                        key,
+                        allow_base,
+                        cancelling: true,
+                    },
+                    cx,
+                );
             }
             ResumeStudioModelPhase::Revalidating { key, version, .. } => {
                 self.stop();
-                self.set_phase(ResumeStudioModelPhase::Revalidating { key, version, cancelling: true }, cx);
+                self.set_phase(
+                    ResumeStudioModelPhase::Revalidating {
+                        key,
+                        version,
+                        cancelling: true,
+                    },
+                    cx,
+                );
             }
             _ => {}
         }
@@ -490,12 +590,21 @@ impl ResumeStudioModel {
 
     /// Try the same step again. A build goes back through the cost confirmation, never straight to a spend.
     pub fn retry(&mut self, cx: &mut Context<Self>) {
-        let ResumeStudioModelPhase::Failed { key, .. } = &self.phase else { return };
+        let ResumeStudioModelPhase::Failed { key, .. } = &self.phase else {
+            return;
+        };
         let Some(op) = self.last_op else { return };
-        let Some(job) = (self.candidate)(key, cx) else { return };
+        let Some(job) = (self.candidate)(key, cx) else {
+            return;
+        };
         self.set_phase(ResumeStudioModelPhase::Idle, cx);
         match op {
-            Op::Estimate => self.start(&job, self.active_redraft.clone(), self.confirmation_host, cx),
+            Op::Estimate => self.start(
+                &job,
+                self.active_redraft.clone(),
+                self.confirmation_host,
+                cx,
+            ),
             Op::Use(version) => self.r#use(&job, version, cx),
             Op::Revalidate(version) => self.revalidate(&job, version, cx),
         }
@@ -547,7 +656,10 @@ impl ResumeStudioModel {
             known: self.known_pdf.get(&job.key).cloned(),
             current,
             used_is_current: current > 0 && summary.is_some_and(|s| s.used == current),
-            urls: [job.url.clone(), job.apply_url.clone()].into_iter().flatten().collect(),
+            urls: [job.url.clone(), job.apply_url.clone()]
+                .into_iter()
+                .flatten()
+                .collect(),
             name: words::resume_file_name(&job.company),
             key: job.key.clone(),
         };
@@ -558,9 +670,18 @@ impl ResumeStudioModel {
     // MARK: Internals
 
     fn remember(&mut self, key: &str, saved: &ResumeSaved) {
-        let Some(path) = saved.pdf_path.clone().filter(|_| saved.version.has_pdf()) else { return };
+        let Some(path) = saved.pdf_path.clone().filter(|_| saved.version.has_pdf()) else {
+            return;
+        };
         let (version, sha256) = (saved.version.version, saved.version.pdf_sha256.clone());
-        self.known_pdf.insert(key.to_owned(), ResumeStudioModelKnownPDF { version, path, sha256 });
+        self.known_pdf.insert(
+            key.to_owned(),
+            ResumeStudioModelKnownPDF {
+                version,
+                path,
+                sha256,
+            },
+        );
     }
 
     fn set_phase(&mut self, phase: ResumeStudioModelPhase, cx: &mut Context<Self>) {
@@ -574,7 +695,12 @@ impl ResumeStudioModel {
         }
     }
 
-    fn begin(&mut self, next: ResumeStudioModelPhase, op: Op, cx: &mut Context<Self>) -> (Arc<CancelFlag>, u64) {
+    fn begin(
+        &mut self,
+        next: ResumeStudioModelPhase,
+        op: Op,
+        cx: &mut Context<Self>,
+    ) -> (Arc<CancelFlag>, u64) {
         self.generation += 1;
         let flag = Arc::new(CancelFlag::new());
         self.flag = Some(Arc::clone(&flag));
@@ -585,7 +711,10 @@ impl ResumeStudioModel {
 }
 
 fn resumes(bank: &BankStore) -> ResumeStore {
-    ResumeStore::new(bank.directory.join("resumes"), ResumeStore::DEFAULT_LOCK_WAIT)
+    ResumeStore::new(
+        bank.directory.join("resumes"),
+        ResumeStore::DEFAULT_LOCK_WAIT,
+    )
 }
 
 fn bind_failure(used: &ResumeUsed, why: &str) -> ResumeFailure {
@@ -615,8 +744,12 @@ impl Preview {
             match client.show(&self.key, Some(self.current), false, None) {
                 ResumeOutcome::Success(shown) => {
                     let version = shown.versions.iter().find(|v| v.version == self.current);
-                    let sha = version.and_then(|v| v.pdf_sha256.as_deref()).filter(|s| !s.is_empty());
-                    if let (Some(path), Some(sha)) = (version.and_then(|v| v.pdf_path.as_deref()), sha) {
+                    let sha = version
+                        .and_then(|v| v.pdf_sha256.as_deref())
+                        .filter(|s| !s.is_empty());
+                    if let (Some(path), Some(sha)) =
+                        (version.and_then(|v| v.pdf_path.as_deref()), sha)
+                    {
                         return self.open(path, sha);
                     }
                     if version.is_some() && shown.versions_error.is_none() {
@@ -625,7 +758,9 @@ impl Preview {
                     }
                     asked = Some("Vani did not name this version's PDF".to_owned());
                 }
-                ResumeOutcome::Failure(f) => asked = Some(words::failure(&f, None).map_or(f.message, |t| t.message)),
+                ResumeOutcome::Failure(f) => {
+                    asked = Some(words::failure(&f, None).map_or(f.message, |t| t.message))
+                }
                 ResumeOutcome::Cancelled => asked = Some("the request was stopped".to_owned()),
             }
         }
@@ -643,12 +778,17 @@ impl Preview {
         let resumes = resumes(bank);
         let listed = resumes.catalog().map_err(|e| preview_error(&e))?;
         let hit = ResumeStore::match_urls(&self.urls, &listed);
-        let got = hit.map(|hit| resumes.get(&hit.key)).transpose().map_err(|e| preview_error(&e))?.flatten();
+        let got = hit
+            .map(|hit| resumes.get(&hit.key))
+            .transpose()
+            .map_err(|e| preview_error(&e))?
+            .flatten();
         let Some((entry, data)) = got else {
             let none = "The browsers have no saved copy of this version. Use it again to save one.";
             return Err(ResumePreviewError::new(none));
         };
-        ResumeStore::preview_copy(&entry.name, &data, None, demo_mode::root()).map_err(|e| preview_error(&e))
+        ResumeStore::preview_copy(&entry.name, &data, None, demo_mode::root())
+            .map_err(|e| preview_error(&e))
     }
 
     fn open(&self, path: &str, sha256: &str) -> Result<PathBuf, ResumePreviewError> {
@@ -659,7 +799,9 @@ impl Preview {
 }
 
 fn preview_error(e: &(dyn std::error::Error + 'static)) -> ResumePreviewError {
-    ResumePreviewError { message: user_facing_error::map(e, user_facing_error::DEFAULT_FALLBACK).message }
+    ResumePreviewError {
+        message: user_facing_error::map(e, user_facing_error::DEFAULT_FALLBACK).message,
+    }
 }
 
 /// Why a PDF could not be opened in Preview.
@@ -670,7 +812,9 @@ pub struct ResumePreviewError {
 
 impl ResumePreviewError {
     fn new(message: &str) -> Self {
-        Self { message: message.to_owned() }
+        Self {
+            message: message.to_owned(),
+        }
     }
 }
 

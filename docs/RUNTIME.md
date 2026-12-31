@@ -586,11 +586,35 @@ answer is saved on Submit into that answer (`FieldInfo.answerOf`): the page's wo
 labels, so the next Fill answers that wording without a review. The Mac app passes no Anthropic
 key or account launcher to a review that names Claude Code or Antigravity.
 
+## Contacts from Jarvis (`VANI_JARVIS_*`)
+
+`vani` reads contact values from `jarvis serve` (`internal/jarvisio`). It uses these variables, each an
+absolute path:
+
+- `VANI_JARVIS_SOCKET`: the Unix socket of a running `jarvis serve --listen`. Calls close together
+  share one connection per process. It is closed after half a second without a call, because jarvis serves one
+  controller at a time. While another controller holds jarvis, a call tries again for about a second.
+- `VANI_JARVIS_BINARY` and `VANI_JARVIS_ROOT`: used when the socket is unset, nothing answers there, or it stays busy;
+  `vani` then starts one `jarvis serve` per call. With the socket set, both may be left out.
+- `VANI_JARVIS_BANK`: the bank executable. When it is unset, `<root>/build/jarvis-bank` is passed if it exists, else none.
+
+Both ways share one time limit per call. A request to type a value into a page is never sent twice.
+
+The desktop apps (Rust and Swift) read the same four variables. When none is set they read `jarvis.json` in the
+app's store folder, with the string fields `socket`, `binary`, `root` and `bank`: either an absolute `socket`, or
+`binary` and `root`, or all three. They pass what they found to every `vani` that needs the contacts or sends a
+prompt. A setting that is present but unusable (a relative path, a binary that moved, one of `binary` and `root`
+without the other) stops those runs instead of counting as "no Jarvis". Whether the socket answers is checked by
+`vani` on each call, not by the apps.
+
 ## Fill reports (`vani autofill issues`)
 
 Every Fill, page step (Next, Enter, route change), Submit, Review, Apply, correction (you changed
 what Fill wrote), undo, Fill frame that did not answer, and save (Submit, Next, Save answers) that stored
-one or more of your own answers sends one report. The save's report (trigger `capture`) holds one
+one or more of your own answers sends one report. For about 4 s after a Fill the page is watched for
+fields it wipes or reveals late; when there were any, a second report (trigger `reconcile`, same attempt
+id) says which were put back (`wiped_recovered`), lost (`wiped_lost`) or filled late (`late_filled`), and
+why a late field was not filled. The save's report (trigger `capture`) holds one
 "learned" row per answer newly saved or changed (labels and ids only, never the answer; none for a
 secret, a self-ID field you keep out of the bank, a draft or a provider's value). The extension builds it
 (`extension/src/fillreport.ts`), checks it against the contract (`extension/src/fillreportwire.ts`),
@@ -602,7 +626,9 @@ the privacy terms are in `extension/README.md` ("Fill reports").
 
 `vani autofill issues [--host H] [--portal P] [--timing] [--all] [--limit N] [--json]` groups the reports by
 portal, then host, then issue (trigger, reason, kind, widget, label, name, automation id). Each issue
-carries counts, first and last seen, and the release it was last seen on. A row is "possibly fixed"
+carries counts, first and last seen, and the release it was last seen on. Rows of fields that ended up filled
+(`filled`, `has_value`, `late_filled`, `wiped_recovered`) are not issues; `--inventory` and `--attempt`
+still list them, and `wiped_lost` is an issue. A row is "possibly fixed"
 when its host has a later release's report of the same trigger without it.
 
 A no_match, not_run or manual issue is "answered since <time>" when a later `capture` report on the same
@@ -1215,6 +1241,14 @@ Everything that spends, needs a key or may have to be killed is still a child `v
 binding. If the app's settings name another vani, that one is started and used instead. If the engine fails, the
 window stays open with everything typed in it and starts a child `vani jobs serve`; stderr says so, and the exit code is
 70 once the window is closed (on macOS the window's own exit code stays).
+
+Edits in a Resume Studio that are not fitted yet are written to `<store>/resume-drafts/<sha256(key)>.json` (0600, one
+per job, replaced atomically, at most 1 MiB) after every change, typing included, so a crash, a kill or a quit does not
+lose them: the job's next Studio window starts from them, over the version they were made from (or the current one, when that
+cannot be shown). The file goes when the
+edits are fitted or discarded. It holds bullet ids and the words typed over an entry, not the page's header. One that
+cannot be read is set aside as `.unreadable.json` and the window says so. Quitting asks only about edits that could not
+be written. The Swift app does not read or write these.
 
 It uses the app's own settings and store (`VANI_APPLY_STORE_DIR` moves the store) and the same config and state pair as
 every command. The binary `vani-apply` is the same window without a host, for Windows and for development.

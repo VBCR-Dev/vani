@@ -9,6 +9,17 @@ were ported with notice. Source files do not carry an upstream copyright header.
 
 ### Added
 
+- **Jarvis over a Unix socket** (2026-12-31). `VANI_JARVIS_SOCKET`, or `socket` in `jarvis.json`, names a running
+  `jarvis serve --listen`; without an answer there, `vani` still starts one per call. docs/RUNTIME.md "Contacts from Jarvis".
+- **Resume Studio edits are kept on disk as they are made** (2026-12-31, the Rust app). They come back after a crash or
+  a quit; a draft file that could not be read is left where it is.
+- **Diagnostic captures cover embedded frames, and `vani support import-fixture`** (2026-12-31). A capture says which
+  frames it left out, saved logins are redacted from every frame, and the import never overwrites labels made by hand.
+- **Post-fill reconciliation** (2026-12-31). After a Fill, the extension restores wiped fields and fills late ones in at
+  most three waves, stops on Undo, Submit or a new Fill, and sends one `reconcile` report. The popup can export fill reports.
+- **Fill & Continue is coordinated in the background worker** (2026-12-31), across frames and worker restarts. A step
+  that is stuck reports its validation error or CAPTCHA.
+
 - **Claude Opus 5.6 and Sonnet 5.6** (2026-12-24, the owner's request). They are the Claude presets for
   `llm.model` and `llm.triage_model`; the 5.5 models stay on the list. The pinned Manvi predates them, so
   the presets carry their limits and effort levels, which vani declares to it, and their prices, so Sonnet

@@ -18,12 +18,14 @@ use gpui_kit::component::label::Label;
 use gpui_kit::component::searchable_list::SearchableListItem;
 use gpui_kit::component::select::{Select, SelectState};
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Icon, IndexPath, Sizable as _, StyledExt as _, h_flex, v_flex,
+    ActiveTheme as _, Disableable as _, Icon, IndexPath, Sizable as _, StyledExt as _, h_flex,
+    v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Global, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, actions, div, px,
+    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Global,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
+    Subscription, Window, actions, div, px,
 };
 use time::OffsetDateTime;
 use vani_kit::demo_mode::{self, DemoMode};
@@ -39,7 +41,9 @@ use crate::AppModels;
 use crate::accessibility_controls::{AccessibleSpinner, heading};
 use crate::feedback_coordinator::InlineErrorBanner;
 use crate::model_work::{blocking, mapped, run};
-use crate::responsive_layout::{AdaptiveMetricGrid, AdaptiveModalSheet, Sheet, SheetSize, wrap_layout};
+use crate::responsive_layout::{
+    AdaptiveMetricGrid, AdaptiveModalSheet, Sheet, SheetSize, wrap_layout,
+};
 use crate::vani_apply_app::Pane;
 use crate::vani_chrome::{Chrome as _, SemanticTone, TextStyles as _};
 use crate::window_key_monitor::bind_key;
@@ -60,11 +64,20 @@ enum Step {
 }
 
 impl Step {
-    const ALL: [Self; 4] = [Self::Watchlist, Self::TargetSummary, Self::ModelSettings, Self::VerifyFetch];
+    const ALL: [Self; 4] = [
+        Self::Watchlist,
+        Self::TargetSummary,
+        Self::ModelSettings,
+        Self::VerifyFetch,
+    ];
 
     /// The step of this number, or the first when there is none.
     fn at(index: i64) -> Self {
-        usize::try_from(index).ok().and_then(|i| Self::ALL.get(i)).copied().unwrap_or(Self::Watchlist)
+        usize::try_from(index)
+            .ok()
+            .and_then(|i| Self::ALL.get(i))
+            .copied()
+            .unwrap_or(Self::Watchlist)
     }
 
     fn title(self) -> &'static str {
@@ -151,14 +164,20 @@ impl OnboardingWizardSheet {
         Self::with_key_store(Arc::new(KeychainModelKeyStore::new()), window, cx)
     }
 
-    fn with_key_store(key_store: Arc<dyn ModelKeyStore>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn with_key_store(
+        key_store: Arc<dyn ModelKeyStore>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         if !cx.has_global::<KeysBound>() {
             cx.set_global(KeysBound);
             bind_key("enter", TakePrimaryAction, Some(KEY_CONTEXT), cx);
         }
         let models = cx.global::<AppModels>().clone();
-        let token = cx.new(|cx| InputState::new(window, cx).placeholder("Board token (e.g. stripe)"));
-        let company = cx.new(|cx| InputState::new(window, cx).placeholder("Company name (optional)"));
+        let token =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Board token (e.g. stripe)"));
+        let company =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Company name (optional)"));
         let summary = cx.new(|cx| TextareaState::new(window, cx));
         let identifying_words = cx.new(|cx| TextareaState::new(window, cx));
         let on_board_field = |this: &mut Self,
@@ -172,13 +191,16 @@ impl OnboardingWizardSheet {
                 _ => {}
             }
         };
-        let on_text = |_: &mut Self, _: Entity<TextareaState>, event: &InputEvent, cx: &mut Context<Self>| {
-            if matches!(event, InputEvent::Change) {
-                cx.notify();
-            }
-        };
+        let on_text =
+            |_: &mut Self, _: Entity<TextareaState>, event: &InputEvent, cx: &mut Context<Self>| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            };
         let subscriptions = vec![
-            cx.observe_in(&models.app, window, |this, _, window, cx| this.follow_step(window, cx)),
+            cx.observe_in(&models.app, window, |this, _, window, cx| {
+                this.follow_step(window, cx)
+            }),
             cx.observe(&models.pipeline, |_, _, cx| cx.notify()),
             cx.subscribe_in(&token, window, on_board_field),
             cx.subscribe_in(&company, window, on_board_field),
@@ -196,7 +218,9 @@ impl OnboardingWizardSheet {
             boards_loads: 0,
             boards_loading: false,
             board_busy: false,
-            ats: cx.new(|cx| SelectState::new(ATS_PLATFORMS.to_vec(), Some(IndexPath::new(0)), window, cx)),
+            ats: cx.new(|cx| {
+                SelectState::new(ATS_PLATFORMS.to_vec(), Some(IndexPath::new(0)), window, cx)
+            }),
             token,
             company,
             saved_summary: None,
@@ -225,7 +249,9 @@ impl OnboardingWizardSheet {
     fn go(&mut self, step: Step, cx: &mut Context<Self>) {
         self.problem = None;
         self.notice = None;
-        self.models.app.update(cx, |app, cx| app.set_onboarding_step(step as i64, cx));
+        self.models
+            .app
+            .update(cx, |app, cx| app.set_onboarding_step(step as i64, cx));
         cx.notify();
     }
 
@@ -237,7 +263,12 @@ impl OnboardingWizardSheet {
             return;
         }
         self.step = step;
-        let said = format!("Step {} of {}: {}", step as usize + 1, Step::ALL.len(), step.title());
+        let said = format!(
+            "Step {} of {}: {}",
+            step as usize + 1,
+            Step::ALL.len(),
+            step.title()
+        );
         self.announce(&said, cx);
         self.focus.focus(window, cx);
         if step == Step::ModelSettings {
@@ -259,16 +290,24 @@ impl OnboardingWizardSheet {
 
     fn finish(&mut self, cx: &mut Context<Self>) {
         self.models.jobs.update(cx, |jobs, cx| jobs.reload(cx));
-        drop(self.models.pipeline.update(cx, |pipeline, cx| pipeline.refresh(true, cx)));
+        drop(
+            self.models
+                .pipeline
+                .update(cx, |pipeline, cx| pipeline.refresh(true, cx)),
+        );
         self.close(cx);
     }
 
     fn close(&mut self, cx: &mut Context<Self>) {
-        self.models.app.update(cx, |app, cx| app.close_onboarding_wizard(cx));
+        self.models
+            .app
+            .update(cx, |app, cx| app.close_onboarding_wizard(cx));
     }
 
     fn announce(&self, message: &str, cx: &mut App) {
-        self.models.feedback.update(cx, |f, cx| f.announce_status(message, cx));
+        self.models
+            .feedback
+            .update(cx, |f, cx| f.announce_status(message, cx));
     }
 
     fn succeed(&mut self, message: &'static str, cx: &mut Context<Self>) {
@@ -282,7 +321,11 @@ impl OnboardingWizardSheet {
     }
 
     fn refresh_pipeline(&self, cx: &mut Context<Self>) {
-        drop(self.models.pipeline.update(cx, |pipeline, cx| pipeline.refresh(false, cx)));
+        drop(
+            self.models
+                .pipeline
+                .update(cx, |pipeline, cx| pipeline.refresh(false, cx)),
+        );
     }
 
     // MARK: Boards
@@ -337,8 +380,10 @@ impl OnboardingWizardSheet {
                 match result {
                     Ok(_) => {
                         if clears_fields {
-                            this.token.update(cx, |field, cx| field.set_value("", window, cx));
-                            this.company.update(cx, |field, cx| field.set_value("", window, cx));
+                            this.token
+                                .update(cx, |field, cx| field.set_value("", window, cx));
+                            this.company
+                                .update(cx, |field, cx| field.set_value("", window, cx));
                         }
                         this.load_boards(cx);
                         this.refresh_pipeline(cx);
@@ -359,7 +404,12 @@ impl OnboardingWizardSheet {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.write_boards(move |c| c.add_board(ats, &token, &company, true), clears_fields, window, cx);
+        self.write_boards(
+            move |c| c.add_board(ats, &token, &company, true),
+            clears_fields,
+            window,
+            cx,
+        );
     }
 
     fn can_add_custom_board(&self, cx: &App) -> bool {
@@ -370,14 +420,25 @@ impl OnboardingWizardSheet {
         if !self.can_add_custom_board(cx) {
             return;
         }
-        let ats = self.ats.read(cx).selected_value().copied().unwrap_or(ATS_PLATFORMS[0].0);
+        let ats = self
+            .ats
+            .read(cx)
+            .selected_value()
+            .copied()
+            .unwrap_or(ATS_PLATFORMS[0].0);
         let token = self.token.read(cx).value().trim().to_owned();
-        let company = Some(self.company.read(cx).value().trim().to_owned()).filter(|c| !c.is_empty());
+        let company =
+            Some(self.company.read(cx).value().trim().to_owned()).filter(|c| !c.is_empty());
         let company = company.unwrap_or_else(|| token.clone());
         self.add_board(ats, token, company, true, window, cx);
     }
 
-    fn remove_board(&mut self, board: &WatchlistEntry, window: &mut Window, cx: &mut Context<Self>) {
+    fn remove_board(
+        &mut self,
+        board: &WatchlistEntry,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let (ats, token) = (board.ats.clone(), board.token.clone());
         self.write_boards(move |c| c.remove_board(&ats, &token), false, window, cx);
     }
@@ -397,7 +458,8 @@ impl OnboardingWizardSheet {
                         // What the owner has typed while it loaded stays.
                         if this.summary.read(cx).value().is_empty() {
                             let text = saved.text.clone();
-                            this.summary.update(cx, |field, cx| field.set_value(text, window, cx));
+                            this.summary
+                                .update(cx, |field, cx| field.set_value(text, window, cx));
                         }
                         this.saved_summary = Some(saved);
                     }
@@ -437,7 +499,8 @@ impl OnboardingWizardSheet {
                 match result {
                     Ok(saved) => {
                         if field.read(cx).value() == sent {
-                            field.update(cx, |field, cx| field.set_value(after(&saved), window, cx));
+                            field
+                                .update(cx, |field, cx| field.set_value(after(&saved), window, cx));
                         }
                         this.saved_summary = Some(saved);
                         this.succeed(message, cx);
@@ -492,7 +555,8 @@ impl OnboardingWizardSheet {
             let choices = client.load()?;
             let services = choices.key_items().into_iter().map(|item| item.service);
             // A store that cannot say has not said there is a key.
-            let stored: BTreeSet<String> = services.filter(|s| store.exists(s) == Some(true)).collect();
+            let stored: BTreeSet<String> =
+                services.filter(|s| store.exists(s) == Some(true)).collect();
             anyhow::Ok((choices, stored))
         });
         drop(run(cx, async move |this, cx| {
@@ -529,8 +593,16 @@ impl OnboardingWizardSheet {
 
     fn test_fetch(&mut self, cx: &mut Context<Self>) {
         self.verification_started = true;
-        let options = ManualRunOptions { list_only: true, no_digest: true, ..ManualRunOptions::default() };
-        drop(self.models.pipeline.update(cx, |pipeline, cx| pipeline.start_run(options, false, cx)));
+        let options = ManualRunOptions {
+            list_only: true,
+            no_digest: true,
+            ..ManualRunOptions::default()
+        };
+        drop(
+            self.models
+                .pipeline
+                .update(cx, |pipeline, cx| pipeline.start_run(options, false, cx)),
+        );
         cx.notify();
     }
 }
@@ -569,13 +641,24 @@ impl Render for OnboardingWizardSheet {
             .key_context(KEY_CONTEXT)
             .on_action(cx.listener(|this, _: &TakePrimaryAction, window, cx| {
                 // Enter on a control of the step is that control's.
-                if this.focus.is_focused(window) { this.take_primary_action(cx) } else { cx.propagate() }
+                if this.focus.is_focused(window) {
+                    this.take_primary_action(cx)
+                } else {
+                    cx.propagate()
+                }
             }))
             .w_full()
             .gap(px(14.))
             .child(content);
         let notice = self.notice.clone().map(|notice| {
-            icon_text("setup.notice", IconName::CircleCheck, notice, Some(SemanticTone::Healthy), cx).font_caption()
+            icon_text(
+                "setup.notice",
+                IconName::CircleCheck,
+                notice,
+                Some(SemanticTone::Healthy),
+                cx,
+            )
+            .font_caption()
         });
         let back = self.neighbour(-1).map(|step| {
             h_flex().child(
@@ -589,8 +672,10 @@ impl Render for OnboardingWizardSheet {
             Some(_) => ("setup.next", "Next"),
             None => ("setup.finish", "Done"),
         };
-        let primary =
-            Button::new(id).primary().label(label).on_click(cx.listener(|this, _, _, cx| this.take_primary_action(cx)));
+        let primary = Button::new(id)
+            .primary()
+            .label(label)
+            .on_click(cx.listener(|this, _, _, cx| this.take_primary_action(cx)));
         let steps = self.step_bar(cx);
         let sheet = AdaptiveModalSheet::new("setup", "Set up Vani", self, cx)
             .subtitle(
@@ -614,36 +699,56 @@ impl OnboardingWizardSheet {
         let chips = Step::ALL.map(|step| {
             let is_active = step == self.step;
             let accent = SemanticTone::Accent;
-            Button::new(SharedString::from(format!("setup.steps.{}", step as usize + 1)))
-                .ghost()
-                .small()
-                .rounded(px(999.))
-                .px(px(10.))
-                .map(|b| {
-                    if is_active {
-                        b.bg(accent.surface_fill(cx)).text_color(accent.foreground(cx)).font_semibold()
-                    } else {
-                        b.bg(cx.theme().muted)
-                    }
-                })
-                .aria_selected(is_active)
-                .label(format!("{}. {}", step as usize + 1, step.title()))
-                .on_click(cx.listener(move |this, _, _, cx| this.go(step, cx)))
+            Button::new(SharedString::from(format!(
+                "setup.steps.{}",
+                step as usize + 1
+            )))
+            .ghost()
+            .small()
+            .rounded(px(999.))
+            .px(px(10.))
+            .map(|b| {
+                if is_active {
+                    b.bg(accent.surface_fill(cx))
+                        .text_color(accent.foreground(cx))
+                        .font_semibold()
+                } else {
+                    b.bg(cx.theme().muted)
+                }
+            })
+            .aria_selected(is_active)
+            .label(format!("{}. {}", step as usize + 1, step.title()))
+            .on_click(cx.listener(move |this, _, _, cx| this.go(step, cx)))
         });
-        wrap_layout(8.).id("setup.steps").test_support().children(chips)
+        wrap_layout(8.)
+            .id("setup.steps")
+            .test_support()
+            .children(chips)
     }
 
     // MARK: Step 1
 
     fn watchlist_step(&self, cx: &mut Context<Self>) -> AnyElement {
         let starters = STARTER_BOARDS.map(|(ats, token, company)| {
-            let is_there = self.boards.iter().flatten().any(|b| b.ats == ats && b.token == token);
+            let is_there = self
+                .boards
+                .iter()
+                .flatten()
+                .any(|b| b.ats == ats && b.token == token);
             Button::new(SharedString::from(format!("setup.starter.{token}")))
                 .outline()
                 .small()
-                .icon(if is_there { IconName::CircleCheck } else { IconName::CirclePlus })
+                .icon(if is_there {
+                    IconName::CircleCheck
+                } else {
+                    IconName::CirclePlus
+                })
                 .label(company)
-                .accessibility_label(if is_there { format!("{company}, added") } else { format!("Add {company}") })
+                .accessibility_label(if is_there {
+                    format!("{company}, added")
+                } else {
+                    format!("Add {company}")
+                })
                 .disabled(self.board_busy || is_there)
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.add_board(ats, token.to_owned(), company.to_owned(), false, window, cx);
@@ -653,25 +758,47 @@ impl OnboardingWizardSheet {
             .min_item_width(180.)
             .max_columns(2)
             .spacing(8.)
-            .child(Select::new(&self.ats).id("setup.ats").accessibility_label("ATS platform"))
-            .child(Input::new(&self.token).id("setup.token").aria_label("Board token"))
-            .child(Input::new(&self.company).id("setup.company").aria_label("Company name"));
+            .child(
+                Select::new(&self.ats)
+                    .id("setup.ats")
+                    .accessibility_label("ATS platform"),
+            )
+            .child(
+                Input::new(&self.token)
+                    .id("setup.token")
+                    .aria_label("Board token"),
+            )
+            .child(
+                Input::new(&self.company)
+                    .id("setup.company")
+                    .aria_label("Company name"),
+            );
         v_flex()
             .w_full()
             .gap(px(14.))
-            .child(intro("Add at least one company board. Vani adds each board's API host to allowed_hosts.", cx))
-            .child(section("setup.starter_boards", "Starter boards").child(wrap_layout(8.).children(starters)))
+            .child(intro(
+                "Add at least one company board. Vani adds each board's API host to allowed_hosts.",
+                cx,
+            ))
             .child(
-                section("setup.custom_board", "A custom board").child(custom).child(
-                    h_flex().w_full().justify_end().child(
-                        Button::new("setup.add_board")
-                            .outline()
-                            .label("Add")
-                            .accessibility_label("Add the custom board")
-                            .disabled(!self.can_add_custom_board(cx))
-                            .on_click(cx.listener(|this, _, window, cx| this.add_custom_board(window, cx))),
+                section("setup.starter_boards", "Starter boards")
+                    .child(wrap_layout(8.).children(starters)),
+            )
+            .child(
+                section("setup.custom_board", "A custom board")
+                    .child(custom)
+                    .child(
+                        h_flex().w_full().justify_end().child(
+                            Button::new("setup.add_board")
+                                .outline()
+                                .label("Add")
+                                .accessibility_label("Add the custom board")
+                                .disabled(!self.can_add_custom_board(cx))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.add_custom_board(window, cx)
+                                })),
+                        ),
                     ),
-                ),
             )
             .child(self.configured_boards(cx))
             .into_any_element()
@@ -684,9 +811,16 @@ impl OnboardingWizardSheet {
         };
         let header = h_flex()
             .gap_2()
-            .child(heading("setup.configured_boards", title, 2).font_subheadline().font_semibold())
+            .child(
+                heading("setup.configured_boards", title, 2)
+                    .font_subheadline()
+                    .font_semibold(),
+            )
             .when(self.boards_loading, |this| {
-                this.child(AccessibleSpinner::new("setup.boards_loading", "Loading configured boards").size(14.))
+                this.child(
+                    AccessibleSpinner::new("setup.boards_loading", "Loading configured boards")
+                        .size(14.),
+                )
             });
         let empty = match &self.boards {
             Some(boards) if boards.is_empty() => Some("No boards configured yet."),
@@ -696,16 +830,19 @@ impl OnboardingWizardSheet {
         };
         let rows = self.boards.iter().flatten().enumerate().map(|(i, board)| {
             // A careers-page board is identified by its URL, which this sheet does not edit.
-            let remove = (!board.is_page()).then(|| {
-                let entry = board.clone();
-                Button::new("remove")
-                    .outline()
-                    .small()
-                    .label("Remove")
-                    .accessibility_label(format!("Remove {}", board.title()))
-                    .disabled(self.board_busy)
-                    .on_click(cx.listener(move |this, _, window, cx| this.remove_board(&entry, window, cx)))
-            });
+            let remove =
+                (!board.is_page()).then(|| {
+                    let entry = board.clone();
+                    Button::new("remove")
+                        .outline()
+                        .small()
+                        .label("Remove")
+                        .accessibility_label(format!("Remove {}", board.title()))
+                        .disabled(self.board_busy)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.remove_board(&entry, window, cx)
+                        }))
+                });
             h_flex()
                 .id(SharedString::from(format!("setup.board.{i}")))
                 .test_support()
@@ -725,12 +862,15 @@ impl OnboardingWizardSheet {
                                 .line_clamp(1),
                         )
                         .child(
-                            Label::new(home_overview::one_line(&format!("{} · {}", board.kind(), board.token), 120))
-                                .id("kind")
-                                .min_w_0()
-                                .font_caption()
-                                .text_secondary(cx)
-                                .line_clamp(1),
+                            Label::new(home_overview::one_line(
+                                &format!("{} · {}", board.kind(), board.token),
+                                120,
+                            ))
+                            .id("kind")
+                            .min_w_0()
+                            .font_caption()
+                            .text_secondary(cx)
+                            .line_clamp(1),
                         ),
                 )
                 .children(remove)
@@ -740,7 +880,12 @@ impl OnboardingWizardSheet {
             .w_full()
             .gap(px(6.))
             .child(header)
-            .children(empty.map(|text| Label::new(text).id("setup.no_boards").font_callout().text_secondary(cx)))
+            .children(empty.map(|text| {
+                Label::new(text)
+                    .id("setup.no_boards")
+                    .font_callout()
+                    .text_secondary(cx)
+            }))
             .children(rows)
     }
 
@@ -751,19 +896,33 @@ impl OnboardingWizardSheet {
             let (icon, text, tone) = if s.identifying_words_ok {
                 (IconName::CircleCheck, "Ready", SemanticTone::Healthy)
             } else {
-                (IconName::TriangleAlert, "Needs terms", SemanticTone::Warning)
+                (
+                    IconName::TriangleAlert,
+                    "Needs terms",
+                    SemanticTone::Warning,
+                )
             };
-            h_flex().flex_shrink_0().child(icon_text("setup.guard", icon, text, Some(tone), cx).font_caption())
+            h_flex()
+                .flex_shrink_0()
+                .child(icon_text("setup.guard", icon, text, Some(tone), cx).font_caption())
         });
-        let path = self.saved_summary.as_ref().map(|s| &s.identifying_words_path).filter(|p| !p.is_empty());
+        let path = self
+            .saved_summary
+            .as_ref()
+            .map(|s| &s.identifying_words_path)
+            .filter(|p| !p.is_empty());
         let path = path.map(|path| {
             let home = std::env::home_dir().unwrap_or_default();
-            Label::new(DemoMode::shown(path, demo_mode::root(), &home.to_string_lossy()))
-                .id("setup.words_path")
-                .font_caption()
-                .monospaced(cx)
-                .text_secondary(cx)
-                .selectable(true)
+            Label::new(DemoMode::shown(
+                path,
+                demo_mode::root(),
+                &home.to_string_lossy(),
+            ))
+            .id("setup.words_path")
+            .font_caption()
+            .monospaced(cx)
+            .text_secondary(cx)
+            .selectable(true)
         });
         let has_words = !self.identifying_words.read(cx).value().trim().is_empty();
         let words = v_flex()
@@ -802,29 +961,54 @@ impl OnboardingWizardSheet {
             );
 
         let bytes = self.summary.read(cx).value().len();
-        let max = self.saved_summary.as_ref().map(|s| usize::try_from(s.max_bytes).unwrap_or(0));
+        let max = self
+            .saved_summary
+            .as_ref()
+            .map(|s| usize::try_from(s.max_bytes).unwrap_or(0));
         let over = max.map_or(0, |max| bytes.saturating_sub(max));
         let counter = max.map(|max| {
             if over > 0 {
-                let text = format!("{bytes} of {max} bytes: over limit by {over} bytes. Shorten to save.");
-                icon_text("setup.bytes", IconName::TriangleAlert, text, Some(SemanticTone::Problem), cx)
-                    .font_caption()
-                    .into_any_element()
+                let text =
+                    format!("{bytes} of {max} bytes: over limit by {over} bytes. Shorten to save.");
+                icon_text(
+                    "setup.bytes",
+                    IconName::TriangleAlert,
+                    text,
+                    Some(SemanticTone::Problem),
+                    cx,
+                )
+                .font_caption()
+                .into_any_element()
             } else {
                 let text = format!("{bytes} of {max} bytes");
-                Label::new(text).id("setup.bytes").font_caption().text_secondary(cx).into_any_element()
+                Label::new(text)
+                    .id("setup.bytes")
+                    .font_caption()
+                    .text_secondary(cx)
+                    .into_any_element()
             }
         });
         let summary = section("setup.target_summary.title", "Target summary")
-            .child(text_editor("setup.target_summary", "Target summary", &self.summary, 96.))
+            .child(text_editor(
+                "setup.target_summary",
+                "Target summary",
+                &self.summary,
+                96.,
+            ))
             .child(
-                h_flex().w_full().gap_2().child(div().flex_1().min_w_0().children(counter)).child(
-                    Button::new("setup.save_summary")
-                        .outline()
-                        .label("Save target summary")
-                        .disabled(self.summary_busy || over > 0)
-                        .on_click(cx.listener(|this, _, window, cx| this.save_target_summary(window, cx))),
-                ),
+                h_flex()
+                    .w_full()
+                    .gap_2()
+                    .child(div().flex_1().min_w_0().children(counter))
+                    .child(
+                        Button::new("setup.save_summary")
+                            .outline()
+                            .label("Save target summary")
+                            .disabled(self.summary_busy || over > 0)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.save_target_summary(window, cx)
+                            })),
+                    ),
             );
         v_flex()
             .w_full()
@@ -842,16 +1026,26 @@ impl OnboardingWizardSheet {
     // MARK: Step 3
 
     fn model_settings_step(&self, cx: &mut Context<Self>) -> AnyElement {
-        let readings =
-            Readings { choices: self.choices.as_ref(), is_loading: self.models_loading, stored: &self.stored_keys };
-        let schedule = self.models.pipeline.read(cx).status().map(|s| &s.schedule).filter(|s| s.ok).map(|s| {
-            let daily = format!("Daily at {}", s.daily_at.as_deref().unwrap_or("08:30"));
-            let text = match &s.timezone {
-                Some(zone) => format!("{daily} · timezone {zone}"),
-                None => daily,
-            };
-            icon_text("setup.schedule", IconName::Clock, text, None, cx).font_caption()
-        });
+        let readings = Readings {
+            choices: self.choices.as_ref(),
+            is_loading: self.models_loading,
+            stored: &self.stored_keys,
+        };
+        let schedule = self
+            .models
+            .pipeline
+            .read(cx)
+            .status()
+            .map(|s| &s.schedule)
+            .filter(|s| s.ok)
+            .map(|s| {
+                let daily = format!("Daily at {}", s.daily_at.as_deref().unwrap_or("08:30"));
+                let text = match &s.timezone {
+                    Some(zone) => format!("{daily} · timezone {zone}"),
+                    None => daily,
+                };
+                icon_text("setup.schedule", IconName::Clock, text, None, cx).font_caption()
+            });
         v_flex()
             .w_full()
             .gap(px(14.))
@@ -910,26 +1104,43 @@ impl OnboardingWizardSheet {
         let run_error = pipeline.run_error().map(str::to_owned);
         let latest = pipeline
             .status()
-            .filter(|s| self.verification_started || s.last_run.state != PipelineStatusLastRunState::Never)
+            .filter(|s| {
+                self.verification_started || s.last_run.state != PipelineStatusLastRunState::Never
+            })
             .map(|s| {
                 let headline = home_overview::run_headline(&s.last_run, OffsetDateTime::now_utc());
-                let total = (s.ledger.ok && s.ledger.total > 0)
-                    .then(|| format!("{} postings in the ledger", home_overview::count(s.ledger.total)));
+                let total = (s.ledger.ok && s.ledger.total > 0).then(|| {
+                    format!(
+                        "{} postings in the ledger",
+                        home_overview::count(s.ledger.total)
+                    )
+                });
                 section("setup.latest_run", "Latest run")
                     .p(px(10.))
                     .rounded(px(8.))
                     .bg(cx.theme().group_box)
-                    .child(Label::new(headline).id("setup.latest_run.headline").font_callout())
-                    .children(
-                        total.map(|t| Label::new(t).id("setup.latest_run.ledger").font_caption().text_secondary(cx)),
+                    .child(
+                        Label::new(headline)
+                            .id("setup.latest_run.headline")
+                            .font_callout(),
                     )
+                    .children(total.map(|t| {
+                        Label::new(t)
+                            .id("setup.latest_run.ledger")
+                            .font_caption()
+                            .text_secondary(cx)
+                    }))
             });
         let why_not = match &self.boards {
-            Some(boards) if boards.is_empty() => {
-                Some(("Add at least one board in step 1 before running a verification fetch.", true))
-            }
+            Some(boards) if boards.is_empty() => Some((
+                "Add at least one board in step 1 before running a verification fetch.",
+                true,
+            )),
             None if self.boards_loading => Some(("Reading the configured boards…", false)),
-            None => Some(("The configured boards could not be read, so there is nothing to fetch yet.", true)),
+            None => Some((
+                "The configured boards could not be read, so there is nothing to fetch yet.",
+                true,
+            )),
             Some(_) => blocker.map(|b| (b, false)),
         };
         v_flex()
@@ -971,11 +1182,17 @@ impl OnboardingWizardSheet {
 // MARK: - Pieces
 
 fn intro(text: impl Into<SharedString>, cx: &App) -> Label {
-    Label::new(text).id("setup.intro").font_callout().text_secondary(cx)
+    Label::new(text)
+        .id("setup.intro")
+        .font_callout()
+        .text_secondary(cx)
 }
 
 fn section(id: &'static str, title: &'static str) -> gpui_kit::Div {
-    v_flex().w_full().gap(px(6.)).child(heading(id, title, 2).font_subheadline().font_semibold())
+    v_flex()
+        .w_full()
+        .gap(px(6.))
+        .child(heading(id, title, 2).font_subheadline().font_semibold())
 }
 
 fn text_editor(
@@ -984,11 +1201,12 @@ fn text_editor(
     state: &Entity<TextareaState>,
     height: f32,
 ) -> impl IntoElement + use<> {
-    div()
-        .id(id)
-        .test_support()
-        .w_full()
-        .child(Textarea::new(state).h(px(height)).accessibility_id(id).aria_label(label))
+    div().id(id).test_support().w_full().child(
+        Textarea::new(state)
+            .h(px(height))
+            .accessibility_id(id)
+            .aria_label(label),
+    )
 }
 
 fn icon_text(
@@ -1003,7 +1221,13 @@ fn icon_text(
         .w_full()
         .items_start()
         .gap(px(6.))
-        .child(Icon::new(icon).with_size(px(14.)).flex_shrink_0().mt(px(3.)).text_color(color))
+        .child(
+            Icon::new(icon)
+                .with_size(px(14.))
+                .flex_shrink_0()
+                .mt(px(3.))
+                .text_color(color),
+        )
         .child(Label::new(text).id(id).flex_1().min_w_0().text_color(color))
 }
 
@@ -1023,7 +1247,13 @@ fn readiness_card(id: &'static str, card: ReadinessCard, cx: &App) -> impl IntoE
         .semantic_surface(tone, false, cx)
         .text_color(tone.foreground(cx))
         .children(icon.map(|icon| Icon::new(icon).with_size(px(12.))))
-        .child(Label::new(card.badge.title()).id("badge").font_caption().font_medium().text_color(tone.foreground(cx)));
+        .child(
+            Label::new(card.badge.title())
+                .id("badge")
+                .font_caption()
+                .font_medium()
+                .text_color(tone.foreground(cx)),
+        );
     v_flex()
         .id(id)
         .test_support()
@@ -1040,12 +1270,27 @@ fn readiness_card(id: &'static str, card: ReadinessCard, cx: &App) -> impl IntoE
                         .flex_1()
                         .min_w_0()
                         .gap(px(2.))
-                        .child(Label::new(card.title).id("title").font_subheadline().font_semibold())
-                        .child(Label::new(card.subtitle).id("subtitle").font_callout().text_secondary(cx)),
+                        .child(
+                            Label::new(card.title)
+                                .id("title")
+                                .font_subheadline()
+                                .font_semibold(),
+                        )
+                        .child(
+                            Label::new(card.subtitle)
+                                .id("subtitle")
+                                .font_callout()
+                                .text_secondary(cx),
+                        ),
                 )
                 .child(badge),
         )
-        .child(Label::new(card.detail).id("detail").font_caption().text_secondary(cx))
+        .child(
+            Label::new(card.detail)
+                .id("detail")
+                .font_caption()
+                .text_secondary(cx),
+        )
 }
 
 #[cfg(test)]

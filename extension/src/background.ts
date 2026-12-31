@@ -1,9 +1,9 @@
 // Background service worker: the single writer to the answer bank, and the
 // keyboard shortcut. It makes no network requests.
 import { createLock } from "./guards";
-import { chunkDiagnosticPayload } from "./diagcapture";
+import { MAX_DIAG_FRAMES, MAX_DIAG_PAYLOAD_BYTES, type OmittedFrames, chunkDiagnosticPayload, diagnosticHostOk, htmlSecrets } from "./diagcapture";
 import { type Answer, type Bank, emptyBank, ownAnswer } from "./types";
-import { BASICS_HOST, type CaptureResult, MAX_OPTIONS, MAX_VALUE_CHARS, hostDisabled, mergeCapture, mergeCaptureDelta, parseBank } from "./bank";
+import { BASICS_HOST, type CaptureResult, MAX_OPTIONS, MAX_VALUE_CHARS, hostDisabled, hostInDisabledList, mergeCapture, mergeCaptureDelta, parseBank } from "./bank";
 import {
   BankUnreachableError,
   VaultDecryptionError,
@@ -14,6 +14,7 @@ import {
   lockVault,
   clearLocal,
   exportFillReportsJsonl,
+  loadCachedDisabledHosts,
   logActivity,
   logFillReport,
   loadBank,
@@ -33,7 +34,7 @@ import {
 import { CredentialOriginError, createCredentialStore, normalizeOrigin } from "./credentials";
 import { type AttachResumeReply, type FillReply, MAX_JOB_URL, type SenderContext, type ToBackground, similarMessage, type ToContent, UNKNOWN_MESSAGE, checkSender, checkToBackground, isPageKind, pageSentURL, sanitizeDraftPayload, sanitizeJobStartPayload, scrubJobStartIdentifying, senderContext } from "./messages";
 import { loadReviewContacts, readGet } from "./contacts";
-import { bankIdentifyingWords, credentialSecrets, scrub } from "./privacy";
+import { type SecretRedactionList, bankIdentifyingWords, credentialSecrets, holdsSecret, redactSecrets, scrub } from "./privacy";
 import { ACCEPT, AUDIT_TAB_TIMEOUT_MS, type CheckConfirmReply, FILL_BUSY, type FanOut, type FrameStore, MAX_FRAMES_PER_TAB, MAX_TABS, auditTab, createFrameRegistry, fanOut, mergeFill, toFrames } from "./frames";
 import { countsOf } from "./fillpanel";
 import { createSimilarCache, createSimilarTimings, splitSimilarTiming, withSimilarCalls } from "./simcache";
@@ -47,7 +48,7 @@ import { checkResumeFile, checkResumeName, legacyResumeInfo, resumeKey, reuseLeg
 import { coverKey, runCover } from "./cover";
 import { createBrowserAttachmentStore } from "./attachmentstore";
 import { askWithin, budgeted } from "./nativewait";
-import { type Exit, type FillReport, type FillReportMeta, type FillReportRow, MAX_MS, type SubmitOutcome, type SubmitReport, validateFillReport, validateFillReportMeta } from "./fillreportwire";
+import { type Exit, type FillReport, type FillReportMeta, type FillReportRow, MAX_IDENT, MAX_LABEL, MAX_MESSAGE, MAX_MS, type SubmitOutcome, type SubmitReport, cleanIdent, cleanText, validateFillReport, validateFillReportMeta } from "./fillreportwire";
 import {
   CONFIRM_WAIT_MS,
   POST_REDIRECT_CONFIRM_WAIT_MS,
@@ -65,6 +66,7 @@ import {
 import {
   DEFAULT_STEP_WAIT_MS,
   FLOW_STORE_KEY,
+  type FlowFrameEvaluationResult,
   type FlowHaltReason,
   type FrameStepEvaluation,
   type MultiStepFlowRecord,
@@ -73,6 +75,7 @@ import {
   createFlowStore,
   flowHaltMessage,
   originOfUrl,
+  postClickGate,
 } from "./multistep";
 import {
   type TabJobEntry,
@@ -92,6 +95,9 @@ const draft = createDrafter();
 
 /** The build id build.ts injected; "" when the script was not bundled (tests, live checks). */
 const BUILD = typeof VANI_BUILD_ID === "string" ? VANI_BUILD_ID : "";
+
+/** Room kept in a diagnostic payload for the `frames` and `frames_omitted` members around the frames themselves. */
+const DIAG_FRAMES_OVERHEAD_BYTES = 512;
 
 /** Frames per fill that get a "did not answer" report: a page with many broken frames must not flood the log. */
 const MAX_FRAME_REPORTS = 10;
@@ -125,41 +131,166 @@ function bgReport(
   return validateFillReport(raw);
 }
 
-/** Opaque correlation id per tab issued on fillRun; cleared on tab close or cross-origin navigation. */
-const tabAttemptIds = new Map<number, { id: string; origin?: string }>();
+/** Opaque correlation id per tab issued on fillRun; persisted in chrome.storage.session, cleared on tab close or cross-origin navigation. */
+const TAB_ATTEMPT_KEY = "vani.tabAttemptIds";
 const MAX_TAB_ATTEMPTS = 128;
 
-function setTabAttemptId(tabId: number, id: string, origin?: string): void {
-  tabAttemptIds.delete(tabId);
-  tabAttemptIds.set(tabId, { id, origin });
-  if (tabAttemptIds.size > MAX_TAB_ATTEMPTS) {
-    const oldest = tabAttemptIds.keys().next().value;
-    if (oldest !== undefined) tabAttemptIds.delete(oldest);
+interface TabAttemptEntry {
+  id: string;
+  /** The attempt this one replaced on the same origin: a late reconcile report still belongs to it. */
+  prevId?: string;
+  origin?: string;
+  at: number;
+}
+
+let lastAttemptAt = 0;
+
+async function setTabAttemptId(tabId: number, id: string, origin?: string): Promise<void> {
+  const at = Math.max(Date.now(), ++lastAttemptAt);
+  await tabAttemptStore.withLock(async io => {
+    const all = await io.read();
+    const prev = all[String(tabId)];
+    const prevId = prev && prev.id !== id && (!prev.origin || !origin || prev.origin === origin) ? prev.id : undefined;
+    all[String(tabId)] = { id, ...(prevId ? { prevId } : {}), ...(origin ? { origin } : {}), at };
+    await io.write(all);
+  });
+}
+
+async function getTabAttemptId(tabId: number | undefined): Promise<string | undefined> {
+  if (tabId === undefined) return undefined;
+  return (await tabAttemptStore.get(String(tabId)))?.id;
+}
+
+/** The background's own id for a report. A page-supplied id is only compared, never used. */
+async function resolveTabAttemptId(tabId: number | undefined, trigger: FillReport["trigger"], pageAttemptId?: string): Promise<string | undefined> {
+  if (tabId === undefined) return undefined;
+  const entry = await tabAttemptStore.get(String(tabId));
+  if (trigger === "reconcile" && pageAttemptId && entry?.prevId === pageAttemptId) return entry.prevId;
+  return entry?.id;
+}
+
+async function clearTabAttemptId(tabId: number): Promise<void> {
+  await tabAttemptStore.withLock(async io => {
+    const all = await io.read();
+    if (!(String(tabId) in all)) return;
+    delete all[String(tabId)];
+    await io.write(all);
+  });
+}
+
+async function clearTabAttemptIdIfOriginMismatch(tabId: number, nextOrigin: string): Promise<void> {
+  await tabAttemptStore.withLock(async io => {
+    const all = await io.read();
+    const prev = all[String(tabId)];
+    if (!prev?.origin || prev.origin === nextOrigin) return;
+    delete all[String(tabId)];
+    await io.write(all);
+  });
+}
+
+let disabledHostsRead: Promise<readonly string[] | null> | undefined;
+
+/**
+ * Resolve disabledHosts for fill-report gating: reads the bank fresh when online, so a site just turned off in the Mac
+ * app sends nothing (a page's frames report together, and share the read in flight), falling back to the
+ * local chrome.storage.local mirror only on BankUnreachableError (including TransportError) or VaultLockedError.
+ * Returns null (fail closed) on any other error or when no mirror has ever been written on this install.
+ */
+function resolveDisabledHostsForReport(): Promise<readonly string[] | null> {
+  return disabledHostsRead ??= readDisabledHostsForReport().finally(() => { disabledHostsRead = undefined; });
+}
+
+async function readDisabledHostsForReport(): Promise<readonly string[] | null> {
+  try {
+    return (await loadBank({ fresh: true })).settings.disabledHosts;
+  } catch (e) {
+    if (e instanceof BankUnreachableError || e instanceof VaultLockedError) {
+      return await loadCachedDisabledHosts();
+    }
+    return null;
   }
 }
 
-function getTabAttemptId(tabId: number | undefined): string | undefined {
-  return tabId === undefined ? undefined : tabAttemptIds.get(tabId)?.id;
+const hasActiveSecrets = (s: SecretRedactionList): boolean => s.passwords.length > 0 || s.logins.length > 0;
+
+/** Redact active credential secrets from free-text FillReport fields without touching required enums. */
+function scrubFillReportSecrets(report: FillReport, secrets: SecretRedactionList): FillReport {
+  if (!hasActiveSecrets(secrets)) return report;
+  const rows = report.rows.map(r => {
+    const next: FillReportRow = {
+      ...r,
+      label: r.label ? cleanText(redactSecrets(r.label, secrets), MAX_LABEL) : r.label,
+      name: r.name ? cleanIdent(redactSecrets(r.name, secrets)) : r.name,
+      automationId: r.automationId ? cleanIdent(redactSecrets(r.automationId, secrets)) : r.automationId,
+      autocomplete: r.autocomplete ? cleanIdent(redactSecrets(r.autocomplete, secrets)) : r.autocomplete,
+    };
+    if (r.section !== undefined) {
+      next.section = r.section ? cleanText(redactSecrets(r.section, secrets), MAX_IDENT) : r.section;
+    }
+    return next;
+  });
+  const out: FillReport = { ...report, rows };
+  if (report.error) {
+    out.error = {
+      ...report.error,
+      message: report.error.message ? cleanText(redactSecrets(report.error.message, secrets), MAX_MESSAGE) : report.error.message,
+      at: report.error.at.filter(a => !holdsSecret(a, secrets)),
+    };
+  }
+  return out;
+}
+
+/** Redact active credential secrets from DiagnosticCapturePayload inventory rows without touching enum fields. */
+function scrubDiagnosticInventory(inventory: unknown[], secrets: SecretRedactionList): unknown[] {
+  if (!hasActiveSecrets(secrets)) return inventory;
+  return inventory.map(item => {
+    if (typeof item !== "object" || item === null || Array.isArray(item)) return item;
+    const rec = { ...(item as Record<string, unknown>) };
+    for (const k of ["label", "name", "automationId", "autocomplete"] as const) {
+      if (typeof rec[k] === "string" && rec[k] !== "") rec[k] = redactSecrets(rec[k], secrets);
+    }
+    return rec;
+  });
+}
+
+/** One frame's diagnostic capture with active credential secrets redacted from its HTML, inventory and trace. */
+function scrubDiagnosticCapture(capture: Record<string, unknown>, secrets: SecretRedactionList): Record<string, unknown> {
+  const out = { ...capture };
+  if (!hasActiveSecrets(secrets)) return out;
+  if (typeof out.html === "string") out.html = redactSecrets(out.html, htmlSecrets(secrets));
+  if (Array.isArray(out.inventory)) out.inventory = scrubDiagnosticInventory(out.inventory, secrets);
+  if (typeof out.trace !== "object" || out.trace === null || Array.isArray(out.trace)) return out;
+  const validTrace = validateFillReport(out.trace);
+  if (validTrace !== null) {
+    out.trace = scrubFillReportSecrets(validTrace, secrets);
+    return out;
+  }
+  const tr = { ...(out.trace as Record<string, unknown>) };
+  if (Array.isArray(tr.rows)) tr.rows = scrubDiagnosticInventory(tr.rows, secrets);
+  if (typeof tr.error === "object" && tr.error !== null && !Array.isArray(tr.error)) {
+    const er = { ...(tr.error as Record<string, unknown>) };
+    if (typeof er.message === "string") er.message = redactSecrets(er.message, secrets);
+    if (Array.isArray(er.at)) er.at = er.at.filter(a => typeof a !== "string" || !holdsSecret(a, secrets));
+    tr.error = er;
+  }
+  out.trace = tr;
+  return out;
 }
 
 /**
  * Report a validated fill report for hosts the browser named (never the page). Dropped silently, nothing sent, when the
- * owner turned Vani off for any of those hosts or the bank that says so cannot be read. The Mac app call is not awaited.
- * `held` is a bank the caller already read fresh for this same burst (reportSilentFrames); otherwise it is read fresh here.
+ * owner turned Vani off for any of those hosts or neither the bank nor a local disabled-hosts mirror can be read.
+ * `heldDisabled` is a disabledHosts list the caller already resolved for this same burst (reportSilentFrames).
  */
-async function sendFillReport(report: FillReport, host: string, topHost: string, held?: Bank): Promise<void> {
-  if (held === undefined) {
-    try {
-      held = await loadBank({ fresh: true }); // the owner's disabled list as it is now, as capture reads it
-    } catch {
-      return;
-    }
-  }
-  if ([host, topHost].some(h => hostDisabled(held, h))) return;
+async function sendFillReport(report: FillReport, host: string, topHost: string, heldDisabled?: readonly string[], secrets?: SecretRedactionList): Promise<void> {
+  const disabled = heldDisabled ?? await resolveDisabledHostsForReport();
+  if (disabled === null) return;
+  if ([host, topHost].some(h => hostInDisabledList(disabled, h))) return;
   const meta = validateFillReportMeta({ host, topHost, version: chrome.runtime.getManifest().version, build: BUILD, dropped: 0 });
   if (meta === null) return;
   const { dropped: _dropped, ...rest } = meta;
-  void logFillReport(report, rest);
+  const activeSecrets = secrets ?? credentialSecrets(credentials.activeSecrets());
+  void logFillReport(scrubFillReportSecrets(report, activeSecrets), rest);
 }
 
 /** Build and dispatch a background-originated submit FillReport without blocking the submission result. */
@@ -179,7 +310,7 @@ async function emitBackgroundSubmitReport(
     if (!h) return;
     const topHost = th ?? h;
     if (submit.confirmMs !== undefined) submit.confirmMs = Math.min(MAX_MS, Math.max(0, submit.confirmMs | 0));
-    const report = bgReport("submit", exit, rows, h, topHost, submit, getTabAttemptId(tabId));
+    const report = bgReport("submit", exit, rows, h, topHost, submit, await getTabAttemptId(tabId));
     if (report) await sendFillReport(report, h, topHost);
   } catch { /* a report is never worth failing a submit */ }
 }
@@ -592,6 +723,20 @@ const tabJobStore = createSessionMapStore<TabJobEntry<TabJobResult>>({
   sortKey: e => e.expires,
 });
 
+const tabAttemptStore = createSessionMapStore<TabAttemptEntry>({
+  store: chromeSessionBacking<TabAttemptEntry>(TAB_ATTEMPT_KEY),
+  maxEntries: MAX_TAB_ATTEMPTS,
+  sanitize: raw => {
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
+    const r = raw as Record<string, unknown>;
+    if (typeof r.id !== "string" || r.id === "" || typeof r.at !== "number" || !Number.isFinite(r.at)) return null;
+    const origin = typeof r.origin === "string" && r.origin !== "" ? r.origin : undefined;
+    const prevId = typeof r.prevId === "string" && r.prevId !== "" ? r.prevId : undefined;
+    return { id: r.id, ...(prevId ? { prevId } : {}), ...(origin ? { origin } : {}), at: r.at };
+  },
+  sortKey: e => e.at,
+});
+
 const tabJobResolver = createTabJobResolver({
   findCache: rawFindCache,
   frameRegistry,
@@ -632,21 +777,32 @@ export const flowStore = createFlowStore({
   store: chromeSessionBacking<MultiStepFlowRecord>(FLOW_STORE_KEY),
 });
 
-/** Tunable timings for multi-step transition waits and reload resume debounce (overridden in tests). */
+/** Tunable timings for multi-step transition waits, DOM-hint debounce, and reload resume (overridden in tests). */
 export const multiStepConfig = {
   stepWaitMs: DEFAULT_STEP_WAIT_MS,
   resumeDelayMs: 250,
+  probeDebounceMs: 120,
+  evaluateTimeoutMs: 5_000,
+  /** How long a gate must stay visible on an unchanged step before a probe halts on it. */
+  gateHoldMs: 2_000,
 };
 
 const inFlightFlowSteps = new Map<number, string>();
+const inFlightFlowProbes = new Map<number, string>();
 const flowTransitionTimers = new Map<number, ReturnType<typeof setTimeout>>();
 const flowResumeTimers = new Map<number, ReturnType<typeof setTimeout>>();
+const flowProbeTimers = new Map<number, ReturnType<typeof setTimeout>>();
+/** The gate that a tab's last conclusive probe saw on an unchanged step, and when it was first seen. */
+const flowGateSeen = new Map<number, { flowId: string; reason: FlowHaltReason; at: number }>();
 
 function clearFlowTimers(tabId: number): void {
   const t = flowTransitionTimers.get(tabId);
   if (t !== undefined) { clearTimeout(t); flowTransitionTimers.delete(tabId); }
   const r = flowResumeTimers.get(tabId);
   if (r !== undefined) { clearTimeout(r); flowResumeTimers.delete(tabId); }
+  const p = flowProbeTimers.get(tabId);
+  if (p !== undefined) { clearTimeout(p); flowProbeTimers.delete(tabId); }
+  flowGateSeen.delete(tabId);
 }
 
 async function broadcastFlowSync(tabId: number, msg: Extract<ToContent, { type: "flowSync" }>): Promise<void> {
@@ -683,16 +839,90 @@ async function haltMultiStepFlow(
   });
 }
 
-async function evaluateFlowFrames(tabId: number, flowId: string): Promise<FrameStepEvaluation[]> {
+function blockedFrameDetail(res: FlowFrameEvaluationResult): string {
+  const count = res.failed.length;
+  return `Stopped: ${count} frame${count === 1 ? "" : "s"} did not respond; review and continue manually.`;
+}
+
+async function evaluateFlowFrames(tabId: number, flowId: string): Promise<FlowFrameEvaluationResult> {
   try {
     const r = await toFrames<Omit<FrameStepEvaluation, "frameId">>(
       { type: "flowEvaluate", flowId },
-      { registered: id => frameRegistry.list(id), tabId, timeoutMs: 5_000 },
+      { registered: id => frameRegistry.list(id), tabId, timeoutMs: multiStepConfig.evaluateTimeoutMs },
     );
-    return r.answered.map(a => ({ frameId: a.frameId, ...a.reply }));
-  } catch {
-    return [];
+    return {
+      evals: r.answered.map(a => ({ frameId: a.frameId, ...a.reply })),
+      failed: r.failed,
+      gone: r.gone,
+      timedOut: r.timedOut,
+      transportFailed: r.transportFailed,
+      replyFailed: r.replyFailed,
+    };
+  } catch (e) {
+    return {
+      evals: [],
+      failed: [{ frameId: 0, error: e instanceof Error ? e.message : String(e) }],
+      gone: [],
+      timedOut: [],
+      transportFailed: [0],
+      replyFailed: [],
+    };
   }
+}
+
+/** Whether the flow still waits on the transition that `before` describes; an evaluation can outlive it. */
+async function stillWaitingOn(before: MultiStepFlowRecord): Promise<boolean> {
+  const now = await flowStore.get(before.tabId);
+  return now !== null && now.flowId === before.flowId && now.state === "waiting_transition"
+    && now.stepCount === before.stepCount && now.waitingSince === before.waitingSince;
+}
+
+async function probeFlowTransition(tabId: number, flowId: string): Promise<void> {
+  // A hint that lands during a step or another probe is asked again afterwards: that probe may have read the old page.
+  if (inFlightFlowProbes.get(tabId) === flowId || inFlightFlowSteps.get(tabId) === flowId) {
+    scheduleFlowTransitionProbe(tabId, flowId);
+    return;
+  }
+  inFlightFlowProbes.set(tabId, flowId);
+  try {
+    const live = await flowStore.get(tabId);
+    if (!live || live.flowId !== flowId || live.state !== "waiting_transition") return;
+    const evalResult = await evaluateFlowFrames(tabId, flowId);
+    if (!(await stillWaitingOn(live))) return;
+    if (evalResult.failed.length > 0) {
+      // Inconclusive: a frame that is navigating cannot answer. frameReady or the transition timeout decides.
+      flowGateSeen.delete(tabId);
+      return;
+    }
+    const nextSig = combineFrameSignatures(evalResult.evals);
+    if (nextSig && nextSig !== live.lastStepSignature) {
+      clearFlowTimers(tabId);
+      const resumed = await flowStore.markRunning(tabId, flowId, nextSig);
+      if (resumed) void runMultiStepStep(tabId, flowId).catch(() => undefined);
+      return;
+    }
+    // Same step: halt once a gate has held, so a passing "Saving..." alert does not stop the flow.
+    const gate = postClickGate(evalResult.evals, live);
+    const seen = flowGateSeen.get(tabId);
+    if (!gate) {
+      flowGateSeen.delete(tabId);
+    } else if (!seen || seen.flowId !== flowId || seen.reason !== gate.reason) {
+      flowGateSeen.set(tabId, { flowId, reason: gate.reason, at: Date.now() });
+    } else if (Date.now() - seen.at >= multiStepConfig.gateHoldMs && !flowResumeTimers.has(tabId)) {
+      await haltMultiStepFlow(tabId, flowId, gate.reason, gate.detail, live.stepCount, live.maxSteps);
+    }
+  } finally {
+    if (inFlightFlowProbes.get(tabId) === flowId) inFlightFlowProbes.delete(tabId);
+  }
+}
+
+function scheduleFlowTransitionProbe(tabId: number, flowId: string): void {
+  if (flowProbeTimers.has(tabId)) return;
+  const timer = setTimeout(() => {
+    flowProbeTimers.delete(tabId);
+    void probeFlowTransition(tabId, flowId).catch(() => undefined);
+  }, multiStepConfig.probeDebounceMs);
+  flowProbeTimers.set(tabId, timer);
 }
 
 function scheduleFlowTransitionTimeout(tabId: number, flowId: string, lastSignature: string): void {
@@ -703,14 +933,23 @@ function scheduleFlowTransitionTimeout(tabId: number, flowId: string, lastSignat
     void (async () => {
       const live = await flowStore.get(tabId);
       if (!live || live.flowId !== flowId || live.state !== "waiting_transition") return;
-      const evals = await evaluateFlowFrames(tabId, flowId);
-      const nextSig = combineFrameSignatures(evals);
-      if (nextSig && nextSig !== lastSignature) {
-        const resumed = await flowStore.markRunning(tabId, flowId, nextSig);
-        if (resumed) void runMultiStepStep(tabId, flowId);
+      const evalResult = await evaluateFlowFrames(tabId, flowId);
+      // A frame that reported ready meanwhile has moved the flow on, or is about to.
+      if (flowResumeTimers.has(tabId) || !(await stillWaitingOn(live))) return;
+      if (evalResult.failed.length > 0) {
+        await haltMultiStepFlow(tabId, flowId, "frame_blocked", blockedFrameDetail(evalResult), live.stepCount, live.maxSteps);
         return;
       }
-      await haltMultiStepFlow(tabId, flowId, "stagnation", undefined, live.stepCount, live.maxSteps);
+      const baseline = live.lastStepSignature || lastSignature;
+      const nextSig = combineFrameSignatures(evalResult.evals);
+      if (nextSig && nextSig !== baseline) {
+        clearFlowTimers(tabId);
+        const resumed = await flowStore.markRunning(tabId, flowId, nextSig);
+        if (resumed) void runMultiStepStep(tabId, flowId).catch(() => undefined);
+        return;
+      }
+      const gate = postClickGate(evalResult.evals, live);
+      await haltMultiStepFlow(tabId, flowId, gate?.reason ?? "stagnation", gate?.detail, live.stepCount, live.maxSteps);
     })().catch(() => undefined);
   }, multiStepConfig.stepWaitMs);
   flowTransitionTimers.set(tabId, timer);
@@ -764,10 +1003,11 @@ async function runMultiStepStep(tabId: number, flowId: string): Promise<void> {
     const afterFill = await flowStore.get(tabId);
     if (!afterFill || afterFill.flowId !== flowId) return;
 
-    const evals = await evaluateFlowFrames(tabId, flowId);
-    const decision = aggregateStepEvaluations(evals, {
+    const evalResult = await evaluateFlowFrames(tabId, flowId);
+    const decision = aggregateStepEvaluations(evalResult.evals, {
       stepCount: afterFill.stepCount,
       maxSteps: afterFill.maxSteps,
+      failedFrames: evalResult.failed,
     });
     if (decision.action === "halt") {
       await haltMultiStepFlow(tabId, flowId, decision.reason, decision.detail, afterFill.stepCount, afterFill.maxSteps);
@@ -777,7 +1017,7 @@ async function runMultiStepStep(tabId: number, flowId: string): Promise<void> {
     // Persist waiting_transition strictly before clicking Next so full-page reloads resume reliably.
     let waiting: MultiStepFlowRecord | null = null;
     try {
-      waiting = await flowStore.markWaiting(tabId, flowId, decision.signature, true);
+      waiting = await flowStore.markWaiting(tabId, flowId, decision.signature, true, decision.frameId);
     } catch {
       await haltMultiStepFlow(tabId, flowId, "fill_error", "Stopped: could not save multi-step state.", afterFill.stepCount, afterFill.maxSteps);
       return;
@@ -800,7 +1040,6 @@ async function runMultiStepStep(tabId: number, flowId: string): Promise<void> {
         type: "flowAdvance",
         flowId,
         expectedLabel: decision.label,
-        lastSignature: decision.signature,
         timeoutMs: multiStepConfig.stepWaitMs,
       } satisfies ToContent, { frameId }),
       (x: unknown): x is { clicked: boolean; reason?: FlowHaltReason; detail?: string } => ACCEPT.flowAdvance(x),
@@ -1424,14 +1663,10 @@ async function reportSilentFrames(tabId: number, failed: FanOut<FillReply>["fail
       if (ids.length === pages.length) frameHosts = new Map(ids.map((id, i) => [id, hostOfURL(pages[i]) ?? ""]));
     } catch { /* fall back to the tab's URL */ }
     let tabHost: string | null | undefined;
-    // One fresh read of the disabled list for the whole burst (up to MAX_FRAME_REPORTS reports), not one per frame.
-    // Unreadable: send nothing, as sendFillReport does.
-    let held: Bank;
-    try {
-      held = await loadBank({ fresh: true });
-    } catch {
-      return;
-    }
+    // One lookup of the disabled list for the whole burst (up to MAX_FRAME_REPORTS reports), not one per frame.
+    // Unreadable without a mirror: send nothing, as sendFillReport does.
+    const disabled = await resolveDisabledHostsForReport();
+    if (disabled === null) return;
     for (const f of failed.slice(0, MAX_FRAME_REPORTS)) {
       if (tabHost === undefined) {
         try { tabHost = hostOfURL((await chrome.tabs.get(tabId)).url); } catch { tabHost = null; }
@@ -1440,7 +1675,7 @@ async function reportSilentFrames(tabId: number, failed: FanOut<FillReply>["fail
       if (!host) continue;
       const topHost = tabHost || host;
       const report = bgReport("frames", timedOutSet.has(f.frameId) || /no answer in/.test(f.error) ? "timeout" : "done", [FRAME_NO_ANSWER_ROW], host, topHost, undefined, attemptId);
-      if (report !== null) await sendFillReport(report, host, topHost, held);
+      if (report !== null) await sendFillReport(report, host, topHost, disabled);
     }
   } catch { /* a report is never worth failing a fill */ }
 }
@@ -1557,7 +1792,7 @@ async function runTabFill(tabId: number, msg: FillMessage, timeoutMs?: number, r
   }
   const { fillId } = claimed;
   const tabOrigin = await namedTab(tabId).then(t => originOfURL(t?.url), () => undefined);
-  setTabAttemptId(tabId, fillId, tabOrigin ?? undefined);
+  await setTabAttemptId(tabId, fillId, tabOrigin ?? undefined);
   try {
     return await dispatchFill(tabId, fillId, msg, timeoutMs, reopenFrame);
   } catch (e) {
@@ -1618,9 +1853,8 @@ async function askTopToShow(tabId: number): Promise<boolean> {
 chrome.tabs.onUpdated.addListener((tabId, info) => {
   // Clear an unconfirmed submit lock when the applicant navigates to a different posting.
   if (typeof info.url === "string" && info.url !== "") {
-    const prevAttempt = tabAttemptIds.get(tabId);
     const nextOrigin = originOfURL(info.url);
-    if (prevAttempt?.origin && nextOrigin && prevAttempt.origin !== nextOrigin) tabAttemptIds.delete(tabId);
+    if (nextOrigin) void clearTabAttemptIdIfOriginMismatch(tabId, nextOrigin);
     const nextKey = postingKey(info.url);
     void submitTracker.get(tabId).then(rec => {
       const recKey = rec?.appKey ?? (rec ? postingKey(rec.tabURL ?? rec.url) : null);
@@ -1678,7 +1912,7 @@ chrome.tabs.onRemoved.addListener(tabId => {
   const waiter = pendingSubmitWaiters.get(tabId);
   if (waiter) { pendingSubmitWaiters.delete(tabId); waiter.onRemoved(); }
   noFieldsTabs.delete(tabId);
-  tabAttemptIds.delete(tabId);
+  void clearTabAttemptId(tabId);
   void applied.dismiss(tabId);
   void frameRegistry.forget(tabId);
   void deferredBoot.forget(tabId);
@@ -1687,6 +1921,7 @@ chrome.tabs.onRemoved.addListener(tabId => {
   void clearSaveSearchGrant(tabId);
   clearFlowTimers(tabId);
   inFlightFlowSteps.delete(tabId);
+  inFlightFlowProbes.delete(tabId);
   void flowStore.clear(tabId);
 });
 
@@ -2159,16 +2394,88 @@ async function handle(msg: ToBackground, ctx: SenderContext): Promise<unknown> {
       for (const p of pages) { try { const h = new URL(p).hostname.toLowerCase(); if (h) hosts.add(h); } catch { /* ignore */ } }
       for (const h of hosts) if (hostDisabled(snap.bank, h)) return { error: `Diagnostic capture is disabled for ${h}.`, code: "disabled" };
 
-      const cap = await toFrames<Record<string, unknown>>(
-        { type: "captureDiagnostic" },
-        { registered: id => frameRegistry.list(id), tabId: tab.id, frameId: 0, timeoutMs: 10_000 },
+      const regIds = await frameRegistry.list(tab.id).catch(() => [] as number[]);
+      const frameIds = [...new Set([0, ...regIds])].sort((a, b) => a - b);
+      const cap = await fanOut<Record<string, unknown>>(
+        frameIds,
+        frameId => chrome.tabs.sendMessage(tab.id!, { type: "captureDiagnostic" }, { frameId }),
+        ACCEPT.captureDiagnostic as (r: unknown) => r is Record<string, unknown>,
+        10_000,
       );
-      const ans = cap.answered[0]?.reply;
+      const topEntry = cap.answered.find(a => a.frameId === 0);
+      const ans = topEntry?.reply;
       if (!ans || typeof ans.html !== "string" || !Array.isArray(ans.inventory)) {
-        return { error: (typeof ans?.error === "string" && ans.error) || cap.failed[0]?.error || "Could not capture page.", code: "capture" };
+        return { error: (typeof ans?.error === "string" && ans.error) || cap.failed.find(f => f.frameId === 0)?.error || cap.failed[0]?.error || "Could not capture page.", code: "capture" };
       }
+      for (const a of cap.answered) {
+        const fh = typeof a.reply.host === "string" ? a.reply.host.toLowerCase() : "";
+        if (fh && hostDisabled(snap.bank, fh)) return { error: `Diagnostic capture is disabled for ${fh}.`, code: "disabled" };
+      }
+      const enc = new TextEncoder();
+      const bytes = (v: unknown): number => enc.encode(JSON.stringify(v)).byteLength + 1;
+      const omitted = { failed: cap.failed.filter(f => f.frameId !== 0).length, no_host: 0, too_large: 0, limit: 0 };
+      const usable: Array<{ frameId: number; host: string; capture: Record<string, unknown>; fields: number }> = [];
+      for (const { frameId, reply: r } of cap.answered) {
+        if (frameId === 0) continue;
+        if (typeof r.html !== "string" || !r.html.trim() || !Array.isArray(r.inventory)) { omitted.failed++; continue; }
+        const fh = typeof r.host === "string" ? r.host.toLowerCase() : "";
+        // An opaque frame (a sandboxed srcdoc) has no host, and the receiver refuses a whole capture over one.
+        if (!diagnosticHostOk(fh)) { omitted.no_host++; continue; }
+        usable.push({
+          frameId,
+          host: fh,
+          fields: r.inventory.length,
+          capture: {
+            frame_id: frameId,
+            host: fh,
+            portal: typeof r.portal === "string" ? r.portal : "other",
+            html: r.html,
+            ...(r.html_truncated === true ? { html_truncated: true } : {}),
+            inventory: r.inventory,
+            ...(typeof r.inventory_total === "number" ? { inventory_total: r.inventory_total } : {}),
+            ...(r.inventory_truncated === true ? { inventory_truncated: true } : {}),
+            ...(r.trace ? { trace: r.trace } : {}),
+          },
+        });
+      }
+      // Frames holding fields come first, so an advert never takes the application form's place.
+      usable.sort((a, b) => Number(b.fields > 0) - Number(a.fields > 0) || a.frameId - b.frameId);
+      const chosen: typeof usable = [];
+      let room = MAX_DIAG_PAYLOAD_BYTES - DIAG_FRAMES_OVERHEAD_BYTES - bytes(ans);
+      for (const f of usable) {
+        if (chosen.length >= MAX_DIAG_FRAMES) { omitted.limit++; continue; }
+        const size = bytes(f.capture);
+        if (size > room) { omitted.too_large++; continue; }
+        room -= size;
+        chosen.push(f);
+      }
+      // A login can belong to an embedded frame's origin (a Workday frame in a careers page), so read each captured one's
+      // before anything is redacted. A frame registered without a matching origin is looked up by the host it answered with.
+      const entries = new Map((await frameRegistry.entries(tab.id).catch(() => [])).map(e => [e.frameId, e.origin]));
+      const origins = new Set<string>();
+      for (const f of chosen) {
+        const o = entries.get(f.frameId);
+        origins.add(o && hostOfURL(o) === f.host ? o : `https://${f.host}`);
+      }
+      for (const o of origins) await credentials.hydrateActiveSecrets(o);
+      const activeSecrets = credentialSecrets(await credentials.hydrateActiveSecrets(originOfUrl(tab.url)));
+      const payload = scrubDiagnosticCapture(ans, activeSecrets);
+      // Redacting can lengthen a capture, so the size is checked again.
+      room = MAX_DIAG_PAYLOAD_BYTES - DIAG_FRAMES_OVERHEAD_BYTES - bytes(payload);
+      const subframes: Array<Record<string, unknown>> = [];
+      for (const f of chosen) {
+        const entry = scrubDiagnosticCapture(f.capture, activeSecrets);
+        const size = bytes(entry);
+        if (size > room) { omitted.too_large++; continue; }
+        room -= size;
+        subframes.push(entry);
+      }
+      if (subframes.length > 0) payload.frames = subframes;
+      const framesOmitted: OmittedFrames = Object.fromEntries(Object.entries(omitted).filter(([, n]) => n > 0));
+      const incomplete = Object.keys(framesOmitted).length > 0;
+      if (incomplete) payload.frames_omitted = framesOmitted;
       let chunks: string[];
-      try { chunks = chunkDiagnosticPayload(JSON.stringify(ans)); } catch (e) {
+      try { chunks = chunkDiagnosticPayload(JSON.stringify(payload)); } catch (e) {
         return { error: e instanceof Error ? e.message : String(e), code: "too_large" };
       }
       const uploadId = `diag_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
@@ -2179,8 +2486,11 @@ async function handle(msg: ToBackground, ctx: SenderContext): Promise<unknown> {
           return { error: typeof rec?.error === "string" ? rec.error : "Chunk upload failed.", code: typeof rec?.code === "string" ? rec.code : "native" };
         }
       }
-      return native({ op: "diagnosticBundleFinish", uploadId, chunkCount: chunks.length }, NATIVE_OP_BUDGET_MS.diagnosticBundle);
-
+      const done = await native({ op: "diagnosticBundleFinish", uploadId, chunkCount: chunks.length }, NATIVE_OP_BUDGET_MS.diagnosticBundle);
+      const saved = replyRecord(done);
+      if (saved === null || isHostError(done)) return done;
+      const cut = payload.html_truncated === true || subframes.some(f => f.html_truncated === true);
+      return { ...saved, ...(incomplete ? { frames_omitted: framesOmitted } : {}), ...(cut ? { html_truncated: true } : {}) };
     }
     case "bootContent": {
       if (ctx.tabId === undefined || ctx.frameId === undefined) return { error: "not from a frame", code: "bad_request" };
@@ -2375,8 +2685,8 @@ async function handle(msg: ToBackground, ctx: SenderContext): Promise<unknown> {
       const [own, tabHost] = hosts;
       if (own === undefined) return { error: "fill report refused: the page's host could not be determined", code: "bad_request" };
       if (report.v === 2) {
-        const { attemptId: _pageAttempt, ...restReport } = report;
-        const attemptId = getTabAttemptId(ctx.tabId);
+        const { attemptId: pageAttempt, ...restReport } = report;
+        const attemptId = await resolveTabAttemptId(ctx.tabId, report.trigger, pageAttempt);
         let frameTopology = report.frameTopology;
         if (report.trigger === "fill" && ctx.tabId !== undefined) {
           try {
@@ -2393,7 +2703,11 @@ async function handle(msg: ToBackground, ctx: SenderContext): Promise<unknown> {
         const enriched = validateFillReport({ ...restReport, ...(attemptId ? { attemptId } : {}), ...(frameTopology ? { frameTopology } : {}) });
         if (enriched !== null) report = enriched;
       }
-      await sendFillReport(report, own, tabHost ?? own);
+      // A login can be saved under an embedded frame's own origin as well as the tab's.
+      const pageOrigin = originOfUrl(ctx.tabURL) ?? ctx.origin;
+      if (ctx.origin !== pageOrigin) await credentials.hydrateActiveSecrets(ctx.origin);
+      const activeSecrets = credentialSecrets(await credentials.hydrateActiveSecrets(pageOrigin));
+      await sendFillReport(report, own, tabHost ?? own, undefined, activeSecrets);
       return { ok: true };
     }
     case "exportFillReports": {
@@ -2532,11 +2846,7 @@ async function handle(msg: ToBackground, ctx: SenderContext): Promise<unknown> {
         await haltMultiStepFlow(tabId, rec.flowId, "origin_changed", undefined, rec.stepCount, rec.maxSteps);
         return { ok: false };
       }
-      if (msg.stepSignature === rec.lastStepSignature) return { ok: false };
-      clearFlowTimers(tabId);
-      const running = await flowStore.markRunning(tabId, rec.flowId, msg.stepSignature);
-      if (!running) return { ok: false };
-      void runMultiStepStep(tabId, rec.flowId).catch(() => undefined);
+      scheduleFlowTransitionProbe(tabId, rec.flowId);
       return { ok: true };
     }
     case "attachResume": {

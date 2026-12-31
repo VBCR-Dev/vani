@@ -23,10 +23,23 @@ pub(crate) fn real_vani() -> Option<PathBuf> {
 
 #[test]
 fn only_scripts_and_mach_o_programs_run_on_a_mac() {
-    for head in [&b"#!/b"[..], b"#!", b"\xcf\xfa\xed\xfe", b"\xfe\xed\xfa\xcf", b"\xca\xfe\xba\xbe"] {
+    for head in [
+        &b"#!/b"[..],
+        b"#!",
+        b"\xcf\xfa\xed\xfe",
+        b"\xfe\xed\xfa\xcf",
+        b"\xca\xfe\xba\xbe",
+    ] {
         assert!(is_runnable_on_a_mac(head), "{head:?}");
     }
-    for head in [&b""[..], b"#", b"\xcf\xfa\xed", b"\x7f\x01\x02\x03", b"\x7fELF", b"echo"] {
+    for head in [
+        &b""[..],
+        b"#",
+        b"\xcf\xfa\xed",
+        b"\x7f\x01\x02\x03",
+        b"\x7fELF",
+        b"echo",
+    ] {
         assert!(!is_runnable_on_a_mac(head), "{head:?}");
     }
 }
@@ -685,7 +698,7 @@ mod children {
             ("trap '' TERM; sleep 8 & sleep 8", 0.3),
         ] {
             // Held by the reader thread for as long as it runs.
-            let held: Arc<dyn Fn(&[u8]) + Send + Sync> = Arc::new(|_| {});
+            let held: StdoutCallback = Arc::new(|_| {});
             let weak: Weak<_> = Arc::downgrade(&held);
             let started = Instant::now();
             let out = run(

@@ -10,8 +10,9 @@ use gpui_kit::component::label::Label;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Div, ElementId, Entity, Focusable, InteractiveElement as _, IntoElement,
-    KeyDownEvent, ParentElement, RenderOnce, SharedString, Styled as _, Window, div, px, relative,
+    AnyElement, App, AppContext as _, Context, Div, ElementId, Entity, Focusable,
+    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement, RenderOnce, SharedString,
+    Styled as _, Window, div, px, relative,
 };
 
 use vani_kit::user_facing_error::{self, UserFacingError};
@@ -22,7 +23,11 @@ use crate::responsive_layout::{Sheet, close_sheet};
 use crate::vani_chrome::{SemanticTone, TextStyles as _};
 
 /// What the words call the computer the app runs on.
-pub(crate) const THIS_COMPUTER: &str = if cfg!(target_os = "macos") { "this Mac" } else { "this computer" };
+pub(crate) const THIS_COMPUTER: &str = if cfg!(target_os = "macos") {
+    "this Mac"
+} else {
+    "this computer"
+};
 
 /// A titled group of a settings form, with an optional caption under its rows.
 #[derive(IntoElement)]
@@ -35,7 +40,12 @@ pub(crate) struct FormSection {
 
 impl FormSection {
     pub fn new(id: impl Into<SharedString>, title: impl Into<SharedString>) -> Self {
-        Self { id: id.into(), title: title.into(), footer: None, children: Vec::new() }
+        Self {
+            id: id.into(),
+            title: title.into(),
+            footer: None,
+            children: Vec::new(),
+        }
     }
 
     pub fn footer(mut self, text: impl Into<SharedString>) -> Self {
@@ -52,10 +62,19 @@ impl ParentElement for FormSection {
 
 impl RenderOnce for FormSection {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let footer = self.footer.map(|text| caption(SharedString::from(format!("{}.footer", self.id)), text, cx));
+        let footer = self
+            .footer
+            .map(|text| caption(SharedString::from(format!("{}.footer", self.id)), text, cx));
         AccessibleSectionCard::new(self.id, self.title)
             .style(AccessibleSectionCardStyle::Panel)
-            .child(v_flex().w_full().min_w_0().gap_3().children(self.children).children(footer))
+            .child(
+                v_flex()
+                    .w_full()
+                    .min_w_0()
+                    .gap_3()
+                    .children(self.children)
+                    .children(footer),
+            )
     }
 }
 
@@ -78,23 +97,51 @@ pub(crate) fn icon_line(
         .items_start()
         .gap_1p5()
         .text_color(color)
-        .child(Icon::new(icon).with_size(px(14.)).mt(px(2.)).flex_shrink_0())
-        .child(Label::new(text).id(id).min_w_0().font_caption().text_color(color))
+        .child(
+            Icon::new(icon)
+                .with_size(px(14.))
+                .mt(px(2.))
+                .flex_shrink_0(),
+        )
+        .child(
+            Label::new(text)
+                .id(id)
+                .min_w_0()
+                .font_caption()
+                .text_color(color),
+        )
 }
 
 /// The label column of a form; beside it the control has the rest.
 const LABEL_WIDTH: f32 = 170.;
 
 /// A label and its control on one line, the label's column the same in every row.
-pub(crate) fn labeled_row(label: impl Into<SharedString>, control: impl IntoElement) -> gpui_kit::Div {
+pub(crate) fn labeled_row(
+    label: impl Into<SharedString>,
+    control: impl IntoElement,
+) -> gpui_kit::Div {
     // The label is plain text to assistive technology: the control already says it.
     h_flex()
         .w_full()
         .min_w_0()
         .items_start()
         .gap_3()
-        .child(div().w(px(LABEL_WIDTH)).flex_shrink_0().pt(px(6.)).line_height(relative(1.3)).child(label.into()))
-        .child(h_flex().flex_1().min_w_0().min_h(px(32.)).gap_2().child(control))
+        .child(
+            div()
+                .w(px(LABEL_WIDTH))
+                .flex_shrink_0()
+                .pt(px(6.))
+                .line_height(relative(1.3))
+                .child(label.into()),
+        )
+        .child(
+            h_flex()
+                .flex_1()
+                .min_w_0()
+                .min_h(px(32.))
+                .gap_2()
+                .child(control),
+        )
 }
 
 /// A value that is only read, beside its label.
@@ -121,8 +168,17 @@ pub(crate) fn empty_state(
         .justify_center()
         .gap_2()
         .p_6()
-        .child(Icon::new(icon).with_size(px(36.)).text_color(cx.theme().muted_foreground))
-        .child(Label::new(title).id(SharedString::from(format!("{id}.title"))).font_title3().font_semibold())
+        .child(
+            Icon::new(icon)
+                .with_size(px(36.))
+                .text_color(cx.theme().muted_foreground),
+        )
+        .child(
+            Label::new(title)
+                .id(SharedString::from(format!("{id}.title")))
+                .font_title3()
+                .font_semibold(),
+        )
         .child(
             Label::new(description)
                 .id(SharedString::from(format!("{id}.description")))
@@ -154,16 +210,30 @@ impl Picker {
         options: Vec<(SharedString, SharedString)>,
         on_pick: impl Fn(&str, &mut Window, &mut App) + 'static,
     ) -> Self {
-        Self { id: id.into(), label: label.into(), selected: selected.into(), options, on_pick: Rc::new(on_pick) }
+        Self {
+            id: id.into(),
+            label: label.into(),
+            selected: selected.into(),
+            options,
+            on_pick: Rc::new(on_pick),
+        }
     }
 }
 
 impl RenderOnce for Picker {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let Self { id, label, selected, options, on_pick } = self;
+        let Self {
+            id,
+            label,
+            selected,
+            options,
+            on_pick,
+        } = self;
         // A value with no words of its own is shown as it is, never as another choice.
-        let shown =
-            options.iter().find(|(value, _)| *value == selected).map_or_else(|| selected.clone(), |o| o.1.clone());
+        let shown = options
+            .iter()
+            .find(|(value, _)| *value == selected)
+            .map_or_else(|| selected.clone(), |o| o.1.clone());
         let menu = Button::new(id)
             .outline()
             // The menu's own box does not shrink with the row, so a long choice is cut here.
@@ -172,14 +242,17 @@ impl RenderOnce for Picker {
             .accessibility_label(format!("{label}: {shown}"))
             .dropdown_caret(true)
             .dropdown_menu(move |menu, _, _| {
-                options.iter().fold(menu.scrollable(true).max_h(px(320.)).max_w(px(640.)), |menu, (value, words)| {
-                    let (value, on_pick) = (value.clone(), Rc::clone(&on_pick));
-                    menu.item(
-                        PopupMenuItem::new(words.clone())
-                            .checked(value == selected)
-                            .on_click(move |_, window, cx| on_pick(&value, window, cx)),
-                    )
-                })
+                options.iter().fold(
+                    menu.scrollable(true).max_h(px(320.)).max_w(px(640.)),
+                    |menu, (value, words)| {
+                        let (value, on_pick) = (value.clone(), Rc::clone(&on_pick));
+                        menu.item(
+                            PopupMenuItem::new(words.clone())
+                                .checked(value == selected)
+                                .on_click(move |_, window, cx| on_pick(&value, window, cx)),
+                        )
+                    },
+                )
             });
         div().min_w_0().child(menu)
     }
@@ -194,7 +267,11 @@ pub(crate) fn text_input<V: 'static>(
     on_change: impl Fn(&mut V, String, &mut Context<V>) + 'static,
 ) -> Entity<InputState> {
     let (value, placeholder) = (value.to_owned(), placeholder.into());
-    let state = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder).default_value(value));
+    let state = cx.new(|cx| {
+        InputState::new(window, cx)
+            .placeholder(placeholder)
+            .default_value(value)
+    });
     // Lives as long as the view and the field do.
     cx.subscribe(&state, move |view, state, event: &InputEvent, cx| {
         if matches!(event, InputEvent::Change) {
@@ -215,7 +292,11 @@ pub(crate) fn text_area<V: 'static>(
     on_change: impl Fn(&mut V, String, &mut Context<V>) + 'static,
 ) -> Entity<TextareaState> {
     let value = value.to_owned();
-    let state = cx.new(|cx| TextareaState::new(window, cx).rows(rows).default_value(value));
+    let state = cx.new(|cx| {
+        TextareaState::new(window, cx)
+            .rows(rows)
+            .default_value(value)
+    });
     cx.subscribe(&state, move |view, state, event: &InputEvent, cx| {
         if matches!(event, InputEvent::Change) {
             let text = state.read(cx).value().to_string();
@@ -243,7 +324,10 @@ pub(crate) fn focus_first(field: &impl Focusable, window: &mut Window, cx: &mut 
 
 /// The root of a sheet whose primary action is `confirm`: Enter runs it from a field, and from anywhere else that has no
 /// use for the key. (The dialog around the sheet tells only itself of the second.)
-pub(crate) fn confirming<V: 'static>(cx: &Context<V>, confirm: fn(&mut V, &mut Window, &mut Context<V>)) -> Div {
+pub(crate) fn confirming<V: 'static>(
+    cx: &Context<V>,
+    confirm: fn(&mut V, &mut Window, &mut Context<V>),
+) -> Div {
     div()
         .size_full()
         .on_action(cx.listener(move |this, _: &Confirm, window, cx| confirm(this, window, cx)))
@@ -258,7 +342,11 @@ pub(crate) fn confirming<V: 'static>(cx: &Context<V>, confirm: fn(&mut V, &mut W
 }
 
 /// Closes the sheet once its change is saved. One that was refused stays, with the reason in its error slot.
-pub(crate) fn close_when_saved<V: Sheet>(saving: Completion<bool>, window: &Window, cx: &Context<V>) {
+pub(crate) fn close_when_saved<V: Sheet>(
+    saving: Completion<bool>,
+    window: &Window,
+    cx: &Context<V>,
+) {
     cx.spawn_in(window, async move |this, cx| {
         if saving.await {
             // A sheet closed meanwhile has nothing left to close.
