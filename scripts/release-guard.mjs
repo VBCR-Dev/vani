@@ -4,7 +4,7 @@
 import { pathToFileURL } from "node:url";
 
 // Workflows that run on every push to main. security.yml is left out: it runs only when dependency files change.
-export const REQUIRED_WORKFLOWS = ["extension-ci.yml", "fresh-install.yml", "go-quality.yml", "macos-swift-ci.yml"];
+export const REQUIRED_WORKFLOWS = ["app-ci.yml", "extension-ci.yml", "fresh-install.yml", "go-quality.yml", "macos-swift-ci.yml"];
 
 const REQUEST_TIMEOUT_MS = 30_000;
 
