@@ -255,6 +255,59 @@ describe("detectChallengeGate", () => {
     expect(gate?.kind).toBe("captcha");
     expect(gate?.provider).toBe("turnstile");
   });
+
+  test("detects active CAPTCHA widgets inside closed shadow roots without false positives on passive badges", () => {
+    const g = globalThis as Record<string, unknown>;
+    const savedChrome = g.chrome;
+    try {
+      const d = new MockDoc();
+      const host = d.el("div", { id: "closed-host" });
+      const closedSr = new MockShadowRoot(host);
+      (closedSr as unknown as { mode: string }).mode = "closed";
+      closedSr.append(d.el("div", { class: "g-recaptcha", "data-sitekey": "synthetic-key" }));
+      d.body.append(host);
+
+      const closedMap = new WeakMap<Element, ShadowRoot>([
+        [host as unknown as Element, closedSr as unknown as ShadowRoot],
+      ]);
+      g.chrome = { dom: { openOrClosedShadowRoot: (el: Element) => closedMap.get(el) ?? null } };
+
+      const gate = detectChallengeGate(asDoc(d));
+      expect(gate?.kind).toBe("captcha");
+      expect(gate?.provider).toBe("recaptcha");
+
+      // Passive invisible reCAPTCHA badge inside a closed shadow root must NOT trigger a gate.
+      const dPassive = new MockDoc();
+      const passiveHost = dPassive.el("div", { id: "passive-closed-host" });
+      const passiveSr = new MockShadowRoot(passiveHost);
+      (passiveSr as unknown as { mode: string }).mode = "closed";
+      const badge = dPassive.el("div", { class: "grecaptcha-badge" }).append(
+        dPassive.el("iframe", { src: "https://www.google.com/recaptcha/api2/anchor?k=abc&size=invisible", title: "reCAPTCHA" }),
+      );
+      passiveSr.append(badge);
+      dPassive.body.append(passiveHost);
+      closedMap.set(passiveHost as unknown as Element, passiveSr as unknown as ShadowRoot);
+
+      expect(detectChallengeGate(asDoc(dPassive))).toBeNull();
+    } finally {
+      g.chrome = savedChrome;
+    }
+  });
+
+  test("reuses pre-collected roots context without re-walking querySelectorAll('*')", () => {
+    const d = new MockDoc();
+    d.body.append(d.el("input", { type: "email", name: "email" }));
+    let starCalls = 0;
+    const origQsa = d.querySelectorAll.bind(d);
+    d.querySelectorAll = (sel: string) => {
+      if (sel === "*") starCalls++;
+      return origQsa(sel);
+    };
+
+    const gate = detectChallengeGate(asDoc(d), { roots: [asDoc(d)] });
+    expect(gate).toBeNull();
+    expect(starCalls).toBe(0);
+  });
 });
 
 describe("createChallengeHandoff", () => {

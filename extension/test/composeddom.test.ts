@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { installShadowHook, getRecordedShadowRoot } from "../src/shadow-hook";
 import {
+  collectScanRoots,
   composedClosest,
   composedGetById,
   composedParent,
@@ -14,6 +15,7 @@ import {
   composedQueryFirst,
   composedRoots,
   composedRootsFor,
+  documentOrigin,
   observeComposedRoots,
   shadowRootOf,
 } from "../src/composeddom";
@@ -276,6 +278,71 @@ describe("composeddom traversal on Chrome and Safari-equivalent closed shadow ro
     const stop = observeComposedRoots(el as unknown as Element, () => {});
     expect(() => stop()).not.toThrow();
     expect(() => stop()).not.toThrow();
+  });
+
+  test("collectScanRoots discovers open/closed shadow roots and verified same-origin iframes while rejecting cross-origin and opaque frames", () => {
+    const setLoc = (doc: FDocument, loc: { origin: string; href: string }) => {
+      Object.defineProperty(doc, "location", { value: loc, configurable: true });
+    };
+    const topDoc = new FDocument();
+    setLoc(topDoc, new URL("https://acme.myworkdayjobs.com/en-US/Careers/login"));
+
+    const openHost = topDoc.el("div", { id: "open-host" });
+    const openSr = attachFakeShadow(topDoc, openHost, "open");
+    const closedHost = topDoc.el("div", { id: "closed-host" });
+    const closedSr = attachFakeShadow(topDoc, closedHost, "closed");
+    const closedMap = new WeakMap<Element, ShadowRoot>([[closedHost as unknown as Element, closedSr as unknown as ShadowRoot]]);
+    g.chrome = { dom: { openOrClosedShadowRoot: (el: Element) => closedMap.get(el) ?? null } };
+
+    // Verified same-origin iframe
+    const sameDoc = new FDocument();
+    setLoc(sameDoc, new URL("https://acme.myworkdayjobs.com/embed/signin"));
+    const sameFrame = topDoc.el("iframe", { id: "same-frame" }) as FElement & { contentDocument: FDocument };
+    sameFrame.contentDocument = sameDoc;
+
+    // Cross-origin iframe (different host)
+    const crossDoc = new FDocument();
+    setLoc(crossDoc, new URL("https://evil.example.com/embed/signin"));
+    const crossFrame = topDoc.el("iframe", { id: "cross-frame" }) as FElement & { contentDocument: FDocument };
+    crossFrame.contentDocument = crossDoc;
+
+    // Different-port iframe
+    const portDoc = new FDocument();
+    setLoc(portDoc, new URL("https://acme.myworkdayjobs.com:8443/embed/signin"));
+    const portFrame = topDoc.el("iframe", { id: "port-frame" }) as FElement & { contentDocument: FDocument };
+    portFrame.contentDocument = portDoc;
+
+    // Sandboxed iframe without allow-same-origin
+    const sandboxDoc = new FDocument();
+    setLoc(sandboxDoc, new URL("https://acme.myworkdayjobs.com/embed/sandboxed"));
+    const sandboxFrame = topDoc.el("iframe", { id: "sandbox-frame", sandbox: "allow-scripts" }) as FElement & { contentDocument: FDocument };
+    sandboxFrame.contentDocument = sandboxDoc;
+
+    // Opaque "null" origin iframe
+    const opaqueDoc = new FDocument();
+    setLoc(opaqueDoc, { origin: "null", href: "about:blank" });
+    const opaqueFrame = topDoc.el("iframe", { id: "opaque-frame" }) as FElement & { contentDocument: FDocument };
+    opaqueFrame.contentDocument = opaqueDoc;
+
+    topDoc.body.append(openHost, closedHost, sameFrame, crossFrame, portFrame, sandboxFrame, opaqueFrame);
+
+    expect(documentOrigin(topDoc as unknown as Document)).toBe("https://acme.myworkdayjobs.com");
+    expect(documentOrigin(opaqueDoc as unknown as Document)).toBeNull();
+
+    const roots = collectScanRoots(topDoc as unknown as Document);
+    expect(roots).toContain(topDoc as unknown as ParentNode);
+    expect(roots).toContain(openSr as unknown as ParentNode);
+    expect(roots).toContain(closedSr as unknown as ParentNode);
+    expect(roots).toContain(sameDoc as unknown as ParentNode);
+    expect(roots).not.toContain(crossDoc as unknown as ParentNode);
+    expect(roots).not.toContain(portDoc as unknown as ParentNode);
+    expect(roots).not.toContain(sandboxDoc as unknown as ParentNode);
+    expect(roots).not.toContain(opaqueDoc as unknown as ParentNode);
+
+    // Budget caps (maxRoots and maxNodes) are strictly respected.
+    expect(collectScanRoots(topDoc as unknown as Document, { maxRoots: 2 }).length).toBe(2);
+    expect(collectScanRoots(topDoc as unknown as Document, { maxNodes: 1 }).length).toBeGreaterThanOrEqual(1);
+    expect(collectScanRoots(topDoc as unknown as Document, { maxDepth: 0 })).toEqual([topDoc as unknown as ParentNode]);
   });
 });
 

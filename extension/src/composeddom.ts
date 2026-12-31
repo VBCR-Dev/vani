@@ -7,11 +7,21 @@ import { getRecordedShadowRoot } from "./shadow-hook";
 export const COMPOSED_MAX_DEPTH = 4;
 export const COMPOSED_MAX_NODES = 15_000;
 export const COMPOSED_MAX_MS = 200;
+export const SCAN_MAX_ROOTS = 64;
 
 export interface ComposedBudget {
   maxDepth?: number;
   maxNodes?: number;
   maxMs?: number;
+}
+
+export interface ScanRootOptions extends ComposedBudget {
+  /** Pre-discovered or extra roots to include alongside `root`. */
+  extraRoots?: readonly ParentNode[];
+  /** Maximum number of roots returned (default: SCAN_MAX_ROOTS = 64). */
+  maxRoots?: number;
+  /** Whether to descend into accessible same-origin `iframe.contentDocument` trees (default: true). */
+  includeIframes?: boolean;
 }
 
 /**
@@ -124,6 +134,211 @@ export function composedRoots(root: ParentNode | null | undefined, opts: Compose
   };
 
   visit(root, 0);
+  return out;
+}
+
+function localNameOf(el: Element): string {
+  const ln = (el as { localName?: string }).localName;
+  if (typeof ln === "string" && ln) return ln.toLowerCase();
+  const tn = (el as { tagName?: string }).tagName;
+  return typeof tn === "string" ? tn.toLowerCase() : "";
+}
+
+function normalizeHttpOrigin(raw: string | null | undefined): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed === "null") return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (!parsed.origin || parsed.origin === "null") return null;
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Resolve a Document's exact http(s) origin (`protocol + host + port`).
+ * Returns `null` for opaque (`"null"`), sandboxed, non-http(s), or unverifiable origins.
+ */
+export function documentOrigin(doc: Document | null | undefined): string | null {
+  if (!doc || typeof doc !== "object") return null;
+  try {
+    const winOrigin = (doc.defaultView as { origin?: unknown } | null | undefined)?.origin;
+    if (typeof winOrigin === "string") {
+      if (winOrigin === "null") return null;
+      const norm = normalizeHttpOrigin(winOrigin);
+      if (norm) return norm;
+    }
+  } catch {
+    return null;
+  }
+  try {
+    const loc = (doc as { location?: { origin?: unknown; href?: unknown } | null }).location;
+    if (loc) {
+      if (typeof loc.origin === "string") {
+        if (loc.origin === "null") return null;
+        const norm = normalizeHttpOrigin(loc.origin);
+        if (norm) return norm;
+      }
+      if (typeof loc.href === "string") {
+        const norm = normalizeHttpOrigin(loc.href);
+        if (norm) return norm;
+      }
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function isSandboxedOpaqueIframe(el: Element): boolean {
+  try {
+    const raw = typeof el.getAttribute === "function" ? el.getAttribute("sandbox") : null;
+    if (raw === null) return false;
+    const tokens = raw.toLowerCase().trim().split(/\s+/).filter(Boolean);
+    return !tokens.includes("allow-same-origin");
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * Verify that `childDoc` (and its enclosing `iframe`, when provided) shares the exact non-opaque
+ * origin of `topDoc`. Rejects opaque `"null"`, sandboxed, cross-origin, and unverifiable frames.
+ */
+export function isSameOriginIframe(
+  topDoc: Document | null | undefined,
+  childDoc: Document | null | undefined,
+  iframeEl?: Element | null,
+): boolean {
+  if (!topDoc || !childDoc) return false;
+  if (childDoc === topDoc) return true;
+  if (iframeEl && isSandboxedOpaqueIframe(iframeEl)) return false;
+  const topOrigin = documentOrigin(topDoc);
+  if (!topOrigin) return false;
+  const childOrigin = documentOrigin(childDoc);
+  if (!childOrigin) return false;
+  return childOrigin === topOrigin;
+}
+
+/**
+ * Filter a pre-collected root list so any secondary `Document` (e.g., iframe `contentDocument`)
+ * is retained only when it satisfies exact top-document origin equality.
+ */
+export function filterSameOriginRoots(
+  topDoc: Document | null | undefined,
+  roots: readonly ParentNode[],
+): ParentNode[] {
+  if (!topDoc) return [];
+  const out: ParentNode[] = [];
+  const seen = new Set<ParentNode>();
+  for (const r of roots) {
+    if (!r || seen.has(r)) continue;
+    if (typeof (r as { querySelectorAll?: unknown }).querySelectorAll !== "function") continue;
+    const nt = (r as { nodeType?: number }).nodeType;
+    if (nt === 9 && r !== topDoc) {
+      let frameEl: Element | null = null;
+      try {
+        frameEl = ((r as Document).defaultView as { frameElement?: Element | null } | null | undefined)?.frameElement ?? null;
+      } catch {
+        continue;
+      }
+      if (!isSameOriginIframe(topDoc, r as Document, frameEl)) continue;
+    }
+    seen.add(r);
+    out.push(r);
+  }
+  return out;
+}
+
+/**
+ * Shared budgeted root collector across open shadow roots, closed shadow roots (via `shadowRootOf`),
+ * and verified same-origin `iframe.contentDocument` trees.
+ * Enforces `COMPOSED_MAX_DEPTH`, `COMPOSED_MAX_NODES`, `COMPOSED_MAX_MS`, and `SCAN_MAX_ROOTS`
+ * and requires exact top-document origin equality on every traversed iframe.
+ */
+export function collectScanRoots(
+  root: ParentNode | null | undefined,
+  opts: ScanRootOptions = {},
+): ParentNode[] {
+  if (!root || typeof (root as { querySelectorAll?: unknown }).querySelectorAll !== "function") return [];
+  const maxDepth = opts.maxDepth ?? COMPOSED_MAX_DEPTH;
+  const maxNodes = opts.maxNodes ?? COMPOSED_MAX_NODES;
+  const maxMs = opts.maxMs ?? COMPOSED_MAX_MS;
+  const maxRoots = opts.maxRoots ?? SCAN_MAX_ROOTS;
+  const includeIframes = opts.includeIframes ?? true;
+  const t0 = nowMs();
+
+  const topDoc: Document | null =
+    (root as { nodeType?: number }).nodeType === 9
+      ? (root as Document)
+      : ((root as { ownerDocument?: Document | null }).ownerDocument ?? null);
+
+  const seen = new Set<ParentNode>();
+  const out: ParentNode[] = [];
+  const queue: Array<{ node: ParentNode; depth: number }> = [];
+
+  const enqueue = (node: ParentNode | null | undefined, depth: number): void => {
+    if (!node || seen.has(node) || out.length >= maxRoots) return;
+    if (typeof (node as { querySelectorAll?: unknown }).querySelectorAll !== "function") return;
+    const nt = (node as { nodeType?: number }).nodeType;
+    if (nt === 9 && topDoc && node !== topDoc) {
+      let frameEl: Element | null = null;
+      try {
+        frameEl = ((node as Document).defaultView as { frameElement?: Element | null } | null | undefined)?.frameElement ?? null;
+      } catch {
+        return;
+      }
+      if (!isSameOriginIframe(topDoc, node as Document, frameEl)) return;
+    }
+    seen.add(node);
+    out.push(node);
+    queue.push({ node, depth });
+  };
+
+  enqueue(root, 0);
+  if (opts.extraRoots) {
+    for (const r of opts.extraRoots) enqueue(r, 0);
+  }
+
+  let scanned = 0;
+  let capped = false;
+  for (let qi = 0; qi < queue.length && !capped && out.length < maxRoots; qi++) {
+    const { node, depth } = queue[qi]!;
+    const own = shadowRootOf(node as Element);
+    if (own && depth < maxDepth) enqueue(own, depth + 1);
+    if (depth >= maxDepth) continue;
+
+    let all: Element[];
+    try {
+      all = Array.from(node.querySelectorAll("*"));
+    } catch {
+      continue;
+    }
+    for (const el of all) {
+      if (capped || out.length >= maxRoots) break;
+      if (++scanned > maxNodes || ((scanned & 255) === 0 && nowMs() - t0 > maxMs)) {
+        capped = true;
+        break;
+      }
+      const sr = shadowRootOf(el);
+      if (sr) enqueue(sr, depth + 1);
+      if (includeIframes && localNameOf(el) === "iframe") {
+        if (isSandboxedOpaqueIframe(el)) continue;
+        try {
+          const childDoc = (el as HTMLIFrameElement).contentDocument;
+          if (childDoc && topDoc && isSameOriginIframe(topDoc, childDoc, el)) {
+            enqueue(childDoc, depth + 1);
+          }
+        } catch {
+          // Cross-origin iframe: cannot access contentDocument; iframe element itself is still inspected in its parent root.
+        }
+      }
+    }
+  }
+
   return out;
 }
 
