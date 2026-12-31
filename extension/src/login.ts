@@ -8,10 +8,8 @@ import { setText, setTextAsTyped } from "./fill";
 import {
   collectScanRoots,
   composedClosest,
-  composedGetById,
   composedParent,
   composedQueryAll,
-  composedQueryFirst,
   filterSameOriginRoots,
 } from "./composeddom";
 import { detectChallengeGate, type ChallengeGate } from "./gates";
@@ -36,6 +34,11 @@ const SIGNIN_CONTEXT_RE = /\b(sign[\s_-]?in|log[\s_-]?in|login|signin)\b/i;
 const SEARCH_RE = /\b(search|keyword|query|filter|find[\s_-]?jobs?)\b/i;
 const SKIP_INPUT_TYPES = new Set(["hidden", "submit", "button", "reset", "checkbox", "radio", "file", "image", "range", "color", "date", "time", "datetime-local", "month", "week", "search"]);
 const MODAL_SELECTOR = 'dialog[open], [role="dialog"], [role="alertdialog"], [aria-modal="true"]';
+const HEADING_SELECTOR = 'h1, h2, h3, legend, [role="heading"]';
+/** Wording of a control that moves a whole form on. A show-password toggle, a clear or a help button has none of it. */
+const ACTION_RE = /\b(sign[\s_-]?(in|up)|log[\s_-]?in|login|create[\s_-]?account|register|registration|continue|next|proceed|submit)\b/i;
+const MAX_LABELLED_BY = 16;
+const MAX_SCOPE_DEPTH = 64;
 const CONTEXT_SELECTOR = 'h1, h2, h3, legend, button, input[type="submit"], [role="heading"]';
 
 function localNameOf(el: Element): string {
@@ -74,36 +77,70 @@ function isVisibleInput(el: HTMLInputElement): boolean {
   return true;
 }
 
-function labelTextOf(el: HTMLInputElement): string {
+/** Label and id lookups over the roots already collected: each root is indexed at most once, so a lookup never walks the DOM again. */
+interface LabelLookup {
+  byId(el: Element, id: string): Element | null;
+  labelFor(el: Element, id: string): Element | null;
+}
+
+function createLabelLookup(roots: readonly ParentNode[]): LabelLookup {
+  const labels = new Map<ParentNode, Map<string, Element>>();
+  const ids = new Map<ParentNode, Map<string, Element>>();
+  const indexOf = (cache: Map<ParentNode, Map<string, Element>>, root: ParentNode, selector: string, attr: string): Map<string, Element> => {
+    let index = cache.get(root);
+    if (index) return index;
+    index = new Map();
+    cache.set(root, index);
+    try {
+      for (const el of Array.from(root.querySelectorAll(selector))) {
+        const key = el.getAttribute(attr);
+        if (key && !index.has(key)) index.set(key, el);
+      }
+    } catch { /* an unreadable root labels nothing */ }
+    return index;
+  };
+  // The input's own root first, then its document, then the document's other known shadow roots. Never another frame's.
+  const near = (el: Element): Set<ParentNode> => {
+    const doc = el.ownerDocument;
+    const own = typeof el.getRootNode === "function" ? (el.getRootNode() as unknown as ParentNode) : doc;
+    const out = new Set<ParentNode>([own, doc]);
+    for (const r of roots) if ((r as unknown as Node).ownerDocument === doc) out.add(r);
+    return out;
+  };
+  return {
+    byId(el, id) {
+      for (const root of near(el)) {
+        const direct = (root as { getElementById?: (i: string) => Element | null }).getElementById;
+        const hit = typeof direct === "function" ? direct.call(root, id) : indexOf(ids, root, "[id]", "id").get(id);
+        if (hit) return hit;
+      }
+      return null;
+    },
+    labelFor(el, id) {
+      for (const root of near(el)) {
+        const hit = indexOf(labels, root, "label[for]", "for").get(id);
+        if (hit) return hit;
+      }
+      return null;
+    },
+  };
+}
+
+function labelTextOf(el: HTMLInputElement, lookup: LabelLookup): string {
   const parts: string[] = [];
-  const doc = el.ownerDocument;
-  const rootNode: ParentNode | null =
-    typeof el.getRootNode === "function" ? (el.getRootNode() as ParentNode) : doc;
   const aria = el.getAttribute("aria-label");
   if (aria) parts.push(aria);
   const labelledBy = el.getAttribute("aria-labelledby");
   if (labelledBy) {
-    for (const id of labelledBy.trim().split(/\s+/)) {
+    for (const id of labelledBy.trim().split(/\s+/, MAX_LABELLED_BY)) {
       if (!id) continue;
-      const ref =
-        composedGetById(rootNode, id)
-        ?? (rootNode !== doc ? composedGetById(doc, id) : null);
+      const ref = lookup.byId(el, id);
       if (ref?.textContent) parts.push(ref.textContent);
     }
   }
   const idAttr = el.getAttribute("id") || el.id;
   if (idAttr) {
-    const escaped = typeof CSS !== "undefined" && typeof CSS.escape === "function"
-      ? CSS.escape(idAttr)
-      : idAttr.replace(/"/g, '\\"');
-    const selector = `label[for="${escaped}"]`;
-    let lbl: Element | null = null;
-    if (rootNode && typeof (rootNode as { querySelector?: unknown }).querySelector === "function") {
-      try { lbl = rootNode.querySelector(selector); } catch { lbl = null; }
-    }
-    if (!lbl && rootNode !== doc) {
-      lbl = composedQueryFirst(doc, selector);
-    }
+    const lbl = lookup.labelFor(el, idAttr);
     if (lbl?.textContent) parts.push(lbl.textContent);
   }
   const parentLabel = composedClosest(el, "label");
@@ -154,56 +191,93 @@ function isEmailOrUserCandidate(el: HTMLInputElement, text: string): boolean {
   return EMAIL_OR_USER_RE.test(text);
 }
 
-function hasSemanticContext(node: ParentNode): boolean {
-  if (typeof (node as { querySelector?: unknown }).querySelector !== "function") return false;
-  try {
-    return node.querySelector(CONTEXT_SELECTOR) !== null;
-  } catch {
-    return false;
-  }
-}
-
 type BoundaryKind = "modal" | "form" | "container";
 
-function semanticBoundaryOf(el: HTMLInputElement): { scope: ParentNode; kind: BoundaryKind } {
-  const form = composedClosest(el, "form");
-  if (form) return { scope: form, kind: "form" };
+const isFieldInput = (el: HTMLInputElement): boolean =>
+  ["", "text", "email", "tel", "password"].includes((el.getAttribute("type") ?? "text").toLowerCase());
+const isPasswordInput = (el: HTMLInputElement): boolean => (el.getAttribute("type") ?? "").toLowerCase() === "password";
 
-  const modal = composedClosest(el, MODAL_SELECTOR);
-  if (modal) return { scope: modal, kind: "modal" };
+/** Whether a button is what a form ends with, by its type attribute or its wording. */
+function isActionControl(el: Element): boolean {
+  if ((el.getAttribute("type") ?? "").toLowerCase() === "submit") return true;
+  return ACTION_RE.test(`${(el.textContent ?? "").slice(0, 200)} ${el.getAttribute("aria-label") ?? ""}`);
+}
 
-  const rootNode: ParentNode =
-    typeof el.getRootNode === "function" ? (el.getRootNode() as ParentNode) : el.ownerDocument;
-
-  // Walk up within the current tree to find the lowest non-form container with heading/action context.
-  let cur: Element | null = el.parentElement;
-  for (let d = 0; cur && d < 32; d++, cur = cur.parentElement) {
-    const tag = localNameOf(cur);
+/** The containers around an input, nearest first: elements and shadow roots, stopping before the body. */
+function scopesAbove(el: Element): ParentNode[] {
+  const out: ParentNode[] = [];
+  let cur: Element = el;
+  for (let d = 0; d < MAX_SCOPE_DEPTH; d++) {
+    if (!cur.parentElement && typeof cur.getRootNode === "function") {
+      const root = cur.getRootNode();
+      if (root.nodeType === 11) out.push(root as unknown as ParentNode);
+    }
+    const up = composedParent(cur);
+    if (!up) break;
+    const tag = localNameOf(up);
     if (tag === "body" || tag === "html") break;
-    if (tag !== "form" && hasSemanticContext(cur)) {
-      return { scope: cur, kind: "container" };
+    out.push(up);
+    cur = up;
+  }
+  return out;
+}
+
+/**
+ * Finds the group each input belongs to. An input outside any form or modal belongs to the nearest container holding a heading
+ * or a form's action button; a wrapper around one field and its show/hide toggle is not one.
+ */
+function createBoundaries(visibleInputs: readonly HTMLInputElement[]): (el: HTMLInputElement) => { scope: ParentNode; kind: BoundaryKind } {
+  const loose = new Map<HTMLInputElement, ParentNode[]>();
+  const counts = new Map<ParentNode, { fields: number; passwords: number }>();
+  for (const el of visibleInputs) {
+    if (composedClosest(el, "form") || composedClosest(el, MODAL_SELECTOR)) continue;
+    const scopes = scopesAbove(el);
+    loose.set(el, scopes);
+    if (!isFieldInput(el)) continue;
+    for (const s of scopes) {
+      const c = counts.get(s) ?? { fields: 0, passwords: 0 };
+      c.fields++;
+      if (isPasswordInput(el)) c.passwords++;
+      counts.set(s, c);
     }
   }
-
-  // If inside a ShadowRoot, keep the shadow root when it owns the widget (context or 2+ inputs);
-  // otherwise step out across the shadow host to group single-input web components together.
-  if (rootNode && (rootNode as { nodeType?: number }).nodeType === 11) {
-    if (hasSemanticContext(rootNode)) return { scope: rootNode, kind: "container" };
-    let shadowInputCount = 0;
-    try { shadowInputCount = rootNode.querySelectorAll("input").length; } catch { shadowInputCount = 0; }
-    if (shadowInputCount >= 2) return { scope: rootNode, kind: "container" };
-    let host: Element | null = composedParent(el);
-    for (let d = 0; host && d < 32; d++, host = composedParent(host)) {
-      const tag = localNameOf(host);
-      if (tag === "body" || tag === "html") break;
-      if (tag !== "form" && hasSemanticContext(host)) {
-        return { scope: host, kind: "container" };
-      }
+  const fieldsIn = (s: ParentNode): number => counts.get(s)?.fields ?? 0;
+  const headed = new Map<ParentNode, boolean>();
+  const hasHeading = (s: ParentNode): boolean => {
+    let v = headed.get(s);
+    if (v === undefined) {
+      try { v = s.querySelector(HEADING_SELECTOR) !== null; } catch { v = false; }
+      headed.set(s, v);
     }
-    return { scope: rootNode, kind: "container" };
-  }
+    return v;
+  };
+  const bounded = new Map<ParentNode, boolean>();
+  const isBoundary = (s: ParentNode): boolean => {
+    let v = bounded.get(s);
+    if (v === undefined) {
+      v = hasHeading(s) || ((s as unknown as Node).nodeType === 11 && fieldsIn(s) >= 2);
+      try { v ||= Array.from(s.querySelectorAll('button, input[type="submit"]')).some(isActionControl); } catch { /* not a boundary */ }
+      bounded.set(s, v);
+    }
+    return v;
+  };
 
-  return { scope: rootNode || el.ownerDocument, kind: "container" };
+  return el => {
+    const scopes = loose.get(el);
+    if (!scopes) {
+      const form = composedClosest(el, "form");
+      return form ? { scope: form, kind: "form" } : { scope: composedClosest(el, MODAL_SELECTOR) ?? el.ownerDocument, kind: "modal" };
+    }
+    const at = scopes.findIndex(isBoundary);
+    if (at < 0) return { scope: el.ownerDocument, kind: "container" };
+    const first = scopes[at]!;
+    // A password alone in its container may be one of a registration's two, or share only its row with the button: look further out.
+    if (isPasswordInput(el) && fieldsIn(first) === 1) {
+      const outer = scopes.slice(at + 1).find(s => isBoundary(s) && ((counts.get(s)?.passwords ?? 0) > 1 || (!hasHeading(first) && fieldsIn(s) > 1)));
+      if (outer) return { scope: outer, kind: "container" };
+    }
+    return { scope: first, kind: "container" };
+  };
 }
 
 function analyzeCluster(
@@ -211,6 +285,7 @@ function analyzeCluster(
   visibleInputs: readonly HTMLInputElement[],
   hrefPath: string,
   excludeNestedForms: boolean,
+  lookup: LabelLookup,
 ): LoginFormMatch | null {
   if (visibleInputs.length === 0) return null;
 
@@ -220,7 +295,7 @@ function analyzeCluster(
   for (const input of visibleInputs) {
     const type = (input.getAttribute("type") ?? "text").toLowerCase();
     if (SKIP_INPUT_TYPES.has(type)) continue;
-    const text = labelTextOf(input);
+    const text = labelTextOf(input, lookup);
     if (isExcludedInput(input, text)) return null;
     if (type === "password") {
       passwords.push(input);
@@ -244,7 +319,7 @@ function analyzeCluster(
   // Case 1: 2-field login (identifier + password)
   if (passwordInput && textInputs.length === 1) {
     const candidate = textInputs[0]!;
-    const text = labelTextOf(candidate);
+    const text = labelTextOf(candidate, lookup);
     if (SEARCH_RE.test(text) && (candidate.getAttribute("type") ?? "").toLowerCase() !== "email") return null;
     return { emailInput: candidate, passwordInput, fieldCount: 2 };
   }
@@ -257,7 +332,7 @@ function analyzeCluster(
   // Case 3: 1-field email/username-only login step (requires explicit sign-in context)
   if (!passwordInput && textInputs.length === 1) {
     const candidate = textInputs[0]!;
-    const text = labelTextOf(candidate);
+    const text = labelTextOf(candidate, lookup);
     if (!isEmailOrUserCandidate(candidate, text)) return null;
     const hasSignInContext = SIGNIN_CONTEXT_RE.test(ctxText) || /\/(login|signin|sign-in|log-in)(\/|$)/i.test(hrefPath);
     if (!hasSignInContext) return null;
@@ -314,29 +389,24 @@ export function detectLoginForm(
   }
   if (visibleInputs.length === 0) return null;
 
-  const clusters = new Map<ParentNode, { kind: BoundaryKind; inputs: HTMLInputElement[]; hasAnchor: boolean }>();
+  const boundaryOf = createBoundaries(visibleInputs);
+  const clusters = new Map<ParentNode, { kind: BoundaryKind; inputs: HTMLInputElement[] }>();
   for (const inp of visibleInputs) {
-    const { scope, kind } = semanticBoundaryOf(inp);
-    let entry = clusters.get(scope);
-    if (!entry) {
-      entry = { kind, inputs: [], hasAnchor: false };
-      clusters.set(scope, entry);
-    }
-    entry.inputs.push(inp);
-    if (!entry.hasAnchor) {
-      const type = (inp.getAttribute("type") ?? "text").toLowerCase();
-      if (type === "password" || isEmailOrUserCandidate(inp, labelTextOf(inp))) {
-        entry.hasAnchor = true;
-      }
-    }
+    const { scope, kind } = boundaryOf(inp);
+    const entry = clusters.get(scope);
+    if (entry) entry.inputs.push(inp);
+    else clusters.set(scope, { kind, inputs: [inp] });
   }
 
+  // A sign-in has at most two fields: larger groups go before any label is read.
+  const lookup = createLabelLookup(roots);
   const ordered = Array.from(clusters.entries())
-    .filter(([, entry]) => entry.hasAnchor)
+    .filter(([, entry]) => entry.inputs.filter(isFieldInput).length <= 2)
+    .filter(([, entry]) => entry.inputs.some(inp => isPasswordInput(inp) || isEmailOrUserCandidate(inp, labelTextOf(inp, lookup))))
     .sort((a, b) => KIND_PRIORITY[a[1].kind] - KIND_PRIORITY[b[1].kind]);
 
   for (const [scope, entry] of ordered) {
-    const match = analyzeCluster(scope, entry.inputs, path, entry.kind !== "form");
+    const match = analyzeCluster(scope, entry.inputs, path, entry.kind !== "form", lookup);
     if (match) return match;
   }
 

@@ -345,6 +345,14 @@ export function detectChallengeGate(
   return mfaFallback;
 }
 
+/**
+ * The roots a safety check must look in: the ones the last scan walked, plus a new walk of the DOM. A cached scan can lack a
+ * shadow root attached since, because attachShadow makes no mutation record.
+ */
+export function liveChallengeRoots(doc: Document, known: readonly ParentNode[]): ParentNode[] {
+  return [...new Set([...known, ...collectScanRoots(doc)])];
+}
+
 /** Human-handoff banner message naming the detected gate type. */
 export function challengeHandoffText(gate: ChallengeGate): string {
   if (gate.kind === "captcha") {

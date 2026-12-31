@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { type FieldRef, recordFill, recordedFill, writeStatus } from "../src/extract";
 import { beginFill, clearMarks, fillAll, fillRef, onFillTeardown, recentGuardedWrites, undoFill, unmarkField } from "../src/fill";
-import { buildFillReport, personalValues, reconcileFillReport, rowOf } from "../src/fillreport";
+import { buildFillReport, createReconcileIndex, personalValues, reconcileFillReport, rowOf, rowsFromFill } from "../src/fillreport";
 import type { FillReport, FillReportRow } from "../src/fillreportwire";
 import { DEFAULT_MAX_FOLLOW_UP_WAVES, createPostFillGuard, type PostFillGuardEntry } from "../src/postfillguard";
 import { evaluateWrites } from "../src/readback";
@@ -517,6 +517,164 @@ describe("post-fill reconciliation guard (postfillguard.ts)", () => {
     expect(emitted[0]!.trigger).toBe("reconcile");
     expect(emitted[0]!.attemptId).toBe("att_guard_1");
     expect(emitted[0]!.rows.map(r => r.reason)).toEqual(["wiped_recovered", "wiped_lost", "wiped_lost", "late_filled"]);
+  });
+
+  test("reconcile rows keep withheld fields apart and still replace the Fill's own row", () => {
+    const doc = new GuardFakeDoc();
+    const field = (label: string, name: string): FieldRef => inputRef(new FakeInput(doc, () => {}), label, name);
+    const known = field("Phone", "phone"), other = field("Mobile phone", "mobile");
+    const pair = (ref: FieldRef, round: number) => ({ ref, round, ms: 1, fieldIndex: 0, outcome: { label: "", filled: true } });
+    const pairs = [pair(known, 1), pair(other, 2)]; // each round counts its fields from 0
+    const at = createReconcileIndex(pairs);
+    const first = field("First Name", "first_name"), last = field("Last Name", "last_name");
+    const rows = [first, last].map(r => rowOf(r, "late_filled", at(r), []));
+    expect(rows.every(r => r.label === "" && r.name === "")).toBe(true);
+    expect(at(first)).toEqual(at(first));
+
+    const scan = { fields: 4, capped: false, nodesCapped: false, unread: 0 };
+    const rep = buildFillReport({ trigger: "reconcile", exit: "done", portal: "other", scan, filled: 2, rows })!;
+    expect(rep.rows.length).toBe(2);
+
+    const base = buildFillReport({ trigger: "fill", exit: "done", portal: "other", scan, filled: 2, rows: rowsFromFill(pairs, []) })!;
+    const updated = reconcileFillReport(base, [...rows, rowOf(other, "wiped_lost", at(other), [])])!;
+    expect(updated.rows.map(r => r.reason)).toEqual(["filled", "wiped_lost", "late_filled", "late_filled"]);
+    expect(updated.filled).toBe(3);
+  });
+
+  /** A guard whose one follow-up fill waits on `gate` before writing `late`, as content.ts's waits on the meaning check. */
+  function followUpGuard(gate: Promise<void>, windowMs: number) {
+    const doc = new GuardFakeDoc();
+    const late = new FakeInput(doc, () => {});
+    const ref = inputRef(late, "Why us?", "why");
+    const log: string[] = [];
+    let change = (): void => {};
+    const guard = createPostFillGuard({
+      entries: [],
+      roots: [doc as unknown as Node],
+      attempted: new WeakSet<Element>(),
+      observe: (_r, onChange) => { change = onChange; return () => {}; },
+      reapply: async () => true,
+      onLost: () => {},
+      scan: () => ({ refs: [ref], roots: [doc as unknown as Node] }),
+      fillFollowUp: async (refs, { signal, remainingMs }) => {
+        log.push(`start ${remainingMs() <= windowMs}`);
+        await gate;
+        const outcomes = await fillAll(refs, makeBank([{ key: "why us", label: "Why us?", value: "Because" }]), "example.invalid", { stopped: () => signal.aborted, onField: () => log.push("row") });
+        log.push("settled");
+        return { outcomes };
+      },
+      onStop: () => log.push("report"),
+      windowMs, debounceMs: 5, pollMs: 1000,
+    });
+    change();
+    return { doc, guard, late, log };
+  }
+
+  test("a follow-up fill still waiting when the guard stops writes nothing, and the report waits for it", async () => {
+    let open = (): void => {};
+    const g1 = followUpGuard(new Promise<void>(r => { open = r; }), 1000);
+    await wait(30);
+    g1.guard.stop(); // Undo, Submit or a new Fill
+    expect(g1.log).toEqual(["start true"]);
+    open();
+    await g1.guard.idle();
+    expect(g1.late.value).toBe("");
+    expect(g1.log).toEqual(["start true", "settled", "report"]);
+
+    // The window ends first.
+    let open2 = (): void => {};
+    const g2 = followUpGuard(new Promise<void>(r => { open2 = r; }), 40);
+    await wait(80);
+    open2();
+    await g2.guard.idle();
+    expect(g2.late.value).toBe("");
+    expect(g2.log.at(-1)).toBe("report");
+
+    // The page unloads: the report cannot wait, and is sent once.
+    let open3 = (): void => {};
+    const g3 = followUpGuard(new Promise<void>(r => { open3 = r; }), 1000);
+    await wait(30);
+    g3.guard.stop();
+    g3.doc.win.dispatch("pagehide");
+    expect(g3.log.at(-1)).toBe("report");
+    open3();
+    await g3.guard.idle();
+    expect(g3.log.filter(l => l === "report").length).toBe(1);
+    expect(g3.doc.win.listenerCount()).toBe(0);
+  });
+
+  test("fillAll starts no field once stopped, also when it stops during a contact lookup", async () => {
+    const doc = new GuardFakeDoc();
+    let stopped = false;
+    const first = new FakeInput(doc, () => { stopped = true; }), second = new FakeInput(doc, () => {});
+    const bank = makeBank([{ key: "company", label: "Company", value: "Example Systems" }, { key: "website", label: "Website", value: "https://example.invalid" }]);
+    const rows: string[] = [];
+    await fillAll([inputRef(first, "Company"), inputRef(second, "Website")], bank, "example.invalid", { stopped: () => stopped, onField: r => rows.push(r.info.label) });
+    expect(first.value).toBe("Example Systems");
+    expect(second.value).toBe("");
+    expect(rows).toEqual(["Company"]);
+
+    stopped = false;
+    const email = new FakeInput(doc, () => {});
+    await fillAll([inputRef(email, "Email")], bank, "example.invalid", {
+      stopped: () => stopped,
+      contacts: {
+        get: async () => { stopped = true; return { status: "value", text: "applicant@example.test" }; },
+        choose: async () => ({ status: "none" }),
+      } as never,
+    });
+    expect(email.value).toBe("");
+  });
+
+  test("a removed field causes one rescan, and another only when the page changes", async () => {
+    const doc = new GuardFakeDoc();
+    const inp = new FakeInput(doc, () => {});
+    const ref = inputRef(inp, "Company");
+    let scans = 0;
+    let change = (): void => {};
+    const guard = createPostFillGuard({
+      entries: [{ ref, key: "company", expected: ["Example"], review: false }],
+      roots: [doc as unknown as Node],
+      attempted: new WeakSet<Element>([ref.els[0]!]),
+      observe: (_r, onChange) => { change = onChange; return () => {}; },
+      reapply: async () => true,
+      onLost: () => {},
+      scan: () => { scans++; return { refs: [], roots: [doc as unknown as Node] }; },
+      fillFollowUp: async () => ({ outcomes: [] }),
+      maxFollowUpWaves: 0, windowMs: 1000, debounceMs: 5, pollMs: 10,
+    });
+    inp.isConnected = false;
+    await wait(100);
+    expect(scans).toBe(1);
+    change();
+    await wait(50);
+    expect(scans).toBe(2);
+    guard.stop();
+  });
+
+  test("a masked date shown in another format is left alone; an empty one or a bare mask is put back", async () => {
+    for (const [shown, writes] of [["May 1, 2024", 0], ["", 1], ["MM/DD/YYYY", 1]] as const) {
+      const doc = new GuardFakeDoc();
+      const inp = new FakeInput(doc, () => {});
+      inp.value = shown;
+      const ref: FieldRef = { ...inputRef(inp, "Start date"), dateSpec: { widget: "masked-text", order: "mdy", format: "MM/DD/YYYY" } as unknown as FieldRef["dateSpec"] };
+      let reapplied = 0, lost = 0;
+      const guard = createPostFillGuard({
+        entries: [{ ref, key: "start date", expected: ["2024-05-01"], review: false }],
+        roots: [doc as unknown as Node],
+        attempted: new WeakSet<Element>([ref.els[0]!]),
+        observe: () => () => {},
+        readValue: () => [],
+        reapply: async () => { reapplied++; inp.value = "05/01/2024"; return true; },
+        onLost: () => { lost++; },
+        scan: () => ({ refs: [ref], roots: [doc as unknown as Node] }),
+        fillFollowUp: async () => ({ outcomes: [] }),
+        windowMs: 1000, debounceMs: 5, pollMs: 10, settleMs: 0,
+      });
+      await wait(60);
+      expect([reapplied, lost]).toEqual([writes, 0]);
+      guard.stop();
+    }
   });
 
   test("trusted user events immediately cancel reconciliation for edited fields with zero race conditions", async () => {
