@@ -720,7 +720,8 @@ const tabAttemptStore = createSessionMapStore<TabAttemptEntry>({
     const r = raw as Record<string, unknown>;
     if (typeof r.id !== "string" || r.id === "" || typeof r.at !== "number" || !Number.isFinite(r.at)) return null;
     const origin = typeof r.origin === "string" && r.origin !== "" ? r.origin : undefined;
-    return origin ? { id: r.id, origin, at: r.at } : { id: r.id, at: r.at };
+    const prevId = typeof r.prevId === "string" && r.prevId !== "" ? r.prevId : undefined;
+    return { id: r.id, ...(prevId ? { prevId } : {}), ...(origin ? { origin } : {}), at: r.at };
   },
   sortKey: e => e.at,
 });
