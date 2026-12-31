@@ -5,7 +5,7 @@
 // is an error (BankUnreachableError), never a reason to use the browser's copy.
 import { createLock, isRecord } from "./guards";
 import { type Answer, type Bank, emptyBank } from "./types";
-import { MAX_BANK_BYTES, MAX_LOCAL_BANK_BYTES, bankBytes, mergeBanks, parseBank } from "./bank";
+import { MAX_BANK_BYTES, MAX_LOCAL_BANK_BYTES, bankBytes, hostInDisabledList, mergeBanks, normalizeHost, parseBank } from "./bank";
 import { createBankMemo } from "./bankcache";
 import { createPortTransport } from "./nativeport";
 import { type FillReport, type FillReportMeta, validateFillReport, validateFillReportMeta } from "./fillreportwire";
@@ -53,6 +53,8 @@ const VAULT_REVOKED_KEY = "vaniVaultKeyRevoked";
  */
 const FILL_REPORTS_DROPPED_KEY = "vaniFillReportsDropped";
 export const FILL_REPORT_QUEUE_KEY = "vaniFillReportQueue";
+/** Normalized settings.disabledHosts mirrored in chrome.storage.local for offline fill-report gating. */
+export const DISABLED_HOSTS_CACHE_KEY = "vaniDisabledHosts";
 export const MAX_QUEUED_FILL_REPORTS = 50;
 export const MAX_QUEUED_FILL_REPORT_BYTES = 512 * 1024;
 const CALL_TIMEOUT_MS = 5_000;
@@ -332,6 +334,46 @@ export function createStore(opts: StoreOptions = {}) {
   interface QueuedFillReport { at: string; report: FillReport; meta: Omit<FillReportMeta, "dropped"> }
   const utf8 = new TextEncoder();
 
+  function normalizeDisabledHosts(hosts: readonly string[]): string[] {
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const raw of hosts) {
+      const h = normalizeHost(raw);
+      if (h === "" || seen.has(h)) continue;
+      seen.add(h);
+      out.push(h);
+      if (out.length >= 500) break;
+    }
+    return out;
+  }
+
+  /** Best-effort mirror of normalized settings.disabledHosts to chrome.storage.local for offline report gating. */
+  async function mirrorDisabledHosts(bank: Bank): Promise<void> {
+    try {
+      await local.set({ [DISABLED_HOSTS_CACHE_KEY]: normalizeDisabledHosts(bank.settings.disabledHosts) });
+    } catch { /* best effort: never fail a bank read or write */ }
+  }
+
+  /**
+   * Read the locally mirrored disabledHosts list, or null if no valid mirror has ever been written on this install.
+   * Callers fail closed when null is returned.
+   */
+  async function loadCachedDisabledHosts(): Promise<string[] | null> {
+    try {
+      const raw = (await local.get(DISABLED_HOSTS_CACHE_KEY))[DISABLED_HOSTS_CACHE_KEY];
+      if (!Array.isArray(raw)) return null;
+      const out: string[] = [];
+      for (const item of raw) {
+        if (typeof item !== "string") return null;
+        const h = normalizeHost(item);
+        if (h !== "") out.push(h);
+      }
+      return out;
+    } catch {
+      return null;
+    }
+  }
+
   async function readFillReportQueue(): Promise<QueuedFillReport[]> {
     try {
       const raw = (await local.get(FILL_REPORT_QUEUE_KEY))[FILL_REPORT_QUEUE_KEY];
@@ -400,12 +442,25 @@ export function createStore(opts: StoreOptions = {}) {
     if (fillReportsUnsupported || now() >= nativeUntil) return;
     const q = await readFillReportQueue();
     if (q.length === 0) return;
-    while (q.length > 0 && !fillReportsUnsupported && now() < nativeUntil) {
-      const head = q[0]!;
+    let disabledHosts: readonly string[];
+    try {
+      const snap = await memo.fresh();
+      await mirrorDisabledHosts(snap.bank);
+      disabledHosts = snap.bank.settings.disabledHosts;
+    } catch {
+      return;
+    }
+    const allowed = q.filter(item => ![item.meta.host, item.meta.topHost].some(h => hostInDisabledList(disabledHosts, h)));
+    if (allowed.length !== q.length) {
+      await writeFillReportQueue(allowed);
+      if (allowed.length === 0) return;
+    }
+    while (allowed.length > 0 && !fillReportsUnsupported && now() < nativeUntil) {
+      const head = allowed[0]!;
       const res = await sendFillReportToNative(head.report, head.meta);
       if (res === "offline") break;
-      q.shift();
-      await writeFillReportQueue(q);
+      allowed.shift();
+      await writeFillReportQueue(allowed);
       if (res === "refused") await bumpDropped(1);
     }
   }
@@ -843,40 +898,54 @@ export function createStore(opts: StoreOptions = {}) {
     if (!o.fresh) {
       // Held only because the Mac app answered moments ago. Not while a migration is owed: useNative() retries it.
       const held = migrated ? memo.peek() : undefined;
-      if (held) return { bank: held.bank, rev: held.rev };
+      if (held) {
+        await mirrorDisabledHosts(held.bank);
+        return { bank: held.bank, rev: held.rev };
+      }
     }
     if (await useNative()) {
       // The read's own timing rides only on a read this call asked for: a memoised copy was timed for someone else.
-      if (o.fresh) { const s = await memo.fresh(); return { bank: s.bank, rev: s.rev, ...(s.native ? { native: s.native } : {}) }; }
+      if (o.fresh) {
+        const s = await memo.fresh();
+        await mirrorDisabledHosts(s.bank);
+        return { bank: s.bank, rev: s.rev, ...(s.native ? { native: s.native } : {}) };
+      }
       const s = await memo.get();
+      await mirrorDisabledHosts(s.bank);
       return { bank: s.bank, rev: s.rev };
     }
-    return { bank: await serializeWrite(async () => localLoad()), rev: null };
+    const bank = await serializeWrite(async () => localLoad());
+    await mirrorDisabledHosts(bank);
+    return { bank, rev: null };
   }
 
   return {
     loadSnapshot,
+    loadCachedDisabledHosts,
 
     async loadBank(o: { fresh?: boolean } = {}): Promise<Bank> {
       return (await loadSnapshot(o)).bank;
     },
 
     async updateBank(fn: (b: Bank) => Bank): Promise<Bank> {
-      return serializeWrite(async () => {
+      const next = await serializeWrite(async () => {
         if (await useNative()) return commit(fn);
         const prev = await localLoad();
-        const next = fn(prev);
-        await localWrite(next, bankBytes(prev));
-        return next;
+        const updated = fn(prev);
+        await localWrite(updated, bankBytes(prev));
+        return updated;
       });
+      await mirrorDisabledHosts(next);
+      return next;
     },
 
     /** Import: replace the whole bank. */
     async replaceBank(bank: Bank): Promise<void> {
-      return serializeWrite(async () => {
+      await serializeWrite(async () => {
         if (await useNative()) { await commit(() => bank); return; }
         await localWrite(bank);
       });
+      await mirrorDisabledHosts(bank);
     },
 
     /**
@@ -900,7 +969,7 @@ export function createStore(opts: StoreOptions = {}) {
           sessionKeyCleared = false;
           failed.push(`${VAULT_SESSION_KEY} (${msgOf(e)})`);
         }
-        const localKeys = [KEY, MERGED_KEY, HOME_KEY, HOME_RESET_KEY, VAULT_PREF_KEY];
+        const localKeys = [KEY, MERGED_KEY, HOME_KEY, HOME_RESET_KEY, VAULT_PREF_KEY, DISABLED_HOSTS_CACHE_KEY];
         if (sessionKeyCleared) localKeys.push(VAULT_REVOKED_KEY);
         for (const k of localKeys) {
           await local.remove(k).catch(e => { failed.push(`${k} (browser storage: ${msgOf(e)})`); });
@@ -1170,6 +1239,7 @@ export function createStore(opts: StoreOptions = {}) {
 const store = createStore();
 export const loadBank = store.loadBank;
 export const loadSnapshot = store.loadSnapshot;
+export const loadCachedDisabledHosts = store.loadCachedDisabledHosts;
 export const updateBank = store.updateBank;
 export const replaceBank = store.replaceBank;
 export const storageMode = store.storageMode;

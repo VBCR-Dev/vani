@@ -598,8 +598,8 @@ describe("store: migration from chrome.storage.local", () => {
     local.data.vaniBank = { version: 1, answers: "garbage" };
     await store.loadBank();
     expect(local.data.vaniBank).toEqual({ version: 1, answers: "garbage" });
-    expect(local.events).toEqual(["set"]); // vaniBankHome only
-    expect(Object.keys(local.data).sort()).toEqual(["vaniBank", "vaniBankHome"]);
+    expect(local.events).toEqual(["set", "set"]); // vaniBankHome, then vaniDisabledHosts mirror
+    expect(Object.keys(local.data).sort()).toEqual(["vaniBank", "vaniBankHome", "vaniDisabledHosts"]);
     expect(host.puts()).toBe(0);
     expect(store.migrationNote()).toMatch(/could not be read/);
   });
@@ -731,7 +731,7 @@ describe("store: migration is idempotent", () => {
     const s = store();
     await s.loadBank();
     expect(local.data.vaniBankMerged).toBeUndefined();
-    expect(local.events).toEqual(["set"]); // vaniBankHome only
+    expect(local.events).toEqual(["set", "set"]); // vaniBankHome, then vaniDisabledHosts mirror
     expect(local.data.vaniBankHome).toBe("mac-app");
     host.failPut = false;
     expect(keys(await store().loadBank())).toEqual(["onlylocal"]);
@@ -743,7 +743,7 @@ describe("store: migration is idempotent", () => {
     local.data.vaniBank = bankOf(answer("onlylocal", "l", "2026-01-01T00:00:00Z"));
     const expected = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(local.data.vaniBank)))), b => b.toString(16).padStart(2, "0")).join("");
     await store().loadBank();
-    expect(local.events).toEqual(["set", "set", "remove"]); // vaniBankHome, then the digest, then the removal
+    expect(local.events).toEqual(["set", "set", "remove", "set"]); // vaniBankHome, digest, removal, then vaniDisabledHosts mirror
     expect(local.data.vaniBankHome).toBe("mac-app");
     expect(local.data.vaniBankMerged).toBe(expected);
     expect(local.data.vaniBank).toBeUndefined();
