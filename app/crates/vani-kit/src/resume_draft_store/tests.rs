@@ -80,6 +80,23 @@ fn a_draft_comes_back_whole_and_each_job_has_its_own() {
     assert!(store.load("other").unwrap().is_some());
 }
 
+#[test]
+fn one_that_cannot_be_opened_or_read_stays_where_it_is() {
+    let (_dir, store) = store();
+    // A folder in the file's place fails to be read whoever runs the test.
+    fs::create_dir_all(store.path(KEY)).unwrap();
+    for _ in 0..2 {
+        let unread = store.load(KEY).unwrap_err();
+        assert!(
+            matches!(unread, ResumeDraftUnread::Unreadable(_)),
+            "{unread:?}"
+        );
+        assert!(unread.error().to_string().contains("left where it is"));
+        assert!(store.path(KEY).is_dir());
+    }
+    assert_eq!(files(&store).len(), 1, "nothing was set aside");
+}
+
 #[cfg(unix)]
 #[test]
 fn a_draft_is_for_its_owner_only() {
@@ -115,7 +132,9 @@ fn one_that_cannot_be_read_is_said_and_set_aside() {
     ];
     for (text, why) in cases {
         fs::write(store.path(KEY), &text).unwrap();
-        let said = store.load(KEY).unwrap_err().to_string();
+        let unread = store.load(KEY).unwrap_err();
+        assert!(matches!(unread, ResumeDraftUnread::Refused(_)));
+        let said = unread.error().to_string();
         assert!(said.contains(why) && said.contains("set aside"), "{said}");
         assert_eq!(
             fs::read_to_string(store.path(KEY).with_extension("unreadable.json")).unwrap(),

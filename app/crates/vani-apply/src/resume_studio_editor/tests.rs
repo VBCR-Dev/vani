@@ -1151,6 +1151,40 @@ async fn a_window_that_could_not_load_leaves_the_edits_for_the_next_try(cx: &mut
 }
 
 #[gpui_kit::test]
+async fn a_draft_file_that_could_not_be_opened_is_not_replaced(cx: &mut TestAppContext) {
+    let mut r = Rig::new(cx);
+    r.open().await;
+    r.edit();
+    r.kept().await;
+    let (path, aside) = (r.drafts().path(A), r.f.path("aside.json"));
+    let earlier = r.drafts().load(A).unwrap().unwrap();
+    // A folder in its place cannot be read, as a file cannot when the app is out of descriptors.
+    std::fs::rename(&path, &aside).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    r.reopen();
+    r.open().await;
+    let warning = r.read(ResumeStudioEditor::warnings).join("\n");
+    assert!(warning.contains("left where it is"), "{warning}");
+    std::fs::remove_dir(&path).unwrap();
+    std::fs::rename(&aside, &path).unwrap();
+
+    // Neither an edit nor a refresh with edits in the window touches it.
+    set_override(&mut r, ResumeOverrideField::Lead, "Newer");
+    let newer = r.read(|e| e.draft().cloned());
+    assert!(!r.read(ResumeStudioEditor::is_kept), "quitting asks");
+    r.update(|e, cx| e.reload(Some(3), true, true, cx)).await;
+    assert_eq!(r.read(|e| e.draft().cloned()), newer);
+    assert_eq!(r.drafts().load(A).unwrap(), Some(earlier.clone()));
+    let warning = r.read(ResumeStudioEditor::warnings).join("\n");
+    assert!(warning.contains("still on disk"), "{warning}");
+
+    // With them gone it comes back.
+    r.update(|e, cx| e.reload(Some(3), true, false, cx)).await;
+    assert_eq!(r.read(|e| e.draft().cloned()), Some(earlier.draft));
+    assert!(r.read(ResumeStudioEditor::is_kept));
+}
+
+#[gpui_kit::test]
 async fn a_draft_file_that_cannot_be_read_is_said_and_editing_goes_on(cx: &mut TestAppContext) {
     let mut r = Rig::new(cx);
     std::fs::create_dir_all(r.drafts().path(A).parent().unwrap()).unwrap();

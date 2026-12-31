@@ -19,7 +19,7 @@ use vani_kit::demo_mode;
 use vani_kit::jobs::Job;
 use vani_kit::resume_binding;
 use vani_kit::resume_card::{self, ResumeSummary, ResumeUseAction};
-use vani_kit::resume_draft_store::{ResumeDraftStore, ResumeSavedDraft};
+use vani_kit::resume_draft_store::{ResumeDraftStore, ResumeDraftUnread, ResumeSavedDraft};
 use vani_kit::resume_edit::{
     self, ResumeDraft, ResumeDraftIssue, ResumeDraftIssueTarget, ResumeDraftPlace,
     ResumeOverrideField, ResumePool, ResumePoolBullet, ResumePoolEntry,
@@ -184,7 +184,8 @@ pub struct ResumeStudioEditor {
     preview_error: Option<String>,
     pending: Option<ResumeStudioEditorPending>,
     close_approved: bool,
-    /// The draft file was looked for: before that it is not this window's to replace.
+    /// The draft file was looked for and is not one that may be whole and could not be read: before that it is not
+    /// this window's to replace.
     draft_read: bool,
     /// The draft a fit saved as a version, until the window shows that version.
     fitted: Option<ResumeDraft>,
@@ -958,11 +959,22 @@ impl ResumeStudioEditor {
         run(cx, async move |this, cx| {
             let (result, saved) = work.await;
             let pdf = this.update(cx, |e, cx| {
-                // Said whatever became of the rest: the file is set aside, so no later look finds it.
-                let saved = saved.unwrap_or_else(|why| {
-                    e.draft_lost = Some(said(&why));
-                    None
-                });
+                // Said whatever became of the rest: a file that was set aside is not found by a later look.
+                let mut unread = false;
+                let saved = match saved {
+                    Ok(saved) => {
+                        // Left by a look that could not read the file, which this one could.
+                        if saved.is_some() {
+                            e.draft_lost = None;
+                        }
+                        saved
+                    }
+                    Err(why) => {
+                        unread = matches!(why, ResumeDraftUnread::Unreadable(_));
+                        e.draft_lost = Some(said(why.error()));
+                        None
+                    }
+                };
                 if generation != e.generation {
                     return None;
                 }
@@ -971,9 +983,20 @@ impl ResumeStudioEditor {
                 match result {
                     ResumeOutcome::Success(shown) => {
                         let replaced = e.apply(shown, check, keep_draft);
-                        e.draft_read = true;
-                        if let Some(saved) = saved {
-                            e.restore(saved);
+                        match saved {
+                            // Edits made while the file could not be read are not dropped for the ones in it.
+                            Some(_) if keep_draft && e.is_unsaved() => {
+                                e.draft_lost = Some(
+                                    "they are still on disk: fit or discard the ones here, then refresh"
+                                        .into(),
+                                );
+                            }
+                            saved => {
+                                e.draft_read |= !unread;
+                                if let Some(saved) = saved {
+                                    e.restore(saved);
+                                }
+                            }
                         }
                         drop(e.keep_draft(cx));
                         return replaced.then_some(());

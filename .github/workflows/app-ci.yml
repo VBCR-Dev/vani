@@ -47,7 +47,8 @@ jobs:
           path: |
             ~/.cargo/registry
             app/target
-          key: app-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ hashFiles('app/Cargo.lock', 'app/engine/Cargo.lock') }}
+          # Its own key: a cache entry is never replaced, and app-tests could not use what clippy leaves.
+          key: app-lint-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ hashFiles('app/Cargo.lock', 'app/engine/Cargo.lock') }}
 
       - name: Check rustfmt
         run: |

@@ -36,6 +36,31 @@ struct Stored<K, S> {
     saved: S,
 }
 
+/// Why a job's draft was not had back.
+#[derive(Debug)]
+pub enum ResumeDraftUnread {
+    /// Its file was read and refused, and set aside (or could not be): the next draft may be written.
+    Refused(BankError),
+    /// Its file could not be read now. It is where it was and may be whole, so nothing may replace it.
+    Unreadable(BankError),
+}
+
+impl ResumeDraftUnread {
+    pub fn error(&self) -> &BankError {
+        match self {
+            Self::Refused(e) | Self::Unreadable(e) => e,
+        }
+    }
+}
+
+impl From<ResumeDraftUnread> for BankError {
+    fn from(unread: ResumeDraftUnread) -> Self {
+        match unread {
+            ResumeDraftUnread::Refused(e) | ResumeDraftUnread::Unreadable(e) => e,
+        }
+    }
+}
+
 const WHAT: &str = "the resume draft";
 
 #[derive(Debug, Clone)]
@@ -60,13 +85,16 @@ impl ResumeDraftStore {
             .join(format!("{}.json", ResumeStore::hex(key.as_bytes())))
     }
 
-    /// The job's draft, if it has one. One that cannot be read is an error and is set aside, so that the next draft
-    /// does not replace it.
-    pub fn load(&self, key: &str) -> Result<Option<ResumeSavedDraft>, BankError> {
+    /// The job's draft, if it has one. One whose content is refused is set aside, so that the next draft does not
+    /// replace it; one that could not be read is left alone, for a later try.
+    pub fn load(&self, key: &str) -> Result<Option<ResumeSavedDraft>, ResumeDraftUnread> {
         let path = self.path(key);
         let why = match File::open(&path).and_then(|file| read_past(file, Self::MAX_BYTES)) {
             Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
-            Err(e) => os_message(&e),
+            Err(e) => {
+                let why = format!("{}; it was left where it is", os_message(&e));
+                return Err(ResumeDraftUnread::Unreadable(BankError::new(why, None)));
+            }
             Ok(data) if data.len() > Self::MAX_BYTES => "it is too large".into(),
             Ok(data) => match serde_json::from_slice::<Stored<String, ResumeSavedDraft>>(&data) {
                 Ok(stored) if stored.version == 1 && stored.key == key => {
@@ -81,7 +109,8 @@ impl ResumeDraftStore {
             Ok(()) => format!("it was set aside as {}", aside.display()),
             Err(e) => format!("and could not be set aside: {}", os_message(&e)),
         };
-        Err(BankError::new(format!("{why}; {then}"), None))
+        let why = BankError::new(format!("{why}; {then}"), None);
+        Err(ResumeDraftUnread::Refused(why))
     }
 
     pub fn save(&self, key: &str, saved: &ResumeSavedDraft) -> Result<(), BankError> {
