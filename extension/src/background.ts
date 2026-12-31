@@ -65,6 +65,7 @@ import {
 import {
   DEFAULT_STEP_WAIT_MS,
   FLOW_STORE_KEY,
+  type FlowFrameEvaluationResult,
   type FlowHaltReason,
   type FrameStepEvaluation,
   type MultiStepFlowRecord,
@@ -675,21 +676,27 @@ export const flowStore = createFlowStore({
   store: chromeSessionBacking<MultiStepFlowRecord>(FLOW_STORE_KEY),
 });
 
-/** Tunable timings for multi-step transition waits and reload resume debounce (overridden in tests). */
+/** Tunable timings for multi-step transition waits, DOM-hint debounce, and reload resume (overridden in tests). */
 export const multiStepConfig = {
   stepWaitMs: DEFAULT_STEP_WAIT_MS,
   resumeDelayMs: 250,
+  probeDebounceMs: 120,
+  evaluateTimeoutMs: 5_000,
 };
 
 const inFlightFlowSteps = new Map<number, string>();
+const inFlightFlowProbes = new Map<number, string>();
 const flowTransitionTimers = new Map<number, ReturnType<typeof setTimeout>>();
 const flowResumeTimers = new Map<number, ReturnType<typeof setTimeout>>();
+const flowProbeTimers = new Map<number, ReturnType<typeof setTimeout>>();
 
 function clearFlowTimers(tabId: number): void {
   const t = flowTransitionTimers.get(tabId);
   if (t !== undefined) { clearTimeout(t); flowTransitionTimers.delete(tabId); }
   const r = flowResumeTimers.get(tabId);
   if (r !== undefined) { clearTimeout(r); flowResumeTimers.delete(tabId); }
+  const p = flowProbeTimers.get(tabId);
+  if (p !== undefined) { clearTimeout(p); flowProbeTimers.delete(tabId); }
 }
 
 async function broadcastFlowSync(tabId: number, msg: Extract<ToContent, { type: "flowSync" }>): Promise<void> {
@@ -726,16 +733,70 @@ async function haltMultiStepFlow(
   });
 }
 
-async function evaluateFlowFrames(tabId: number, flowId: string): Promise<FrameStepEvaluation[]> {
+function blockedFrameDetail(res: FlowFrameEvaluationResult): string {
+  const count = res.failed.length;
+  return `Stopped: ${count} frame${count === 1 ? "" : "s"} did not respond; review and continue manually.`;
+}
+
+async function evaluateFlowFrames(tabId: number, flowId: string): Promise<FlowFrameEvaluationResult> {
   try {
     const r = await toFrames<Omit<FrameStepEvaluation, "frameId">>(
       { type: "flowEvaluate", flowId },
-      { registered: id => frameRegistry.list(id), tabId, timeoutMs: 5_000 },
+      { registered: id => frameRegistry.list(id), tabId, timeoutMs: multiStepConfig.evaluateTimeoutMs },
     );
-    return r.answered.map(a => ({ frameId: a.frameId, ...a.reply }));
-  } catch {
-    return [];
+    return {
+      evals: r.answered.map(a => ({ frameId: a.frameId, ...a.reply })),
+      failed: r.failed,
+      gone: r.gone,
+      timedOut: r.timedOut,
+      transportFailed: r.transportFailed,
+      replyFailed: r.replyFailed,
+    };
+  } catch (e) {
+    return {
+      evals: [],
+      failed: [{ frameId: 0, error: e instanceof Error ? e.message : String(e) }],
+      gone: [],
+      timedOut: [],
+      transportFailed: [0],
+      replyFailed: [],
+    };
   }
+}
+
+async function probeFlowTransition(tabId: number, flowId: string): Promise<void> {
+  if (inFlightFlowProbes.get(tabId) === flowId) return;
+  if (inFlightFlowSteps.get(tabId) === flowId) {
+    scheduleFlowTransitionProbe(tabId, flowId);
+    return;
+  }
+  inFlightFlowProbes.set(tabId, flowId);
+  try {
+    const live = await flowStore.get(tabId);
+    if (!live || live.flowId !== flowId || live.state !== "waiting_transition") return;
+    const evalResult = await evaluateFlowFrames(tabId, flowId);
+    if (evalResult.failed.length > 0) {
+      await haltMultiStepFlow(tabId, flowId, "frame_blocked", blockedFrameDetail(evalResult), live.stepCount, live.maxSteps);
+      return;
+    }
+    const nextSig = combineFrameSignatures(evalResult.evals);
+    if (nextSig && nextSig !== live.lastStepSignature) {
+      clearFlowTimers(tabId);
+      const resumed = await flowStore.markRunning(tabId, flowId, nextSig);
+      if (resumed) void runMultiStepStep(tabId, flowId).catch(() => undefined);
+    }
+  } finally {
+    if (inFlightFlowProbes.get(tabId) === flowId) inFlightFlowProbes.delete(tabId);
+  }
+}
+
+function scheduleFlowTransitionProbe(tabId: number, flowId: string): void {
+  if (flowProbeTimers.has(tabId)) return;
+  const timer = setTimeout(() => {
+    flowProbeTimers.delete(tabId);
+    void probeFlowTransition(tabId, flowId).catch(() => undefined);
+  }, multiStepConfig.probeDebounceMs);
+  flowProbeTimers.set(tabId, timer);
 }
 
 function scheduleFlowTransitionTimeout(tabId: number, flowId: string, lastSignature: string): void {
@@ -746,11 +807,17 @@ function scheduleFlowTransitionTimeout(tabId: number, flowId: string, lastSignat
     void (async () => {
       const live = await flowStore.get(tabId);
       if (!live || live.flowId !== flowId || live.state !== "waiting_transition") return;
-      const evals = await evaluateFlowFrames(tabId, flowId);
-      const nextSig = combineFrameSignatures(evals);
-      if (nextSig && nextSig !== lastSignature) {
+      const evalResult = await evaluateFlowFrames(tabId, flowId);
+      if (evalResult.failed.length > 0) {
+        await haltMultiStepFlow(tabId, flowId, "frame_blocked", blockedFrameDetail(evalResult), live.stepCount, live.maxSteps);
+        return;
+      }
+      const baseline = live.lastStepSignature || lastSignature;
+      const nextSig = combineFrameSignatures(evalResult.evals);
+      if (nextSig && nextSig !== baseline) {
+        clearFlowTimers(tabId);
         const resumed = await flowStore.markRunning(tabId, flowId, nextSig);
-        if (resumed) void runMultiStepStep(tabId, flowId);
+        if (resumed) void runMultiStepStep(tabId, flowId).catch(() => undefined);
         return;
       }
       await haltMultiStepFlow(tabId, flowId, "stagnation", undefined, live.stepCount, live.maxSteps);
@@ -807,10 +874,11 @@ async function runMultiStepStep(tabId: number, flowId: string): Promise<void> {
     const afterFill = await flowStore.get(tabId);
     if (!afterFill || afterFill.flowId !== flowId) return;
 
-    const evals = await evaluateFlowFrames(tabId, flowId);
-    const decision = aggregateStepEvaluations(evals, {
+    const evalResult = await evaluateFlowFrames(tabId, flowId);
+    const decision = aggregateStepEvaluations(evalResult.evals, {
       stepCount: afterFill.stepCount,
       maxSteps: afterFill.maxSteps,
+      failedFrames: evalResult.failed,
     });
     if (decision.action === "halt") {
       await haltMultiStepFlow(tabId, flowId, decision.reason, decision.detail, afterFill.stepCount, afterFill.maxSteps);
@@ -820,7 +888,7 @@ async function runMultiStepStep(tabId: number, flowId: string): Promise<void> {
     // Persist waiting_transition strictly before clicking Next so full-page reloads resume reliably.
     let waiting: MultiStepFlowRecord | null = null;
     try {
-      waiting = await flowStore.markWaiting(tabId, flowId, decision.signature, true);
+      waiting = await flowStore.markWaiting(tabId, flowId, decision.signature, true, decision.frameId);
     } catch {
       await haltMultiStepFlow(tabId, flowId, "fill_error", "Stopped: could not save multi-step state.", afterFill.stepCount, afterFill.maxSteps);
       return;
@@ -843,7 +911,6 @@ async function runMultiStepStep(tabId: number, flowId: string): Promise<void> {
         type: "flowAdvance",
         flowId,
         expectedLabel: decision.label,
-        lastSignature: decision.signature,
         timeoutMs: multiStepConfig.stepWaitMs,
       } satisfies ToContent, { frameId }),
       (x: unknown): x is { clicked: boolean; reason?: FlowHaltReason; detail?: string } => ACCEPT.flowAdvance(x),
@@ -1730,6 +1797,7 @@ chrome.tabs.onRemoved.addListener(tabId => {
   void clearSaveSearchGrant(tabId);
   clearFlowTimers(tabId);
   inFlightFlowSteps.delete(tabId);
+  inFlightFlowProbes.delete(tabId);
   void flowStore.clear(tabId);
 });
 
@@ -2602,11 +2670,7 @@ async function handle(msg: ToBackground, ctx: SenderContext): Promise<unknown> {
         await haltMultiStepFlow(tabId, rec.flowId, "origin_changed", undefined, rec.stepCount, rec.maxSteps);
         return { ok: false };
       }
-      if (msg.stepSignature === rec.lastStepSignature) return { ok: false };
-      clearFlowTimers(tabId);
-      const running = await flowStore.markRunning(tabId, rec.flowId, msg.stepSignature);
-      if (!running) return { ok: false };
-      void runMultiStepStep(tabId, rec.flowId).catch(() => undefined);
+      scheduleFlowTransitionProbe(tabId, rec.flowId);
       return { ok: true };
     }
     case "attachResume": {

@@ -8,9 +8,11 @@ import {
   aggregateStepEvaluations,
   computeStepSignature,
   createFlowStore,
+  flowHaltMessage,
 } from "../src/multistep";
 import {
   buildFieldDigest,
+  createStepDomHintWatcher,
   detectAuthOrChallengeGate,
   detectVisibleValidationError,
   evaluatePageStep,
@@ -215,10 +217,12 @@ describe("createFlowStore (session-backed per-tab state machine)", () => {
     expect(started!.maxSteps).toBe(DEFAULT_MAX_STEPS);
     expect(started!.expiresAt).toBe(now + FLOW_TTL_MS);
 
-    const waiting = await store1.markWaiting(7, started!.flowId, "sig-step-1", true);
+    const waiting = await store1.markWaiting(7, started!.flowId, "sig-step-1", true, 2);
     expect(waiting?.state).toBe("waiting_transition");
     expect(waiting?.stepCount).toBe(1);
     expect(waiting?.lastStepSignature).toBe("sig-step-1");
+    expect(waiting?.waitingSince).toBe(now);
+    expect(waiting?.advanceFrameId).toBe(2);
 
     // Simulate MV3 service worker restart with a brand new store instance reading the same session backing.
     const store2 = createFlowStore({ store: backing, now: () => now + 1000 });
@@ -228,6 +232,15 @@ describe("createFlowStore (session-backed per-tab state machine)", () => {
     expect(restored!.state).toBe("waiting_transition");
     expect(restored!.stepCount).toBe(1);
     expect(restored!.lastStepSignature).toBe("sig-step-1");
+    expect(restored!.waitingSince).toBe(now);
+    expect(restored!.advanceFrameId).toBe(2);
+
+    // markRunning clears transition metadata while updating canonical signature.
+    const running = await store2.markRunning(7, started!.flowId, "sig-step-2");
+    expect(running?.state).toBe("running");
+    expect(running?.lastStepSignature).toBe("sig-step-2");
+    expect(running?.waitingSince).toBeUndefined();
+    expect(running?.advanceFrameId).toBeUndefined();
 
     // User Stop deletes the tab's session store entry.
     expect(await store2.clear(7)).toBe(true);
@@ -340,6 +353,12 @@ describe("stepgate deterministic button filtering and gate detection", () => {
     expect(aggregateStepEvaluations([{ ...baseEval, advanceCount: 0 }], { stepCount: 0, maxSteps: 12 })).toMatchObject({ action: "halt", reason: "no_advance_button" });
     expect(aggregateStepEvaluations([{ ...baseEval, advanceCount: 2 }], { stepCount: 0, maxSteps: 12 })).toMatchObject({ action: "halt", reason: "ambiguous_advance_buttons" });
     expect(aggregateStepEvaluations([baseEval], { stepCount: 12, maxSteps: 12 })).toMatchObject({ action: "halt", reason: "max_steps" });
+    expect(aggregateStepEvaluations([baseEval], {
+      stepCount: 0,
+      maxSteps: 12,
+      failedFrames: [{ frameId: 1, error: "frame 1: no answer in 5 s" }],
+    })).toMatchObject({ action: "halt", reason: "frame_blocked" });
+    expect(flowHaltMessage("frame_blocked")).toContain("frame");
 
     // Step signature changes when URL, stepInfo, or field digest changes.
     const s1 = computeStepSignature({ url: "https://a.example/apply", currentStep: 1, totalSteps: 3, fieldDigest: "1;text:first" });
@@ -366,6 +385,58 @@ describe("stepgate deterministic button filtering and gate detection", () => {
     expect(ev.missedCount).toBe(1);
     expect(ev.advanceCount).toBe(1);
     expect(buildFieldDigest(refs)).toContain("firstName");
+  });
+
+  test("createStepDomHintWatcher debounces page mutations, ignores Vani UI mutations, and stops cleanly", async () => {
+    const doc = fakeDoc();
+    const pageDiv = makeEl("div", { id: "step-form" }, "", doc);
+    const vaniHost = makeEl("div", { "data-vani-ui": "" }, "", doc);
+    const vaniToast = makeEl("span", {}, "advancing", doc);
+    vaniHost.appendChild(vaniToast);
+    doc.body.appendChild(pageDiv);
+    doc.body.appendChild(vaniHost);
+
+    let observerCb: ((records: MutationRecord[]) => void) | undefined;
+    let disconnected = false;
+    class FakeObserver {
+      constructor(cb: (records: MutationRecord[]) => void) { observerCb = cb; }
+      observe(): void {}
+      disconnect(): void { disconnected = true; }
+      takeRecords(): MutationRecord[] { return []; }
+    }
+
+    let hints = 0;
+    const watcher = createStepDomHintWatcher({
+      doc: doc as unknown as Document,
+      timeoutMs: 2_000,
+      debounceMs: 20,
+      onHint: () => { hints++; },
+      Observer: FakeObserver as unknown as typeof MutationObserver,
+    });
+
+    // Mutations inside Vani's own UI are ignored.
+    observerCb!([{ target: vaniToast } as unknown as MutationRecord]);
+    await new Promise(r => setTimeout(r, 40));
+    expect(hints).toBe(0);
+
+    // Rapid page mutations coalesce into a single debounced hint.
+    observerCb!([{ target: pageDiv } as unknown as MutationRecord]);
+    observerCb!([{ target: pageDiv } as unknown as MutationRecord]);
+    observerCb!([{ target: pageDiv } as unknown as MutationRecord]);
+    await new Promise(r => setTimeout(r, 40));
+    expect(hints).toBe(1);
+
+    // Explicit notify() (SPA route/hash change) schedules a debounced hint.
+    watcher.notify();
+    await new Promise(r => setTimeout(r, 40));
+    expect(hints).toBe(2);
+
+    // stop() disconnects the observer and suppresses further hints.
+    watcher.stop();
+    expect(disconnected).toBe(true);
+    watcher.notify();
+    await new Promise(r => setTimeout(r, 40));
+    expect(hints).toBe(2);
   });
 });
 
