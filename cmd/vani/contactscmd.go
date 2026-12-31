@@ -73,6 +73,7 @@ func jarvisFromEnv() jarvisio.Client {
 		Binary:  os.Getenv("VANI_JARVIS_BINARY"),
 		Root:    os.Getenv("VANI_JARVIS_ROOT"),
 		Bank:    os.Getenv("VANI_JARVIS_BANK"),
+		Socket:  os.Getenv("VANI_JARVIS_SOCKET"),
 		Timeout: 8 * time.Second,
 	}
 }
