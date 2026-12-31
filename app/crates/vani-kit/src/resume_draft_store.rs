@@ -89,7 +89,8 @@ impl ResumeDraftStore {
     /// replace it; one that could not be read is left alone, for a later try.
     pub fn load(&self, key: &str) -> Result<Option<ResumeSavedDraft>, ResumeDraftUnread> {
         let path = self.path(key);
-        let why = match File::open(&path).and_then(|file| read_past(file, Self::MAX_BYTES)) {
+        let why: String = match File::open(&path).and_then(|file| read_past(file, Self::MAX_BYTES))
+        {
             Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
             Err(e) => {
                 let why = format!("{}; it was left where it is", os_message(&e));
