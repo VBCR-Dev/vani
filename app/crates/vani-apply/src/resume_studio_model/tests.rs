@@ -65,7 +65,11 @@ exit 0
             &json!({"key": A, "version": 3, "pdf_path": f.pdf(), "name": "Alpha_Resume.pdf",
             "pdf_sha256": PDF_SHA}),
         );
-        f.saves("revalidate", 4, &json!({"source": "revalidated", "dropped_stale": ["b7"]}));
+        f.saves(
+            "revalidate",
+            4,
+            &json!({"source": "revalidated", "dropped_stale": ["b7"]}),
+        );
         f
     }
 
@@ -108,12 +112,17 @@ exit 0
     }
 
     fn dry_runs(&self) -> usize {
-        self.calls().iter().filter(|c| c.contains("--dry-run")).count()
+        self.calls()
+            .iter()
+            .filter(|c| c.contains("--dry-run"))
+            .count()
     }
 
     fn client(&self) -> Rc<dyn Fn(&App) -> ResumeStudioClient> {
         let runner = self.0.runner();
-        Rc::new(move |_| ResumeStudioClient::new(runner.clone(), ResumeStudioClientTimeouts::STANDARD))
+        Rc::new(move |_| {
+            ResumeStudioClient::new(runner.clone(), ResumeStudioClientTimeouts::STANDARD)
+        })
     }
 }
 
@@ -144,7 +153,12 @@ impl Rig {
         let options = Self::options(f, with_bank.then(|| bank(&folder)));
         let jobs = Jobs::over(client, options, cx);
         let m = jobs.read(|m| m.resume.clone());
-        Self { list, folder, jobs, m }
+        Self {
+            list,
+            folder,
+            jobs,
+            m,
+        }
     }
 
     fn options(f: Option<&Fake>, bank: Option<Arc<BankStore>>) -> JobsModelOptions {
@@ -180,7 +194,9 @@ impl Rig {
     async fn open(&mut self) -> Job {
         self.jobs.refresh().await;
         self.jobs.select(Some(A));
-        self.jobs.eventually("the detail", |m| m.detail().is_some_and(|d| d.key == A)).await;
+        self.jobs
+            .eventually("the detail", |m| m.detail().is_some_and(|d| d.key == A))
+            .await;
         self.detail()
     }
 
@@ -193,7 +209,10 @@ impl Rig {
         self.jobs.read(|m| m.jobs()[0].clone())
     }
 
-    fn update<R>(&mut self, change: impl FnOnce(&mut ResumeStudioModel, &mut Context<ResumeStudioModel>) -> R) -> R {
+    fn update<R>(
+        &mut self,
+        change: impl FnOnce(&mut ResumeStudioModel, &mut Context<ResumeStudioModel>) -> R,
+    ) -> R {
         self.m.update(&mut self.jobs.cx, change)
     }
 
@@ -223,7 +242,8 @@ impl Rig {
     }
 
     async fn asked(&mut self) {
-        self.until("the confirmation", |m| m.confirming().is_some()).await;
+        self.until("the confirmation", |m| m.confirming().is_some())
+            .await;
     }
 
     async fn ask(&mut self, job: &Job) {
@@ -232,22 +252,37 @@ impl Rig {
     }
 
     async fn built(&mut self) -> ResumeSaved {
-        self.until("the version", |m| matches!(m.phase(), ResumeStudioModelPhase::Built { .. })).await;
-        let ResumeStudioModelPhase::Built { key, saved } = self.phase() else { unreachable!() };
+        self.until("the version", |m| {
+            matches!(m.phase(), ResumeStudioModelPhase::Built { .. })
+        })
+        .await;
+        let ResumeStudioModelPhase::Built { key, saved } = self.phase() else {
+            unreachable!()
+        };
         assert_eq!(key, A);
         saved
     }
 
     async fn used(&mut self) -> String {
-        self.until("the use", |m| matches!(m.phase(), ResumeStudioModelPhase::Used { .. })).await;
-        let ResumeStudioModelPhase::Used { version, note, .. } = self.phase() else { unreachable!() };
+        self.until("the use", |m| {
+            matches!(m.phase(), ResumeStudioModelPhase::Used { .. })
+        })
+        .await;
+        let ResumeStudioModelPhase::Used { version, note, .. } = self.phase() else {
+            unreachable!()
+        };
         assert_eq!(version, 3);
         note
     }
 
     async fn failed(&mut self) -> ResumeFailure {
-        self.until("the failure", |m| matches!(m.phase(), ResumeStudioModelPhase::Failed { .. })).await;
-        let ResumeStudioModelPhase::Failed { failure, .. } = self.phase() else { unreachable!() };
+        self.until("the failure", |m| {
+            matches!(m.phase(), ResumeStudioModelPhase::Failed { .. })
+        })
+        .await;
+        let ResumeStudioModelPhase::Failed { failure, .. } = self.phase() else {
+            unreachable!()
+        };
         failure
     }
 
@@ -259,7 +294,9 @@ impl Rig {
 
     async fn preview(&mut self, job: &Job, summary: Value) -> Result<PathBuf, String> {
         let summary: ResumeSummary = serde_json::from_value(summary).unwrap();
-        self.update(|m, cx| m.preview_copy(job, Some(&summary), cx)).await.map_err(|e| e.message)
+        self.update(|m, cx| m.preview_copy(job, Some(&summary), cx))
+            .await
+            .map_err(|e| e.message)
     }
 
     /// How many resumes the browsers have.
@@ -268,14 +305,23 @@ impl Rig {
     }
 
     fn logged(&self) -> usize {
-        let activity = bank(&self.folder).recent_activity(BankStore::DEFAULT_ACTIVITY_LIMIT).unwrap();
-        activity.iter().filter(|e| e.event == ActivityEntryEvent::Resume).count()
+        let activity = bank(&self.folder)
+            .recent_activity(BankStore::DEFAULT_ACTIVITY_LIMIT)
+            .unwrap();
+        activity
+            .iter()
+            .filter(|e| e.event == ActivityEntryEvent::Resume)
+            .count()
     }
 }
 
 fn bank(folder: &tempfile::TempDir) -> Arc<BankStore> {
     let wait = BankStore::DEFAULT_LOCK_WAIT;
-    Arc::new(BankStore::new(folder.path(), BankStore::DEFAULT_MAX_ACTIVITY_BYTES, wait))
+    Arc::new(BankStore::new(
+        folder.path(),
+        BankStore::DEFAULT_MAX_ACTIVITY_BYTES,
+        wait,
+    ))
 }
 
 fn words_of(failure: &ResumeFailure) -> words::ResumeFailureText {
@@ -293,16 +339,25 @@ impl Heard {
         let keys = Arc::<Mutex<Vec<Vec<String>>>>::default();
         let into = Arc::clone(&keys);
         // Other tests bind at the same time, to the same center.
-        let token = ResumeBoundCenter::default_center().add_observer(Arc::new(move |keys: &[String]| {
-            if keys.iter().any(|k| k.contains(part)) {
-                into.lock().unwrap_or_else(PoisonError::into_inner).push(keys.to_vec());
-            }
-        }));
-        Self { keys, token: Some(token) }
+        let token =
+            ResumeBoundCenter::default_center().add_observer(Arc::new(move |keys: &[String]| {
+                if keys.iter().any(|k| k.contains(part)) {
+                    into.lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .push(keys.to_vec());
+                }
+            }));
+        Self {
+            keys,
+            token: Some(token),
+        }
     }
 
     fn all(&self) -> Vec<Vec<String>> {
-        self.keys.lock().unwrap_or_else(PoisonError::into_inner).clone()
+        self.keys
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 }
 
@@ -317,18 +372,30 @@ impl Drop for Heard {
 // MARK: Happy path
 
 #[gpui_kit::test]
-async fn estimate_confirm_build_then_use_spends_only_on_confirm_and_binds_both_addresses(cx: &mut TestAppContext) {
+async fn estimate_confirm_build_then_use_spends_only_on_confirm_and_binds_both_addresses(
+    cx: &mut TestAppContext,
+) {
     let f = Fake::new();
     let mut r = Rig::new(Some(&f), cx);
-    let (url, apply) = ("https://boards.greenhouse.io/acme/jobs/7001", "https://jobs.lever.co/acme/bound-7001");
+    let (url, apply) = (
+        "https://boards.greenhouse.io/acme/jobs/7001",
+        "https://jobs.lever.co/acme/bound-7001",
+    );
     r.show(Some(url), Some(apply), None);
     let job = r.open().await;
     assert_eq!(job.resume(), None);
 
     r.ask(&job).await;
-    assert_eq!(f.calls(), [DRY_CALL], "only the estimate has run: nothing is spent");
+    assert_eq!(
+        f.calls(),
+        [DRY_CALL],
+        "only the estimate has run: nothing is spent"
+    );
     assert!(r.read(ResumeStudioModel::is_busy));
-    assert!(r.read(|m| m.blocked_reason(&job).is_some()), "nothing else starts while one waits");
+    assert!(
+        r.read(|m| m.blocked_reason(&job).is_some()),
+        "nothing else starts while one waits"
+    );
     assert!(r.read(ResumeStudioModel::confirming_in_jobs));
 
     // The build saves v3 and the job now reports it.
@@ -338,11 +405,23 @@ async fn estimate_confirm_build_then_use_spends_only_on_confirm_and_binds_both_a
     assert_eq!(r.built().await.version.version, 3);
     assert_eq!(f.calls(), [DRY_CALL, "jobs resume build --json fx:alpha:1"]);
     assert_eq!(r.read(|m| m.known_pdf()[A].version), 3);
-    r.jobs.eventually("the new summary", |m| m.detail().and_then(Job::resume).is_some_and(|s| s.current == 3)).await;
+    r.jobs
+        .eventually("the new summary", |m| {
+            m.detail()
+                .and_then(Job::resume)
+                .is_some_and(|s| s.current == 3)
+        })
+        .await;
     assert!(r.shows() > shows);
-    assert!(!r.read(ResumeStudioModel::is_busy), "a shown result does not block the next step");
+    assert!(
+        !r.read(ResumeStudioModel::is_busy),
+        "a shown result does not block the next step"
+    );
     let job = r.detail();
-    assert_eq!(resume_card::card(job.resume().as_ref()).r#use, ResumeUseAction::Available { version: 3 });
+    assert_eq!(
+        resume_card::card(job.resume().as_ref()).r#use,
+        ResumeUseAction::Available { version: 3 }
+    );
 
     // Use for this job: vani checks it afresh, then the PDF is saved for the browsers under both addresses.
     let heard = Heard::new("7001");
@@ -357,12 +436,21 @@ async fn estimate_confirm_build_then_use_spends_only_on_confirm_and_binds_both_a
         assert_eq!((entry.name.as_str(), data), ("Alpha_Resume.pdf", pdf(b'A')));
     }
     assert_eq!(r.logged(), 1, "one activity entry for one choice");
-    assert_eq!(heard.all(), [targets.keys], "the notification names the bound keys");
-    assert_eq!(r.read(|m| m.known_pdf()[A].sha256.clone()).as_deref(), Some(PDF_SHA));
+    assert_eq!(
+        heard.all(),
+        [targets.keys],
+        "the notification names the bound keys"
+    );
+    assert_eq!(
+        r.read(|m| m.known_pdf()[A].sha256.clone()).as_deref(),
+        Some(PDF_SHA)
+    );
 }
 
 #[gpui_kit::test]
-async fn closing_the_confirmation_spends_nothing_and_asked_twice_is_two_estimates(cx: &mut TestAppContext) {
+async fn closing_the_confirmation_spends_nothing_and_asked_twice_is_two_estimates(
+    cx: &mut TestAppContext,
+) {
     let f = Fake::new();
     let mut r = Rig::new(Some(&f), cx);
     let job = r.first().await;
@@ -376,33 +464,49 @@ async fn closing_the_confirmation_spends_nothing_and_asked_twice_is_two_estimate
 
 /// A redraft a Studio window asked for is confirmed there, and Retry asks for the same one.
 #[gpui_kit::test]
-async fn a_studio_windows_redraft_is_confirmed_there_and_retried_as_it_was(cx: &mut TestAppContext) {
+async fn a_studio_windows_redraft_is_confirmed_there_and_retried_as_it_was(
+    cx: &mut TestAppContext,
+) {
     let f = Fake::new();
     let usual = read_json(&f.0.path("dry.json"));
-    f.0.write("dry.json", &json!({"error": "another build is running", "code": "busy"}));
+    f.0.write(
+        "dry.json",
+        &json!({"error": "another build is running", "code": "busy"}),
+    );
     let mut r = Rig::new(Some(&f), cx);
     let job = r.first().await;
     let redraft = ResumeRedraft::new(3, None, Vec::new(), Some("shorter".to_owned()));
     let studio = ResumeStudioModelConfirmationHost::Studio;
     r.update(|m, cx| m.start(&job, Some(redraft.clone()), studio, cx));
     assert_eq!(r.failed().await.code, "busy");
-    assert_eq!(r.read(|m| m.active_redraft().cloned()), Some(redraft.clone()));
+    assert_eq!(
+        r.read(|m| m.active_redraft().cloned()),
+        Some(redraft.clone())
+    );
     let first = f.calls();
-    assert!(first[0].contains("--from") && first[0].contains("shorter"), "{first:?}");
+    assert!(
+        first[0].contains("--from") && first[0].contains("shorter"),
+        "{first:?}"
+    );
     r.update(|m, cx| m.retry(cx));
     r.failed().await;
     assert_eq!(f.calls(), [first[0].clone(), first[0].clone()]);
     f.0.write("dry.json", &usual);
     r.update(|m, cx| m.retry(cx));
     r.asked().await;
-    assert!(!r.read(ResumeStudioModel::confirming_in_jobs), "no sheet pops on the Jobs window behind it");
+    assert!(
+        !r.read(ResumeStudioModel::confirming_in_jobs),
+        "no sheet pops on the Jobs window behind it"
+    );
     assert!(r.read(|m| m.confirming_in_studio(A).is_some() && m.confirming_in_studio(B).is_none()));
 }
 
 // MARK: Cancel and busy
 
 #[gpui_kit::test]
-async fn cancelling_a_build_stops_the_child_says_nothing_and_looks_for_the_version(cx: &mut TestAppContext) {
+async fn cancelling_a_build_stops_the_child_says_nothing_and_looks_for_the_version(
+    cx: &mut TestAppContext,
+) {
     let f = Fake::new();
     f.0.put("slow", "");
     let mut r = Rig::new(Some(&f), cx);
@@ -411,18 +515,38 @@ async fn cancelling_a_build_stops_the_child_says_nothing_and_looks_for_the_versi
     let shows = r.shows();
     r.confirm();
     r.until("the child to start", |_| f.0.exists("pid")).await;
-    let child = std::fs::read_to_string(f.0.path("pid")).unwrap().trim().to_owned();
-    let building = |cancelling| ResumeStudioModelPhase::Building { key: A.to_owned(), allow_base: false, cancelling };
+    let child = std::fs::read_to_string(f.0.path("pid"))
+        .unwrap()
+        .trim()
+        .to_owned();
+    let building = |cancelling| ResumeStudioModelPhase::Building {
+        key: A.to_owned(),
+        allow_base: false,
+        cancelling,
+    };
     // Closing the confirmation sheet must never stop a build.
     r.update(|m, cx| m.dismiss_confirmation(cx));
     assert_eq!(r.phase(), building(false));
     assert!(r.read(ResumeStudioModel::is_busy));
 
     r.update(|m, cx| m.cancel(cx));
-    assert_eq!(r.phase(), building(true), "still busy until the child is gone");
-    r.until("the build to end", |m| *m.phase() == ResumeStudioModelPhase::Idle).await;
-    let seen = std::process::Command::new("/bin/kill").args(["-0", &child]).output().unwrap();
-    assert!(!seen.status.success(), "the child was terminated and reaped");
+    assert_eq!(
+        r.phase(),
+        building(true),
+        "still busy until the child is gone"
+    );
+    r.until("the build to end", |m| {
+        *m.phase() == ResumeStudioModelPhase::Idle
+    })
+    .await;
+    let seen = std::process::Command::new("/bin/kill")
+        .args(["-0", &child])
+        .output()
+        .unwrap();
+    assert!(
+        !seen.status.success(),
+        "the child was terminated and reaped"
+    );
     r.shown_again(shows).await;
     assert_eq!(r.jobs.action_error(), None);
 }
@@ -439,13 +563,19 @@ async fn an_estimate_given_up_does_not_end_the_next_one(cx: &mut TestAppContext)
     r.update(|m, cx| m.cancel(cx));
     r.start(&job);
     r.jobs.pause(500).await;
-    assert!(matches!(r.phase(), ResumeStudioModelPhase::Estimating { .. }), "{:?}", r.phase());
+    assert!(
+        matches!(r.phase(), ResumeStudioModelPhase::Estimating { .. }),
+        "{:?}",
+        r.phase()
+    );
     f.0.put("dry.go", "");
     r.asked().await;
 }
 
 #[gpui_kit::test]
-async fn only_one_step_runs_at_a_time_and_vanis_busy_is_worded_with_nothing_spent(cx: &mut TestAppContext) {
+async fn only_one_step_runs_at_a_time_and_vanis_busy_is_worded_with_nothing_spent(
+    cx: &mut TestAppContext,
+) {
     let f = Fake::new();
     let mut r = Rig::new(Some(&f), cx);
     let first = r.first().await;
@@ -454,19 +584,32 @@ async fn only_one_step_runs_at_a_time_and_vanis_busy_is_worded_with_nothing_spen
     r.start(&second);
     r.using(&second, 1);
     r.update(|m, cx| m.revalidate(&second, 1, cx));
-    assert!(!r.update(|m, cx| m.claim_render(cx)), "a Studio render waits too");
+    assert!(
+        !r.update(|m, cx| m.claim_render(cx)),
+        "a Studio render waits too"
+    );
     assert_eq!(r.phase().key(), Some(A), "the second posting did not start");
     assert_eq!(f.calls().len(), 1);
     r.update(|m, cx| m.cancel(cx));
 
-    f.fails("build", &json!({"error": "another build is running", "code": "busy"}));
+    f.fails(
+        "build",
+        &json!({"error": "another build is running", "code": "busy"}),
+    );
     r.ask(&first).await;
     r.confirm();
     let failure = r.failed().await;
     assert_eq!(failure.code, "busy");
     let words = words_of(&failure);
-    assert!(words.message.contains("Nothing was spent") && words.can_retry, "{words:?}");
-    assert_eq!(r.jobs.action_error(), None, "an error is inline in the detail, never the blocking alert");
+    assert!(
+        words.message.contains("Nothing was spent") && words.can_retry,
+        "{words:?}"
+    );
+    assert_eq!(
+        r.jobs.action_error(),
+        None,
+        "an error is inline in the detail, never the blocking alert"
+    );
     assert!(!r.read(ResumeStudioModel::is_busy));
 }
 
@@ -489,7 +632,9 @@ async fn a_studio_render_takes_the_one_slot(cx: &mut TestAppContext) {
 // MARK: No model
 
 #[gpui_kit::test]
-async fn when_opus_cannot_run_the_base_selection_is_only_an_explicit_choice(cx: &mut TestAppContext) {
+async fn when_opus_cannot_run_the_base_selection_is_only_an_explicit_choice(
+    cx: &mut TestAppContext,
+) {
     let f = Fake::new();
     f.0.write(
         "dry.json",
@@ -504,18 +649,31 @@ async fn when_opus_cannot_run_the_base_selection_is_only_an_explicit_choice(cx: 
 
     r.confirm();
     r.jobs.pause(150).await;
-    assert!(r.read(|m| m.confirming().is_some()), "Build is refused while Opus cannot run");
+    assert!(
+        r.read(|m| m.confirming().is_some()),
+        "Build is refused while Opus cannot run"
+    );
     assert_eq!(f.calls().len(), 1, "no build ran, with or without the flag");
 
     let note = "v2 stays current: this is the owner's base selection";
-    f.saves("build", 1, &json!({"source": "base", "current_moved": false, "current_note": note}));
+    f.saves(
+        "build",
+        1,
+        &json!({"source": "base", "current_moved": false, "current_note": note}),
+    );
     r.update(|m, cx| m.confirm_base(cx));
     let saved = r.built().await;
-    assert_eq!(f.calls()[1], "jobs resume build --json --allow-base fx:alpha:1");
+    assert_eq!(
+        f.calls()[1],
+        "jobs resume build --json --allow-base fx:alpha:1"
+    );
     assert_eq!(saved.version.source, "base");
     assert!(!saved.current_moved);
     let line = words::saved_line(&saved);
-    assert!(line.contains("v2 stays current"), "a base build that did not take the pointer says so: {line}");
+    assert!(
+        line.contains("v2 stays current"),
+        "a base build that did not take the pointer says so: {line}"
+    );
 }
 
 #[gpui_kit::test]
@@ -528,23 +686,40 @@ async fn a_usable_opus_never_takes_the_base_flag_and_a_refusal_offers_it_through
     r.ask(&job).await;
     r.update(|m, cx| m.confirm_base(cx));
     r.jobs.pause(150).await;
-    assert!(r.read(|m| m.confirming().is_some()), "the base choice is not on a confirmation whose model can run");
+    assert!(
+        r.read(|m| m.confirming().is_some()),
+        "the base choice is not on a confirmation whose model can run"
+    );
     assert_eq!(f.calls().len(), 1);
 
-    f.fails("build", &json!({"error": "the model provider is not available", "code": "no_model"}));
+    f.fails(
+        "build",
+        &json!({"error": "the model provider is not available", "code": "no_model"}),
+    );
     r.confirm();
     let failure = r.failed().await;
     assert_eq!(words_of(&failure).offer, Some(ResumeOffer::BuildBase));
     r.update(|m, cx| m.take(ResumeOffer::BuildBase, &job, cx));
     r.asked().await;
-    assert_eq!(f.dry_runs(), 2, "the base build is chosen from a fresh estimate");
-    assert!(!f.calls().iter().any(|c| c.contains("--allow-base")), "offered, never taken: {:?}", f.calls());
+    assert_eq!(
+        f.dry_runs(),
+        2,
+        "the base build is chosen from a fresh estimate"
+    );
+    assert!(
+        !f.calls().iter().any(|c| c.contains("--allow-base")),
+        "offered, never taken: {:?}",
+        f.calls()
+    );
 }
 
 #[gpui_kit::test]
 async fn retry_after_a_failed_build_goes_back_through_the_confirmation(cx: &mut TestAppContext) {
     let f = Fake::new();
-    f.fails("build", &json!({"error": "the bank changed", "code": "kb_changed"}));
+    f.fails(
+        "build",
+        &json!({"error": "the bank changed", "code": "kb_changed"}),
+    );
     let mut r = Rig::new(Some(&f), cx);
     let job = r.first().await;
     r.ask(&job).await;
@@ -576,13 +751,25 @@ async fn a_stale_version_on_use_offers_revalidate_and_that_rebuilds_it(cx: &mut 
     assert_eq!(failure.code, "stale");
     let words = words_of(&failure);
     assert_eq!(words.offer, Some(ResumeOffer::Revalidate));
-    assert!(words.message.contains("1 reworded, 1 gone"), "{}", words.message);
-    assert_eq!((r.bound(), r.logged()), (0, 0), "a refused version is bound nowhere");
+    assert!(
+        words.message.contains("1 reworded, 1 gone"),
+        "{}",
+        words.message
+    );
+    assert_eq!(
+        (r.bound(), r.logged()),
+        (0, 0),
+        "a refused version is bound nowhere"
+    );
 
     let shows = r.shows();
     r.update(|m, cx| m.take(ResumeOffer::Revalidate, &job, cx));
     let saved = r.built().await;
-    assert_eq!(f.calls()[1], "jobs resume revalidate --json fx:alpha:1 v3", "it revalidates the version Use refused");
+    assert_eq!(
+        f.calls()[1],
+        "jobs resume revalidate --json fx:alpha:1 v3",
+        "it revalidates the version Use refused"
+    );
     assert_eq!(saved.version.version, 4);
     assert_eq!(saved.dropped_stale, ["b7"]);
     assert!(words::saved_line(&saved).contains("Dropped: b7"));
@@ -598,11 +785,17 @@ async fn an_unusable_version_offers_revalidate_never_use(cx: &mut TestAppContext
     r.has(stale);
     let job = r.open().await;
     let action = resume_card::card(job.resume().as_ref()).r#use;
-    let ResumeUseAction::Blocked { offer, .. } = action else { panic!("{action:?}") };
+    let ResumeUseAction::Blocked { offer, .. } = action else {
+        panic!("{action:?}")
+    };
     assert_eq!(offer, ResumeOffer::Revalidate);
     r.update(|m, cx| m.take(offer, &job, cx));
     r.built().await;
-    assert_eq!(f.calls(), ["jobs resume revalidate --json fx:alpha:1 v2"], "revalidate, not use");
+    assert_eq!(
+        f.calls(),
+        ["jobs resume revalidate --json fx:alpha:1 v2"],
+        "revalidate, not use"
+    );
 }
 
 // MARK: Damaged store, bind failures
@@ -614,20 +807,31 @@ async fn a_damaged_store_is_shown_as_damaged_not_as_no_resume(cx: &mut TestAppCo
     r.has(json!({"versions": 0, "error": "unreadable"}));
     let job = r.open().await;
     let card = resume_card::card(job.resume().as_ref());
-    let ResumeCardKind::Unreadable(why) = &card.kind else { panic!("must not read as no resume: {:?}", card.kind) };
+    let ResumeCardKind::Unreadable(why) = &card.kind else {
+        panic!("must not read as no resume: {:?}", card.kind)
+    };
     assert!(why.contains("not the same as having none"), "{why}");
     assert_eq!(card.r#use, ResumeUseAction::None);
 
     // A build is refused by vani before anything is paid for, and it says damaged.
-    f.0.write("dry.json", &json!({"error": "v2.json is damaged", "code": "damaged"}));
+    f.0.write(
+        "dry.json",
+        &json!({"error": "v2.json is damaged", "code": "damaged"}),
+    );
     r.start(&job);
     let failure = r.failed().await;
     assert_eq!(failure.code, "damaged");
     let text = words_of(&failure).message;
-    assert!(text.contains("damaged") && text.contains("not the same as having no resume"), "{text}");
+    assert!(
+        text.contains("damaged") && text.contains("not the same as having no resume"),
+        "{text}"
+    );
     assert_eq!(f.calls().len(), 1, "nothing was spent");
 
-    f.fails("use", &json!({"error": "v3.json is damaged", "code": "damaged"}));
+    f.fails(
+        "use",
+        &json!({"error": "v3.json is damaged", "code": "damaged"}),
+    );
     r.update(|m, cx| m.dismiss(cx));
     assert_eq!(r.phase(), ResumeStudioModelPhase::Idle);
     r.using(&job, 3);
@@ -635,10 +839,16 @@ async fn a_damaged_store_is_shown_as_damaged_not_as_no_resume(cx: &mut TestAppCo
 }
 
 #[gpui_kit::test]
-async fn a_pdf_that_cannot_be_saved_for_the_browsers_is_said_after_vani_bound_it(cx: &mut TestAppContext) {
+async fn a_pdf_that_cannot_be_saved_for_the_browsers_is_said_after_vani_bound_it(
+    cx: &mut TestAppContext,
+) {
     let f = Fake::new();
     let mut r = Rig::new(Some(&f), cx);
-    r.show(Some("https://boards.greenhouse.io/acme/jobs/7002"), None, None);
+    r.show(
+        Some("https://boards.greenhouse.io/acme/jobs/7002"),
+        None,
+        None,
+    );
     let job = r.open().await;
     let heard = Heard::new("7002");
     let shows = r.shows();
@@ -648,7 +858,11 @@ async fn a_pdf_that_cannot_be_saved_for_the_browsers_is_said_after_vani_bound_it
     r.using(&job, 3);
     let failure = r.failed().await;
     assert_eq!(failure.code, "bind");
-    assert!(failure.message.contains("marked in use in Vani"), "{}", failure.message);
+    assert!(
+        failure.message.contains("marked in use in Vani"),
+        "{}",
+        failure.message
+    );
     assert!(failure.message.contains("checksum"), "{}", failure.message);
     assert!(words_of(&failure).can_retry);
     assert_eq!((r.bound(), r.logged()), (0, 0));
@@ -658,7 +872,11 @@ async fn a_pdf_that_cannot_be_saved_for_the_browsers_is_said_after_vani_bound_it
     std::fs::remove_file(f.pdf()).unwrap();
     r.update(|m, cx| m.retry(cx));
     assert_eq!(r.failed().await.code, "bind");
-    assert_eq!(f.calls().iter().filter(|c| c.contains(" use ")).count(), 2, "Retry used the version again");
+    assert_eq!(
+        f.calls().iter().filter(|c| c.contains(" use ")).count(),
+        2,
+        "Retry used the version again"
+    );
 }
 
 #[gpui_kit::test]
@@ -671,7 +889,11 @@ async fn with_no_open_answer_bank_there_is_nowhere_to_save_and_it_is_said(cx: &m
     r.using(&job, 3);
     let failure = r.failed().await;
     assert_eq!(failure.code, "bind");
-    assert!(failure.message.contains("answer bank is not open"), "{}", failure.message);
+    assert!(
+        failure.message.contains("answer bank is not open"),
+        "{}",
+        failure.message
+    );
 }
 
 #[gpui_kit::test]
@@ -682,38 +904,57 @@ async fn an_address_with_no_key_is_left_out_and_said(cx: &mut TestAppContext) {
     let job = r.open().await;
     r.using(&job, 3);
     let note = r.used().await;
-    assert!(note.contains("1 address") && note.contains("The application page has no address"), "{note}");
+    assert!(
+        note.contains("1 address") && note.contains("The application page has no address"),
+        "{note}"
+    );
     assert_eq!(r.bound(), 1);
 }
 
 // MARK: Not knowing is not "no resume"
 
 #[gpui_kit::test]
-async fn before_and_after_a_failed_show_the_jobs_resumes_are_unknown_never_none(cx: &mut TestAppContext) {
+async fn before_and_after_a_failed_show_the_jobs_resumes_are_unknown_never_none(
+    cx: &mut TestAppContext,
+) {
     let f = Fake::new();
     let mut r = Rig::new(Some(&f), cx);
     let row = r.first().await;
     assert_eq!(row.resume(), None, "a list row carries no resume summary");
-    assert_eq!(ResumeKnowledge::of(None, &row, false), ResumeKnowledge::Loading);
+    assert_eq!(
+        ResumeKnowledge::of(None, &row, false),
+        ResumeKnowledge::Loading
+    );
 
     // `jobs show` fails for the selected job: unknown.
     r.list.remove(&format!("show-{A}.json"));
     r.jobs.select(Some(A));
-    r.jobs.eventually("the show to fail", |m| m.detail_error().is_some()).await;
-    let known =
-        |m: &JobsModel| ResumeKnowledge::of(m.detail(), m.selected().expect("a role"), m.detail_error().is_some());
+    r.jobs
+        .eventually("the show to fail", |m| m.detail_error().is_some())
+        .await;
+    let known = |m: &JobsModel| {
+        ResumeKnowledge::of(
+            m.detail(),
+            m.selected().expect("a role"),
+            m.detail_error().is_some(),
+        )
+    };
     assert_eq!(r.jobs.read(known), ResumeKnowledge::Failed);
 
     // Once shown, a job with no resume is known to have none.
     r.show(Some(POSTING), None, None);
     r.jobs.select(None);
     r.jobs.select(Some(A));
-    r.jobs.eventually("the detail", |m| m.detail().is_some()).await;
+    r.jobs
+        .eventually("the detail", |m| m.detail().is_some())
+        .await;
     assert_eq!(r.jobs.read(known), ResumeKnowledge::Known(None));
 }
 
 #[gpui_kit::test]
-async fn saving_a_job_keeps_its_resume_summary_which_a_mark_reply_does_not_carry(cx: &mut TestAppContext) {
+async fn saving_a_job_keeps_its_resume_summary_which_a_mark_reply_does_not_carry(
+    cx: &mut TestAppContext,
+) {
     let f = Fake::new();
     let list = JobsFixture::new();
     // The list is the All view's, where a saved role stays (in New it would leave, and the selection with it).
@@ -727,23 +968,45 @@ async fn saving_a_job_keeps_its_resume_summary_which_a_mark_reply_does_not_carry
     r.has(summary(3, 3));
     assert_eq!(r.open().await.resume().map(|s| s.current), Some(3));
 
-    r.jobs.update(|m, cx| m.set_mark(A, Some(JobMark::Saved), cx)).await;
+    r.jobs
+        .update(|m, cx| m.set_mark(A, Some(JobMark::Saved), cx))
+        .await;
     let job = r.detail();
-    assert_eq!(job.mark(), Some(JobMark::Saved), "the mark reply is what is shown");
-    assert_eq!(r.jobs.read(|m| m.page_index().by_key[A].mark()), Some(JobMark::Saved), "and the row shows it");
-    assert_eq!(job.resume().map(|s| s.current), Some(3), "saving a job never turns its resumes into no resume");
-    assert_eq!(resume_card::card(job.resume().as_ref()).kind, ResumeCardKind::Ready);
+    assert_eq!(
+        job.mark(),
+        Some(JobMark::Saved),
+        "the mark reply is what is shown"
+    );
+    assert_eq!(
+        r.jobs.read(|m| m.page_index().by_key[A].mark()),
+        Some(JobMark::Saved),
+        "and the row shows it"
+    );
+    assert_eq!(
+        job.resume().map(|s| s.current),
+        Some(3),
+        "saving a job never turns its resumes into no resume"
+    );
+    assert_eq!(
+        resume_card::card(job.resume().as_ref()).kind,
+        ResumeCardKind::Ready
+    );
 }
 
 // MARK: Preview, hooks, availability
 
 #[gpui_kit::test]
-async fn preview_opens_the_known_pdf_then_the_browsers_copy_and_otherwise_says_why(cx: &mut TestAppContext) {
+async fn preview_opens_the_known_pdf_then_the_browsers_copy_and_otherwise_says_why(
+    cx: &mut TestAppContext,
+) {
     let f = Fake::new();
     let mut r = Rig::new(Some(&f), cx);
     let job = r.open().await;
     let why = r.preview(&job, summary(3, 0)).await.unwrap_err();
-    assert!(why.contains("not on hand") && why.contains("cannot read"), "{why}");
+    assert!(
+        why.contains("not on hand") && why.contains("cannot read"),
+        "{why}"
+    );
 
     r.using(&job, 3);
     r.used().await;
@@ -754,24 +1017,45 @@ async fn preview_opens_the_known_pdf_then_the_browsers_copy_and_otherwise_says_w
     let options = Rig::options(Some(&f), Some(bank(&r.folder)));
     let later = Jobs::over(r.list.client(), options, cx);
     r.m = later.read(|m| m.resume.clone());
-    let copy = r.preview(&job, summary(3, 3)).await.expect("the browsers' copy");
+    let copy = r
+        .preview(&job, summary(3, 3))
+        .await
+        .expect("the browsers' copy");
     assert_eq!(std::fs::read(copy).unwrap(), pdf(b'A'));
-    assert!(r.preview(&job, summary(4, 3)).await.is_err(), "the browsers' copy is of v3, not v4");
+    assert!(
+        r.preview(&job, summary(4, 3)).await.is_err(),
+        "the browsers' copy is of v3, not v4"
+    );
 }
 
 /// Gap 37: `jobs resume show` names every version's PDF, so the card opens any version in Preview, one this
 /// session never built or used and one the browsers never saw.
 #[gpui_kit::test]
-async fn preview_asks_show_for_the_versions_pdf_whatever_this_session_knows(cx: &mut TestAppContext) {
+async fn preview_asks_show_for_the_versions_pdf_whatever_this_session_knows(
+    cx: &mut TestAppContext,
+) {
     let f = Fake::new();
     let mut r = Rig::new(Some(&f), cx);
     let job = r.open().await;
     f.shows(&json!({"pdf_sha256": PDF_SHA, "pdf_path": f.pdf()}));
-    assert!(r.read(|m| m.known_pdf().is_empty()), "this session was told nothing, and nothing was used");
-    let copy = r.preview(&job, summary(3, 0)).await.expect("show names the PDF");
+    assert!(
+        r.read(|m| m.known_pdf().is_empty()),
+        "this session was told nothing, and nothing was used"
+    );
+    let copy = r
+        .preview(&job, summary(3, 0))
+        .await
+        .expect("show names the PDF");
     assert_eq!(std::fs::read(&copy).unwrap(), pdf(b'A'));
-    assert_eq!(copy.file_name().unwrap(), "Resume_Alpha_Labs.pdf", "named for the company, as vani names it");
-    assert_eq!(f.calls(), ["jobs resume show --json --no-check fx:alpha:1 v3"]);
+    assert_eq!(
+        copy.file_name().unwrap(),
+        "Resume_Alpha_Labs.pdf",
+        "named for the company, as vani names it"
+    );
+    assert_eq!(
+        f.calls(),
+        ["jobs resume show --json --no-check fx:alpha:1 v3"]
+    );
 
     // A version with no PDF says so (never fitted), and does not fall back to another version's file.
     f.shows(&json!({}));
@@ -792,7 +1076,11 @@ async fn the_studio_opens_only_once_a_window_can_open_it(cx: &mut TestAppContext
     assert!(r.read(|m| m.open_studio.is_none() && m.studio_jobs.is_empty()));
     let opened = Rc::<RefCell<Vec<String>>>::default();
     let into = Rc::clone(&opened);
-    r.update(|m, _| m.open_studio = Some(Rc::new(move |key, _| into.borrow_mut().push(key.to_owned()))));
+    r.update(|m, _| {
+        m.open_studio = Some(Rc::new(move |key, _| {
+            into.borrow_mut().push(key.to_owned())
+        }))
+    });
     r.jobs.update(|m, cx| m.open_studio(&job, cx));
     r.jobs.cx.run_until_parked();
     assert_eq!(*opened.borrow(), [A]);

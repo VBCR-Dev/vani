@@ -11,7 +11,11 @@ use crate::similar_labels::SimilarOpRequest;
 use crate::vani_process;
 
 fn settings(config: &str, state: &str) -> DraftSettings {
-    DraftSettings { vani_config: config.into(), vani_state_dir: state.into(), ..Default::default() }
+    DraftSettings {
+        vani_config: config.into(),
+        vani_state_dir: state.into(),
+        ..Default::default()
+    }
 }
 
 /// A folder whose settings file holds `body`.
@@ -22,7 +26,9 @@ fn holding(body: &str) -> TempDir {
 }
 
 fn reason(directory: &Path) -> String {
-    DraftSettings::load(directory).expect_err("the settings loaded").reason
+    DraftSettings::load(directory)
+        .expect_err("the settings loaded")
+        .reason
 }
 
 #[test]
@@ -33,10 +39,25 @@ fn a_file_is_read_as_leniently_as_swift_reads_it_and_no_more() {
     let old = r#"{"vaniConfig":"/a/config.json","vaniStateDir":"/a/state","anthropicWorkspace":"wrkspc_01Old","futureField":{"x":[1,2]}}"#;
     assert_eq!(read(old).unwrap(), settings("/a/config.json", "/a/state"));
     let bad = read(r#"{"vaniConfig":"/c","jobsHalfLifeDays":-5}"#).unwrap();
-    assert_eq!(bad.jobs_half_life_days, None, "a bad value on disk reads as unset");
+    assert_eq!(
+        bad.jobs_half_life_days, None,
+        "a bad value on disk reads as unset"
+    );
     assert_eq!(bad.vani_config, "/c");
-    assert_eq!(read(r#"{"jobsHalfLifeDays":"7"}"#).unwrap().jobs_half_life_days, None);
-    for body in ["null", "5", "\"s\"", "[]", r#"{"vaniConfig":["a"]}"#, r#"{"vaniConfig":null,"vaniStateDir":7}"#] {
+    assert_eq!(
+        read(r#"{"jobsHalfLifeDays":"7"}"#)
+            .unwrap()
+            .jobs_half_life_days,
+        None
+    );
+    for body in [
+        "null",
+        "5",
+        "\"s\"",
+        "[]",
+        r#"{"vaniConfig":["a"]}"#,
+        r#"{"vaniConfig":null,"vaniStateDir":7}"#,
+    ] {
         assert!(read(body).is_err(), "{body}");
     }
 }
@@ -44,15 +65,25 @@ fn a_file_is_read_as_leniently_as_swift_reads_it_and_no_more() {
 #[test]
 fn a_bad_half_life_or_path_or_account_is_refused() {
     for days in [0.0, -1.0, 400.0, f64::INFINITY, f64::NAN] {
-        let s = DraftSettings { jobs_half_life_days: Some(days), ..Default::default() };
+        let s = DraftSettings {
+            jobs_half_life_days: Some(days),
+            ..Default::default()
+        };
         assert!(s.validated().is_err(), "{days}");
     }
-    for path in ["relative/config.json", "/a\0b", &format!("/{}", "a".repeat(1024))] {
+    for path in [
+        "relative/config.json",
+        "/a\0b",
+        &format!("/{}", "a".repeat(1024)),
+    ] {
         assert!(settings(path, "").validated().is_err(), "{path}");
         assert!(settings("", path).validated().is_err(), "{path}");
     }
     for account in ["org 500", "../org", "org\0x", &"w".repeat(65)] {
-        let s = DraftSettings { anthropic_account: account.into(), ..Default::default() };
+        let s = DraftSettings {
+            anthropic_account: account.into(),
+            ..Default::default()
+        };
         assert!(s.validated().is_err(), "{account}");
     }
 }
@@ -65,7 +96,13 @@ fn clearing_a_path_clears_its_bookmark() {
         ..Default::default()
     };
     let cleared = stale.validated().unwrap();
-    assert_eq!((&cleared.vani_config_bookmark, &cleared.vani_state_dir_bookmark), (&None, &None));
+    assert_eq!(
+        (
+            &cleared.vani_config_bookmark,
+            &cleared.vani_state_dir_bookmark
+        ),
+        (&None, &None)
+    );
     assert!(cleared.security_scoped_bookmarks().is_empty());
 }
 
@@ -73,11 +110,17 @@ fn clearing_a_path_clears_its_bookmark() {
 fn a_save_is_private_replaces_the_file_and_leaves_nothing_else() {
     let parent = temp_dir();
     let dir = parent.path().join("store");
-    let first = DraftSettings { anthropic_account: "  org500\n".into(), ..settings("/a/config.json", "/a/state") };
+    let first = DraftSettings {
+        anthropic_account: "  org500\n".into(),
+        ..settings("/a/config.json", "/a/state")
+    };
     first.save(&dir).unwrap();
     let file = DraftSettings::url(&dir);
     let read = || std::fs::read_to_string(&file).unwrap();
-    assert_eq!(read(), r#"{"anthropicAccount":"org500","vaniConfig":"/a/config.json","vaniStateDir":"/a/state"}"#);
+    assert_eq!(
+        read(),
+        r#"{"anthropicAccount":"org500","vaniConfig":"/a/config.json","vaniStateDir":"/a/state"}"#
+    );
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -85,10 +128,17 @@ fn a_save_is_private_replaces_the_file_and_leaves_nothing_else() {
         assert_eq!((mode(&dir), mode(&file)), (0o700, 0o600));
     }
     assert!(settings("relative", "").save(&dir).is_err());
-    assert!(read().contains("org500"), "a refused save leaves the file alone");
+    assert!(
+        read().contains("org500"),
+        "a refused save leaves the file alone"
+    );
     DraftSettings::default().save(&dir).unwrap();
     assert!(!read().contains("org500"));
-    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "no temporary file is left");
+    assert_eq!(
+        std::fs::read_dir(&dir).unwrap().count(),
+        1,
+        "no temporary file is left"
+    );
 }
 
 #[test]
@@ -96,8 +146,14 @@ fn a_save_that_cannot_replace_the_file_says_so_and_cleans_up() {
     let dir = temp_dir();
     // A folder with something in it stands where the file belongs, so the rename fails.
     std::fs::create_dir_all(DraftSettings::url(dir.path()).join("x")).unwrap();
-    let error = DraftSettings::default().save(dir.path()).unwrap_err().to_string();
-    assert!(error.starts_with("cannot replace draft settings: "), "{error}");
+    let error = DraftSettings::default()
+        .save(dir.path())
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.starts_with("cannot replace draft settings: "),
+        "{error}"
+    );
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
 }
 
@@ -108,7 +164,10 @@ fn what_was_saved_is_loaded_and_a_missing_file_is_the_defaults() {
     let dir = temp_dir();
     let store = dir.path().join("目录").join("bänk-α");
     std::fs::create_dir_all(&store).unwrap();
-    assert_eq!(DraftSettings::load(&store).unwrap(), DraftSettings::default());
+    assert_eq!(
+        DraftSettings::load(&store).unwrap(),
+        DraftSettings::default()
+    );
     let saved = DraftSettings {
         jobs_half_life_days: Some(21.0),
         vani_config_bookmark: Some(b"bookmark-bytes".to_vec()),
@@ -126,26 +185,44 @@ fn what_was_saved_is_loaded_and_a_missing_file_is_the_defaults() {
 #[test]
 fn corrupt_settings_are_a_named_error_and_every_runner_refuses() {
     let vani = Path::new("/x/vani");
-    let runner = |dir: &Path| DraftSettings::runner_loading_from(dir, vani, DraftRunnerKeySource::NoKey);
+    let runner =
+        |dir: &Path| DraftSettings::runner_loading_from(dir, vani, DraftRunnerKeySource::NoKey);
     assert!(runner(temp_dir().path()).refusal.is_none());
     for body in ["{nope", "", r#"{"vaniConfig":5}"#, "[]"] {
         let dir = holding(body);
         assert_eq!(reason(dir.path()), "not valid settings JSON", "{body}");
         let runner = runner(dir.path());
-        let DraftRunnerPrepared::Refused(reply) = runner.prepare(&["draft".into()], false, false) else {
+        let DraftRunnerPrepared::Refused(reply) = runner.prepare(&["draft".into()], false, false)
+        else {
             panic!("{body}: launched")
         };
         assert_eq!(reply.code.unwrap(), "settings");
         assert!(reply.error.unwrap().contains("draft-settings.json"));
-        assert_eq!(runner.run(&DraftRequest::default()).code.unwrap(), "settings");
+        assert_eq!(
+            runner.run(&DraftRequest::default()).code.unwrap(),
+            "settings"
+        );
 
         let jobs = DraftSettings::jobs_backend(dir.path(), vani, JobsClient::TIMEOUT, false, false);
         assert!(jobs.mark_applied("gh:acme:1").is_err(), "{body}");
         assert!(jobs.find("https://example.com/a").is_err(), "{body}");
         assert!(jobs.ingest(b"{}").is_err(), "{body}");
-        let bundles = DraftSettings::diagnostic_bundle_backend(dir.path(), vani, Duration::from_secs(1));
-        assert_eq!(bundles.export_diagnostic_bundle(b"{}").unwrap_err().code.unwrap(), "settings");
-        let request = SimilarOpRequest { texts: vec!["a".into(), "b".into()], split: 1, is_private: false, min_cos: 0.5 };
+        let bundles =
+            DraftSettings::diagnostic_bundle_backend(dir.path(), vani, Duration::from_secs(1));
+        assert_eq!(
+            bundles
+                .export_diagnostic_bundle(b"{}")
+                .unwrap_err()
+                .code
+                .unwrap(),
+            "settings"
+        );
+        let request = SimilarOpRequest {
+            texts: vec!["a".into(), "b".into()],
+            split: 1,
+            is_private: false,
+            min_cos: 0.5,
+        };
         let reply = DraftSettings::similar(dir.path(), vani, false, None).similar(&request);
         assert_eq!(reply["available"], false);
         assert!(reply["reason"].as_str().unwrap().contains("settings"));
@@ -162,7 +239,10 @@ mod on_disk {
 
     /// A file of `bytes` zeros that takes no room.
     fn sparse(path: &Path, bytes: usize) {
-        std::fs::File::create(path).unwrap().set_len(bytes as u64).unwrap();
+        std::fs::File::create(path)
+            .unwrap()
+            .set_len(bytes as u64)
+            .unwrap();
     }
 
     #[test]
@@ -179,8 +259,14 @@ mod on_disk {
                 }
                 reason(dir.path())
             };
-            assert_eq!(load(DraftSettings::MAX_FILE_BYTES + 1), "larger than 262144 bytes");
-            assert_eq!(load(DraftSettings::MAX_FILE_BYTES), "not valid settings JSON");
+            assert_eq!(
+                load(DraftSettings::MAX_FILE_BYTES + 1),
+                "larger than 262144 bytes"
+            );
+            assert_eq!(
+                load(DraftSettings::MAX_FILE_BYTES),
+                "not valid settings JSON"
+            );
         }
     }
 
@@ -189,7 +275,10 @@ mod on_disk {
         let dir = temp_dir();
         let file = DraftSettings::url(dir.path());
         symlink("nowhere.json", &file).unwrap();
-        assert_eq!(reason(dir.path()), "cannot be read (a link to a missing file)");
+        assert_eq!(
+            reason(dir.path()),
+            "cannot be read (a link to a missing file)"
+        );
 
         std::fs::remove_file(&file).unwrap();
         std::fs::create_dir(&file).unwrap();
@@ -218,7 +307,11 @@ mod on_disk {
             return;
         }
         let dir = holding("{}");
-        std::fs::set_permissions(DraftSettings::url(dir.path()), PermissionsExt::from_mode(0o000)).unwrap();
+        std::fs::set_permissions(
+            DraftSettings::url(dir.path()),
+            PermissionsExt::from_mode(0o000),
+        )
+        .unwrap();
         assert!(reason(dir.path()).starts_with("cannot be read"));
     }
 
@@ -237,27 +330,51 @@ mod on_disk {
 #[test]
 fn the_half_life_reaches_the_jobs_client() {
     let client = |s: DraftSettings| s.jobs_client(Path::new("/x/vani"), Default::default());
-    assert_eq!(client(DraftSettings { jobs_half_life_days: Some(21.0), ..Default::default() }).half_life_days, Some(21.0));
+    assert_eq!(
+        client(DraftSettings {
+            jobs_half_life_days: Some(21.0),
+            ..Default::default()
+        })
+        .half_life_days,
+        Some(21.0)
+    );
     assert_eq!(client(DraftSettings::default()).half_life_days, None);
 }
 
 #[test]
 fn the_account_comes_from_the_settings() {
     let vani = fake_vani();
-    let launcher = fake("#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$(dirname \"$0\")/args\"\nwhile [ \"$1\" != \"--\" ]; do shift; done\nshift\nexec \"$@\"\n");
+    let launcher = fake(
+        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$(dirname \"$0\")/args\"\nwhile [ \"$1\" != \"--\" ]; do shift; done\nshift\nexec \"$@\"\n",
+    );
     let config = vani.dir.path().join("config.json");
     std::fs::write(&config, r#"{"llm":{"provider":"anthropic","model":"m"}}"#).unwrap();
     let run = |account: &str| {
-        let s = DraftSettings { anthropic_account: account.into(), ..settings(config.to_str().unwrap(), "") };
+        let s = DraftSettings {
+            anthropic_account: account.into(),
+            ..settings(config.to_str().unwrap(), "")
+        };
         let keys = DraftRunnerKeySource::AnthropicAccount(Some(launcher.vani.clone()));
-        let runner = s.runner(&vani.vani, keys, DraftRunner::KEYCHAIN_TIMEOUT, None, JarvisLocationState::Absent);
-        let reply = runner.run(&DraftRequest { question: "q".into(), ..Default::default() });
+        let runner = s.runner(
+            &vani.vani,
+            keys,
+            DraftRunner::KEYCHAIN_TIMEOUT,
+            None,
+            JarvisLocationState::Absent,
+        );
+        let reply = runner.run(&DraftRequest {
+            question: "q".into(),
+            ..Default::default()
+        });
         assert!(reply.draft.is_some(), "{reply:?}");
     };
     run("org200");
     run("");
     let program = vani.vani.display();
-    assert_eq!(launcher.recorded("args"), format!("exec --account org200 -- {program} draft\nexec -- {program} draft\n"));
+    assert_eq!(
+        launcher.recorded("args"),
+        format!("exec --account org200 -- {program} draft\nexec -- {program} draft\n")
+    );
 }
 
 /// The clients the settings build, against the Go vani itself.
@@ -267,9 +384,19 @@ fn the_real_vani_answers_every_client() {
     let dir = temp_dir();
     let place = |name: &str| dir.path().join(name).display().to_string();
     let s = settings(&place("config.json"), &place("state"));
-    let mut environment = vani_process::environment(Some(&s.vani_config), Some(&s.vani_state_dir), None, None);
+    let mut environment =
+        vani_process::environment(Some(&s.vani_config), Some(&s.vani_state_dir), None, None);
     environment.insert("VANI_NO_KEYCHAIN".into(), "1".into());
-    let made = vani_process::run(&vani, &["init"], &environment, None, Duration::from_secs(60), 1 << 16, None, None);
+    let made = vani_process::run(
+        &vani,
+        &["init"],
+        &environment,
+        None,
+        Duration::from_secs(60),
+        1 << 16,
+        None,
+        None,
+    );
     assert_eq!(made.status, Some(0));
 
     let exclusions = s.exclusions_client(&vani);
@@ -278,19 +405,34 @@ fn the_real_vani_answers_every_client() {
     lists.titles.push("test title".into());
     let saved = exclusions.save(&lists, read.revision.as_deref()).unwrap();
     assert_eq!(saved.lists, lists);
-    let stale = exclusions.save(&read.lists, read.revision.as_deref()).unwrap_err();
+    let stale = exclusions
+        .save(&read.lists, read.revision.as_deref())
+        .unwrap_err();
     assert!(stale.is::<crate::exclusions::ExclusionsStale>(), "{stale}");
 
     let notes = s.motivation_notes_client(&vani);
-    assert_eq!(notes.save("I like small teams.").unwrap(), notes.load().unwrap());
+    assert_eq!(
+        notes.save("I like small teams.").unwrap(),
+        notes.load().unwrap()
+    );
     let summary = s.target_summary_client(&vani);
     summary.load().unwrap();
-    summary.save_identifying_words("alphaword\nbetaword").unwrap();
+    summary
+        .save_identifying_words("alphaword\nbetaword")
+        .unwrap();
     assert_eq!(summary.save("Systems roles").unwrap().text, "Systems roles");
 
-    let runner = s.runner(&vani, DraftRunnerKeySource::NoKey, DraftRunner::KEYCHAIN_TIMEOUT, None, JarvisLocationState::Absent);
+    let runner = s.runner(
+        &vani,
+        DraftRunnerKeySource::NoKey,
+        DraftRunner::KEYCHAIN_TIMEOUT,
+        None,
+        JarvisLocationState::Absent,
+    );
     let letters = crate::cover_letter::CoverLetterClient::new(runner, Duration::from_secs(60));
-    let crate::cover_letter::CoverLetterClientOutcome::Failure { message, .. } = letters.build("gh:acme:1") else {
+    let crate::cover_letter::CoverLetterClientOutcome::Failure { message, .. } =
+        letters.build("gh:acme:1")
+    else {
         panic!("a letter for no posting")
     };
     assert!(message.starts_with("cover: "), "{message}");

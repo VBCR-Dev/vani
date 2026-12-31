@@ -32,7 +32,10 @@ impl ScheduleUnit {
         if cfg!(any(target_os = "macos", windows)) {
             return None;
         }
-        let systemctl = ["/usr/bin/systemctl", "/bin/systemctl"].map(PathBuf::from).into_iter().find(|p| p.exists())?;
+        let systemctl = ["/usr/bin/systemctl", "/bin/systemctl"]
+            .map(PathBuf::from)
+            .into_iter()
+            .find(|p| p.exists())?;
         let config = std::env::var_os("XDG_CONFIG_HOME")
             .map(PathBuf::from)
             .filter(|dir| dir.is_absolute())
@@ -56,24 +59,35 @@ impl ScheduleUnit {
     /// Whether the switch can turn it on, and whether it is on.
     pub fn read(&self) -> (ScheduleAgentBundleCopy, ScheduleToggleRegistration) {
         let copy = if !is_executable(&self.helper) {
-            ScheduleAgentBundleCopy::Unusable("The schedule agent helper is not in this copy of the app.".to_owned())
+            ScheduleAgentBundleCopy::Unusable(
+                "The schedule agent helper is not in this copy of the app.".to_owned(),
+            )
         } else if let Err(why) = self.ask(&["show", "--property=Version"], ASK_TIMEOUT) {
             let why = sentence(why.text());
-            ScheduleAgentBundleCopy::Unusable(format!("systemd does not answer for your services here: {why}"))
+            ScheduleAgentBundleCopy::Unusable(format!(
+                "systemd does not answer for your services here: {why}"
+            ))
         } else {
             ScheduleAgentBundleCopy::Ready
         };
         // It fails for a unit that is off, and for one that is not there.
-        let is_on = self.ask(&["is-enabled", &Self::name()], ASK_TIMEOUT).is_ok_and(|said| said.trim() == "enabled");
-        let registration =
-            if is_on { ScheduleToggleRegistration::Enabled } else { ScheduleToggleRegistration::NotRegistered };
+        let is_on = self
+            .ask(&["is-enabled", &Self::name()], ASK_TIMEOUT)
+            .is_ok_and(|said| said.trim() == "enabled");
+        let registration = if is_on {
+            ScheduleToggleRegistration::Enabled
+        } else {
+            ScheduleToggleRegistration::NotRegistered
+        };
         (copy, registration)
     }
 
     /// Starts the agent now and at each sign-in.
     pub fn register(&self) -> Result<(), ScheduleToggleFault> {
         let unit = self.unit()?;
-        std::fs::create_dir_all(&self.units).and_then(|()| replace_file(&self.file(), unit.as_bytes())).map_err(io_fault)?;
+        std::fs::create_dir_all(&self.units)
+            .and_then(|()| replace_file(&self.file(), unit.as_bytes()))
+            .map_err(io_fault)?;
         self.ask(&["daemon-reload"], ASK_TIMEOUT)?;
         self.ask(&["enable", &Self::name()], ASK_TIMEOUT)?;
         // Not only a start: one that runs from a copy of the app that was replaced must not go on.
@@ -123,7 +137,16 @@ impl ScheduleUnit {
     fn ask(&self, arguments: &[&str], timeout: Duration) -> Result<String, ScheduleToggleFault> {
         let arguments: Vec<&str> = ["--user"].iter().chain(arguments).copied().collect();
         let environment = vani_process::environment(None, None, None, None);
-        let done = vani_process::run(&self.systemctl, &arguments, &environment, None, timeout, 64 * 1024, None, None);
+        let done = vani_process::run(
+            &self.systemctl,
+            &arguments,
+            &environment,
+            None,
+            timeout,
+            64 * 1024,
+            None,
+            None,
+        );
         if done.status == Some(0) {
             return Ok(String::from_utf8_lossy(&done.stdout).into_owned());
         }
@@ -147,7 +170,11 @@ fn io_fault(error: io::Error) -> ScheduleToggleFault {
 fn quoted(path: &Path) -> Result<String, ScheduleToggleFault> {
     path.to_str()
         .filter(|text| !text.chars().any(is_control))
-        .map(|text| text.replace('\\', r"\\").replace('"', "\\\"").replace('%', "%%"))
+        .map(|text| {
+            text.replace('\\', r"\\")
+                .replace('"', "\\\"")
+                .replace('%', "%%")
+        })
         .ok_or_else(unwritable)
 }
 

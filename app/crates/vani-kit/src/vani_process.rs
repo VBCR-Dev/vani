@@ -333,6 +333,9 @@ const CANCEL_POLL_INTERVAL: Duration = Duration::from_millis(25);
 /// open can make it run out; the readers then take what is already in the pipes and end.
 const DRAIN_GRACE: Duration = Duration::from_millis(200);
 
+/// Callback invoked with each chunk of stdout read from a child process.
+pub type StdoutCallback = Arc<dyn Fn(&[u8]) + Send + Sync>;
+
 /// Runs `binary` and returns when it has exited and both of its pipes have ended, or at
 /// `timeout` seconds. A child still running then gets SIGTERM, and SIGKILL after
 /// `TERMINATION_GRACE` if it ignores that, and the call reports `timed_out` however the child
@@ -356,7 +359,7 @@ pub fn run(
     timeout: Duration,
     max_output_bytes: usize,
     cancellation: Option<&CancelFlag>,
-    on_stdout: Option<Arc<dyn Fn(&[u8]) + Send + Sync>>,
+    on_stdout: Option<StdoutCallback>,
 ) -> VaniProcessOutcome {
     if !is_executable(binary) {
         return not_started(missing(binary));
@@ -591,7 +594,8 @@ fn is_runnable_on_a_mac(head: &[u8]) -> bool {
     const MACH_O: [u32; 4] = [0xfeed_face, 0xfeed_facf, 0xcafe_babe, 0xcafe_babf];
     head.starts_with(b"#!")
         || <[u8; 4]>::try_from(head).is_ok_and(|magic| {
-            MACH_O.contains(&u32::from_be_bytes(magic)) || MACH_O.contains(&u32::from_le_bytes(magic))
+            MACH_O.contains(&u32::from_be_bytes(magic))
+                || MACH_O.contains(&u32::from_le_bytes(magic))
         })
 }
 
@@ -1232,8 +1236,7 @@ pub fn launch(
     let err = out.try_clone().map_err(open)?;
     let mut command = command(program, arguments, environment);
     command.stdin(Stdio::null()).stdout(out).stderr(err);
-    let child = start(&mut command)
-        .map_err(|e| BankError::new(could_not_start(&e), None))?;
+    let child = start(&mut command).map_err(|e| BankError::new(could_not_start(&e), None))?;
     let process = Arc::new(ChildProcess::new(child));
     let waited = Arc::clone(&process);
     let job = LaunchedJob::new(process, log.to_owned(), OffsetDateTime::now_utc());

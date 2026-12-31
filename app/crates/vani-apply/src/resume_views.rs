@@ -6,7 +6,9 @@ use gpui_kit::assets::IconName;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::label::Label;
-use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme, Disableable, Icon, Sizable, StyledExt as _, h_flex, v_flex,
+};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement,
@@ -15,7 +17,9 @@ use gpui_kit::{
 use vani_kit::jobs::Job;
 use vani_kit::resume_card::{self, ResumeCard, ResumeCardKind, ResumeKnowledge, ResumeUseAction};
 use vani_kit::resume_studio::ResumeDryRun;
-use vani_kit::resume_studio_words::{self as words, ResumeCheckLevel, ResumeCheckWord, ResumeOffer};
+use vani_kit::resume_studio_words::{
+    self as words, ResumeCheckLevel, ResumeCheckWord, ResumeOffer,
+};
 
 use crate::AppModels;
 use crate::accessibility_controls::{AccessibleSectionCard, InlineLoadingStatus};
@@ -38,7 +42,11 @@ use crate::window_key_monitor::shortcut_text;
 pub const RESUME_SHORTCUT: &str = "secondary-alt-b";
 
 /// What opens a PDF on this system.
-const PREVIEW: &str = if cfg!(target_os = "macos") { "Open in Preview" } else { "Open the PDF" };
+const PREVIEW: &str = if cfg!(target_os = "macos") {
+    "Open in Preview"
+} else {
+    "Open the PDF"
+};
 const PREVIEW_HELP: &str = if cfg!(target_os = "macos") {
     "Open this version's PDF in Preview and check it before you use it."
 } else {
@@ -70,7 +78,11 @@ impl ResumeSection {
     pub fn new(job: Rc<Job>, _: &mut Window, cx: &mut Context<Self>) -> Self {
         // Its changes and those of `resume` and `cover`, which it passes on.
         cx.observe(&jobs(cx), |_, _, cx| cx.notify()).detach();
-        Self { job, previewing: false, preview_error: None }
+        Self {
+            job,
+            previewing: false,
+            preview_error: None,
+        }
     }
 
     pub fn set_job(&mut self, job: Rc<Job>, cx: &mut Context<Self>) {
@@ -129,7 +141,9 @@ impl ResumeSection {
         let job = &self.job;
         let reason = jobs(cx).read(cx).resume_build_blocker(job, cx);
         // The unreadable card already says why; the button's tooltip repeats it.
-        let shown_reason = reason.clone().filter(|_| !matches!(card.kind, ResumeCardKind::Unreadable(_)));
+        let shown_reason = reason
+            .clone()
+            .filter(|_| !matches!(card.kind, ResumeCardKind::Unreadable(_)));
         let is_ready = card.kind == ResumeCardKind::Ready;
         let help = reason.clone().unwrap_or_else(|| {
             format!(
@@ -139,7 +153,11 @@ impl ResumeSection {
             )
         });
         let has_studio = resume(cx).read(cx).open_studio.is_some();
-        let pages = jobs(cx).read(cx).resume_knowledge(job).summary().map_or(0, |s| s.pages);
+        let pages = jobs(cx)
+            .read(cx)
+            .resume_knowledge(job)
+            .summary()
+            .map_or(0, |s| s.pages);
         let (started, studio) = (Rc::clone(job), Rc::clone(job));
         let row = wrap_layout(8.)
             .child(
@@ -183,24 +201,36 @@ impl ResumeSection {
         let status = Some(cover.status())
             .filter(|s| !s.is_empty() && cover.status_key().is_none_or(|key| key == job.key))
             .map(str::to_owned);
-        let status_tone = cover.status_is_warning().then(|| SemanticTone::Warning.foreground(cx));
+        let status_tone = cover
+            .status_is_warning()
+            .then(|| SemanticTone::Warning.foreground(cx));
         let secondary = cx.theme().muted_foreground;
         v_flex()
             .w_full()
             .gap(px(6.))
             .child(row)
             .children(self.preview_error.clone().map(|error| {
-                InlineErrorBanner::message("resume.previewError", error).on_dismiss(cx.listener(|this, _, _, cx| {
-                    this.preview_error = None;
-                    cx.notify();
-                }))
+                InlineErrorBanner::message("resume.previewError", error).on_dismiss(cx.listener(
+                    |this, _, _, cx| {
+                        this.preview_error = None;
+                        cx.notify();
+                    },
+                ))
             }))
-            .children(
-                shown_reason.map(|r| Label::new(r).id("resume.reason").w_full().font_caption().text_color(secondary)),
-            )
+            .children(shown_reason.map(|r| {
+                Label::new(r)
+                    .id("resume.reason")
+                    .w_full()
+                    .font_caption()
+                    .text_color(secondary)
+            }))
             .children(status.map(|s| {
                 let color = status_tone.unwrap_or(secondary);
-                Label::new(s).id("cover.status").w_full().font_caption().text_color(color)
+                Label::new(s)
+                    .id("cover.status")
+                    .w_full()
+                    .font_caption()
+                    .text_color(color)
             }))
             .into_any_element()
     }
@@ -241,9 +271,17 @@ impl ResumeSection {
             return Vec::new();
         }
         let is_busy = model.busy();
-        let button = |id: &'static str, label: &'static str, help: &'static str, act: fn(&Rc<Job>, &mut App)| {
+        let button = |id: &'static str,
+                      label: &'static str,
+                      help: &'static str,
+                      act: fn(&Rc<Job>, &mut App)| {
             let job = Rc::clone(&self.job);
-            let button = Button::new(id).outline().small().label(label).tooltip(help).disabled(is_busy);
+            let button = Button::new(id)
+                .outline()
+                .small()
+                .label(label)
+                .tooltip(help)
+                .disabled(is_busy);
             button.on_click(move |_, _, cx| act(&job, cx))
         };
         vec![
@@ -259,9 +297,12 @@ impl ResumeSection {
                 "Make the saved letter the one the browser may attach to this job.",
                 |job, cx| cover(cx).update(cx, |m, cx| m.r#use(job, cx)),
             ),
-            button("cover.export", "Export letter", "Save the stored cover letter for this job to disk.", |job, cx| {
-                cover(cx).update(cx, |m, cx| m.export(job, cx))
-            }),
+            button(
+                "cover.export",
+                "Export letter",
+                "Save the stored cover letter for this job to disk.",
+                |job, cx| cover(cx).update(cx, |m, cx| m.export(job, cx)),
+            ),
             button(
                 "cover.delete",
                 "Delete letter",
@@ -334,17 +375,33 @@ fn ask_to_delete_letter(job: &Rc<Job>, cx: &mut App) {
 /// A step is running for this posting, so its card shows only that.
 fn is_working(phase: &ResumeStudioModelPhase) -> bool {
     use ResumeStudioModelPhase::*;
-    matches!(phase, Estimating { .. } | Confirming { .. } | Building { .. } | Revalidating { .. } | Using { .. })
+    matches!(
+        phase,
+        Estimating { .. }
+            | Confirming { .. }
+            | Building { .. }
+            | Revalidating { .. }
+            | Using { .. }
+    )
 }
 
 impl Render for ResumeSection {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let holder = div().id("resume.card").test_support().role(Role::Group).aria_label("Tailored resume").w_full();
+        let holder = div()
+            .id("resume.card")
+            .test_support()
+            .role(Role::Group)
+            .aria_label("Tailored resume")
+            .w_full();
         let (is_available, is_working, has_phase) = {
             let model = resume(cx).read(cx);
             // Another posting's state is not shown here.
             let phase = Some(model.phase()).filter(|p| p.key() == Some(&self.job.key));
-            (model.is_available(), phase.is_some_and(is_working), phase.is_some())
+            (
+                model.is_available(),
+                phase.is_some_and(is_working),
+                phase.is_some(),
+            )
         };
         if !is_available {
             return holder;
@@ -371,7 +428,12 @@ impl Render for ResumeSection {
         holder.child(
             AccessibleSectionCard::new("resume.section", "Tailored resume")
                 .caption(format!("{}: you confirm the cost first", words::MODEL_NAME))
-                .when(has_phase, |this| this.child(ResumePhaseView::new((*self.job).clone(), jobs(cx).read(cx).resume.clone())))
+                .when(has_phase, |this| {
+                    this.child(ResumePhaseView::new(
+                        (*self.job).clone(),
+                        jobs(cx).read(cx).resume.clone(),
+                    ))
+                })
                 .children(body),
         )
     }
@@ -439,7 +501,10 @@ impl ResumeConfirmSheet {
             cx.notify();
         })
         .detach();
-        let mut this = Self { pending: None, focus: cx.focus_handle() };
+        let mut this = Self {
+            pending: None,
+            focus: cx.focus_handle(),
+        };
         this.follow(&resume, cx);
         this
     }
@@ -476,7 +541,9 @@ impl Sheet for ResumeConfirmSheet {
 
 impl Render for ResumeConfirmSheet {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let Some((key, dry)) = self.pending.clone() else { return div().into_any_element() };
+        let Some((key, dry)) = self.pending.clone() else {
+            return div().into_any_element();
+        };
         let focus = self.focus.clone();
         resume_confirm_content(self, &key, &dry, &focus, cx).into_any_element()
     }
@@ -497,14 +564,23 @@ pub fn resume_confirm_content<V: Sheet>(
     let is_redraft = redraft.is_some() || dry.from.is_some();
     let confirmation = words::confirmation(dry, redraft);
     let subtitle = {
-        let listed = jobs(cx).read(cx).jobs().iter().find(|j| j.key == key).map(job_subtitle);
+        let listed = jobs(cx)
+            .read(cx)
+            .jobs()
+            .iter()
+            .find(|j| j.key == key)
+            .map(job_subtitle);
         listed.or_else(|| (model.candidate)(key, cx).as_ref().map(job_subtitle))
     };
-    let (title, verb) =
-        if is_redraft { ("Redraft this resume", "Redraft") } else { ("Build a tailored resume", "Build") };
+    let (title, verb) = if is_redraft {
+        ("Redraft this resume", "Redraft")
+    } else {
+        ("Build a tailored resume", "Build")
+    };
     let can_confirm = confirmation.can_confirm;
     let confirm = |cx: &mut App| resume(cx).update(cx, |m, cx| m.confirm(cx));
-    let quiet = |id: &'static str, text: String| Label::new(text).id(id).w_full().text_secondary(cx);
+    let quiet =
+        |id: &'static str, text: String| Label::new(text).id(id).w_full().text_secondary(cx);
     let sheet = AdaptiveModalSheet::new("resume.sheet", title, view, cx)
         .when_some(subtitle, |this, subtitle| this.subtitle(subtitle))
         .dismiss_label("Cancel")

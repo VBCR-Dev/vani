@@ -15,7 +15,11 @@ struct Page(Entity<ActivityView>, Entity<FeedbackHost>);
 
 impl Render for Page {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().size_full().relative().child(self.0.clone()).child(self.1.clone())
+        div()
+            .size_full()
+            .relative()
+            .child(self.0.clone())
+            .child(self.1.clone())
     }
 }
 
@@ -55,15 +59,22 @@ async fn it_lists_the_log_and_clears_it_once_asked(cx: &mut TestAppContext) {
         // Not a time: the log's own word.
         "yesterday",
     ] {
-        assert!(text.lines().any(|l| l == want), "{want:?} is not in\n{text}");
+        assert!(
+            text.lines().any(|l| l == want),
+            "{want:?} is not in\n{text}"
+        );
     }
     assert!(text.contains(", 2026 at "), "{text}");
 
     act(window, cx, |window, cx| window.click("activity.clear", cx));
-    act(window, cx, |window, cx| window.click("feedback.confirmCancel", cx));
+    act(window, cx, |window, cx| {
+        window.click("feedback.confirmCancel", cx)
+    });
     assert!(app.path("activity.jsonl").exists());
     act(window, cx, |window, cx| window.click("activity.clear", cx));
-    act(window, cx, |window, cx| window.click("feedback.confirm", cx));
+    act(window, cx, |window, cx| {
+        window.click("feedback.confirm", cx)
+    });
     until_shown(window, "activity.empty", cx).await;
     assert!(!app.path("activity.jsonl").exists());
 }
@@ -73,7 +84,10 @@ async fn an_empty_log_has_nothing_to_export_or_clear(cx: &mut TestAppContext) {
     let app = TestApp::new(cx).await;
     let (window, _) = page(&app, cx).await;
     let text = screen_text(window, cx);
-    assert!(text.contains("No activity yet") && text.contains("Answer text is never logged."), "{text}");
+    assert!(
+        text.contains("No activity yet") && text.contains("Answer text is never logged."),
+        "{text}"
+    );
     act(window, cx, |window, cx| {
         assert!(
             window.find("activity.export").disabled() == Some(true)
@@ -86,11 +100,20 @@ async fn an_empty_log_has_nothing_to_export_or_clear(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 async fn a_store_that_cannot_be_read_is_not_an_empty_log(cx: &mut TestAppContext) {
-    let app = TestApp::over(|d| std::fs::write(d.join("bank.json"), "not a bank").unwrap(), cx).await;
+    let app = TestApp::over(
+        |d| std::fs::write(d.join("bank.json"), "not a bank").unwrap(),
+        cx,
+    )
+    .await;
     let (window, _) = page(&app, cx).await;
     let text = screen_text(window, cx);
-    assert!(text.contains("the answer bank could not be read") && !text.contains("No activity yet"), "{text}");
-    act(window, cx, |window, _| assert!(window.find("activity.export").disabled() == Some(true)));
+    assert!(
+        text.contains("the answer bank could not be read") && !text.contains("No activity yet"),
+        "{text}"
+    );
+    act(window, cx, |window, _| {
+        assert!(window.find("activity.export").disabled() == Some(true))
+    });
 }
 
 #[gpui_kit::test]
@@ -109,18 +132,29 @@ async fn the_export_is_private_and_a_folder_that_refuses_is_told(cx: &mut TestAp
     };
     let to = app.path("out.jsonl");
     choose(Some(to.clone()), cx);
-    eventually(cx, "the notice", |cx| model.read(cx).notice() == Some("Exported activity log to out.jsonl.")).await;
+    eventually(cx, "the notice", |cx| {
+        model.read(cx).notice() == Some("Exported activity log to out.jsonl.")
+    })
+    .await;
     assert_eq!(std::fs::read_to_string(&to).unwrap(), LINES);
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
-        assert_eq!(std::fs::metadata(&to).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(
+            std::fs::metadata(&to).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
     }
     until_shown(window, "feedback.alertDismiss", cx).await;
-    act(window, cx, |window, cx| window.click("feedback.alertDismiss", cx));
+    act(window, cx, |window, cx| {
+        window.click("feedback.alertDismiss", cx)
+    });
     choose(Some(app.path("missing/out.jsonl")), cx);
     eventually(cx, "the refusal", |cx| {
-        model.read(cx).action_error().is_some_and(|e| e.starts_with("Could not save activity log: "))
+        model
+            .read(cx)
+            .action_error()
+            .is_some_and(|e| e.starts_with("Could not save activity log: "))
     })
     .await;
 }
@@ -130,7 +164,9 @@ async fn the_export_is_private_and_a_folder_that_refuses_is_told(cx: &mut TestAp
 async fn a_long_log_is_scrolled(cx: &mut TestAppContext) {
     let fill = |d: &std::path::Path| {
         let host = "a".repeat(1000);
-        let line = format!(r#"{{"at":"2026-10-14T05:46:00Z","event":"fill","host":"{host}","source":"chrome"}}"#);
+        let line = format!(
+            r#"{{"at":"2026-10-14T05:46:00Z","event":"fill","host":"{host}","source":"chrome"}}"#
+        );
         std::fs::write(d.join("activity.jsonl"), format!("{line}\n").repeat(400)).unwrap();
     };
     let app = TestApp::over(fill, cx).await;
@@ -138,7 +174,10 @@ async fn a_long_log_is_scrolled(cx: &mut TestAppContext) {
     assert!(shows(window, "activity.0", cx) && !shows(window, "activity.399", cx));
     act(window, cx, |window, _| {
         let row = window.find("activity.0").bounds();
-        assert!(row.right() <= px(640.) && row.size.height < px(80.), "{row:?}");
+        assert!(
+            row.right() <= px(640.) && row.size.height < px(80.),
+            "{row:?}"
+        );
         assert!(window.try_find("activity.399").is_none());
         assert!(window.within("activity.0").find("when").bounds().right() <= px(640.));
     });

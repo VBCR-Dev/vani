@@ -19,8 +19,8 @@ use vani_kit::jobs::Job;
 use vani_kit::resume_binding;
 use vani_kit::resume_card::{self, ResumeSummary, ResumeUseAction};
 use vani_kit::resume_edit::{
-    self, ResumeDraft, ResumeDraftIssue, ResumeDraftIssueTarget, ResumeDraftPlace, ResumeOverrideField, ResumePool,
-    ResumePoolBullet, ResumePoolEntry,
+    self, ResumeDraft, ResumeDraftIssue, ResumeDraftIssueTarget, ResumeDraftPlace,
+    ResumeOverrideField, ResumePool, ResumePoolBullet, ResumePoolEntry,
 };
 use vani_kit::resume_preview_file;
 use vani_kit::resume_store::ResumeStore;
@@ -28,17 +28,20 @@ use vani_kit::resume_studio::{
     ResumeChecks, ResumeFailure, ResumeOutcome, ResumeShown, ResumeStudioClient, ResumeVersion,
 };
 use vani_kit::resume_studio_replies::{ResumeCoverage, ResumeDiff, ResumeGaps};
-use vani_kit::resume_studio_words::{self as words, ResumeCheckWord, ResumeFailureText, ResumeOffer};
+use vani_kit::resume_studio_words::{
+    self as words, ResumeCheckWord, ResumeFailureText, ResumeOffer,
+};
 use vani_kit::resume_versions::{
-    self as versions, ResumeCoverageView, ResumeDiffView, ResumeRedraftForm, ResumeRedraftFormScope,
-    ResumeRedraftTargets, ResumeVersionRow,
+    self as versions, ResumeCoverageView, ResumeDiffView, ResumeRedraftForm,
+    ResumeRedraftFormScope, ResumeRedraftTargets, ResumeVersionRow,
 };
 use vani_kit::user_facing_error;
 use vani_kit::vani_process::CancelFlag;
 
 use crate::model_work::{Completion, blocking, run};
 use crate::resume_studio_model::{
-    ResumeStudioModel, ResumeStudioModelConfirmationHost as ConfirmationHost, ResumeStudioModelPhase as Phase,
+    ResumeStudioModel, ResumeStudioModelConfirmationHost as ConfirmationHost,
+    ResumeStudioModelPhase as Phase,
 };
 use crate::studio_windows::StudioWindows;
 
@@ -46,6 +49,7 @@ use crate::studio_windows::StudioWindows;
 const CLIP: usize = 240;
 
 #[derive(Clone, Debug, PartialEq)]
+#[allow(clippy::large_enum_variant)]
 pub enum ResumeStudioEditorLoading {
     Loading,
     Loaded,
@@ -106,10 +110,18 @@ impl ResumeStudioEditorRightPane {
 
 /// A comparison of two stored versions: running, read, or refused (never an empty "no difference").
 #[derive(Clone, Debug, PartialEq)]
+#[allow(clippy::large_enum_variant)]
 pub enum ResumeStudioEditorComparison {
-    Loading { from: i64, to: i64 },
+    Loading {
+        from: i64,
+        to: i64,
+    },
     Loaded(ResumeDiff),
-    Failed { from: i64, to: i64, failure: ResumeFailure },
+    Failed {
+        from: i64,
+        to: i64,
+        failure: ResumeFailure,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -193,7 +205,11 @@ pub struct ResumeStudioEditor {
 }
 
 impl ResumeStudioEditor {
-    pub fn new(key: impl Into<String>, resume: Entity<ResumeStudioModel>, job: Option<Job>) -> Self {
+    pub fn new(
+        key: impl Into<String>,
+        resume: Entity<ResumeStudioModel>,
+        job: Option<Job>,
+    ) -> Self {
         Self {
             key: key.into(),
             resume,
@@ -250,7 +266,11 @@ impl ResumeStudioEditor {
             return self.opened.clone();
         }
         let resume = self.resume.read(cx);
-        resume.studio_jobs.get(&self.key).cloned().or_else(|| (resume.candidate)(&self.key, cx))
+        resume
+            .studio_jobs
+            .get(&self.key)
+            .cloned()
+            .or_else(|| (resume.candidate)(&self.key, cx))
     }
 
     pub fn loading(&self) -> &ResumeStudioEditorLoading {
@@ -374,7 +394,11 @@ impl ResumeStudioEditor {
         &self.redraft_form
     }
 
-    pub fn set_redraft_form(&mut self, change: impl FnOnce(&mut ResumeRedraftForm), cx: &mut Context<Self>) {
+    pub fn set_redraft_form(
+        &mut self,
+        change: impl FnOnce(&mut ResumeRedraftForm),
+        cx: &mut Context<Self>,
+    ) {
         change(&mut self.redraft_form);
         cx.notify();
     }
@@ -386,21 +410,31 @@ impl ResumeStudioEditor {
     // MARK: Words for the window
 
     pub fn title(&self, cx: &App) -> String {
-        self.job_name(cx).map_or_else(|| "Resume Studio".to_owned(), |name| format!("Resume — {name}"))
+        self.job_name(cx).map_or_else(
+            || "Resume Studio".to_owned(),
+            |name| format!("Resume — {name}"),
+        )
     }
 
     /// "Company, Role", `None` when the posting is not known or has neither.
     pub fn job_name(&self, cx: &App) -> Option<String> {
         let job = self.job(cx)?;
-        let name: Vec<&str> =
-            [job.company.as_str(), job.title.as_str()].into_iter().filter(|s| !s.is_empty()).collect();
+        let name: Vec<&str> = [job.company.as_str(), job.title.as_str()]
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect();
         (!name.is_empty()).then(|| name.join(", "))
     }
 
     /// The job's name when this window holds unsaved edits, for the question at quitting.
     pub fn unsaved_job(&self, cx: &App) -> Option<String> {
         self.is_dirty().then(|| {
-            let unlisted = || format!("a job that is not in the Jobs list ({})", words::clipped(&self.key, 40));
+            let unlisted = || {
+                format!(
+                    "a job that is not in the Jobs list ({})",
+                    words::clipped(&self.key, 40)
+                )
+            };
             self.job_name(cx).unwrap_or_else(unlisted)
         })
     }
@@ -415,7 +449,11 @@ impl ResumeStudioEditor {
     }
 
     fn version_numbered(&self, version: i64) -> Option<&ResumeVersion> {
-        self.shown.as_ref()?.versions.iter().find(|v| v.version == version)
+        self.shown
+            .as_ref()?
+            .versions
+            .iter()
+            .find(|v| v.version == version)
     }
 
     fn all_versions(&self) -> &[ResumeVersion] {
@@ -430,16 +468,26 @@ impl ResumeStudioEditor {
     }
 
     pub fn keyword_terms(&self) -> Vec<String> {
-        self.shown.as_ref().map_or_else(Vec::new, |s| s.keywords.iter().map(|k| k.term.clone()).collect())
+        self.shown.as_ref().map_or_else(Vec::new, |s| {
+            s.keywords.iter().map(|k| k.term.clone()).collect()
+        })
     }
 
     /// What the top bar is not sure of, from `show` itself: never silent.
     pub fn warnings(&self) -> Vec<String> {
-        let Some(shown) = &self.shown else { return Vec::new() };
-        let said = |e: &Option<String>| e.as_deref().filter(|e| !e.is_empty()).map(|e| words::clipped(e, CLIP));
+        let Some(shown) = &self.shown else {
+            return Vec::new();
+        };
+        let said = |e: &Option<String>| {
+            e.as_deref()
+                .filter(|e| !e.is_empty())
+                .map(|e| words::clipped(e, CLIP))
+        };
         let mut out = Vec::new();
         if let Some(e) = said(&shown.versions_error) {
-            out.push(format!("Not every saved version could be read ({e}). The list may be incomplete."));
+            out.push(format!(
+                "Not every saved version could be read ({e}). The list may be incomplete."
+            ));
         }
         if let Some(e) = said(&shown.check_error) {
             out.push(format!(
@@ -451,7 +499,10 @@ impl ResumeStudioEditor {
         }
         out.extend(self.selection_problem.clone());
         if let Some(detail) = self.eligibility_detail() {
-            out.push(format!("v{} is not vouched for: {detail}", self.shown_version.unwrap_or(0)));
+            out.push(format!(
+                "v{} is not vouched for: {detail}",
+                self.shown_version.unwrap_or(0)
+            ));
         }
         out
     }
@@ -466,7 +517,10 @@ impl ResumeStudioEditor {
 
     /// `show` could not run its check (no pool either): whatever a version says, none is vouched for.
     fn check_failed(&self) -> bool {
-        self.shown.as_ref().and_then(|s| s.check_error.as_deref()).is_some_and(|e| !e.is_empty())
+        self.shown
+            .as_ref()
+            .and_then(|s| s.check_error.as_deref())
+            .is_some_and(|e| !e.is_empty())
     }
 
     /// The state to word and to gate Use on: the fresh verdict, else what was recorded when the version was
@@ -475,7 +529,9 @@ impl ResumeStudioEditor {
         if self.check_failed() {
             return "unknown";
         }
-        v.eligibility.as_ref().map_or(&v.checks.eligibility, |e| &e.state)
+        v.eligibility
+            .as_ref()
+            .map_or(&v.checks.eligibility, |e| &e.state)
     }
 
     pub fn fit_word(&self) -> Option<ResumeCheckWord> {
@@ -489,7 +545,10 @@ impl ResumeStudioEditor {
 
     /// rkb's own note about the page ("cut ~2 lines"), as it said it.
     pub fn note_line(&self) -> Option<String> {
-        self.version()?.notes.first().map(|n| words::clipped(n, 140))
+        self.version()?
+            .notes
+            .first()
+            .map(|n| words::clipped(n, 140))
     }
 
     pub fn cost_word(&self) -> Option<String> {
@@ -516,7 +575,10 @@ impl ResumeStudioEditor {
     }
 
     pub fn issues(&self) -> Vec<ResumeDraftIssue> {
-        let mut out = self.draft.as_ref().map_or_else(Vec::new, |d| d.issues(self.pool.as_deref()));
+        let mut out = self
+            .draft
+            .as_ref()
+            .map_or_else(Vec::new, |d| d.issues(self.pool.as_deref()));
         out.extend(self.remote_issues.iter().cloned());
         out
     }
@@ -526,12 +588,17 @@ impl ResumeStudioEditor {
     }
 
     pub fn issues_for(&self, target: &ResumeDraftIssueTarget) -> Vec<ResumeDraftIssue> {
-        self.issues().into_iter().filter(|i| i.target == *target).collect()
+        self.issues()
+            .into_iter()
+            .filter(|i| i.target == *target)
+            .collect()
     }
 
     /// Whether a section's order may change (see `ResumePool::reorderable_sections`).
     pub fn is_reorderable(&self, title: &str) -> bool {
-        self.pool.as_ref().is_some_and(|p| p.reorderable_sections.contains(title))
+        self.pool
+            .as_ref()
+            .is_some_and(|p| p.reorderable_sections.contains(title))
     }
 
     /// Why the outline cannot be edited right now, `None` when it can.
@@ -540,12 +607,13 @@ impl ResumeStudioEditor {
             return Some(if self.loading == ResumeStudioEditorLoading::Loading {
                 "Loading…".into()
             } else {
-                self.selection_problem.clone().unwrap_or_else(|| "There is no choice to edit yet.".into())
+                self.selection_problem
+                    .clone()
+                    .unwrap_or_else(|| "There is no choice to edit yet.".into())
             });
         }
         if self.pool.is_none() {
-            let paused =
-                "Editing is paused: your knowledge base could not be checked, so what may go where is not known.";
+            let paused = "Editing is paused: your knowledge base could not be checked, so what may go where is not known.";
             return Some(paused.into());
         }
         match self.step {
@@ -565,7 +633,8 @@ impl ResumeStudioEditor {
         if self.is_dirty() {
             return None;
         }
-        self.version().filter(|v| v.checks.fit == "passed" || v.checks.fit == "soft")
+        self.version()
+            .filter(|v| v.checks.fit == "passed" || v.checks.fit == "soft")
     }
 
     /// A line count for a bullet of the fitted version.
@@ -576,7 +645,9 @@ impl ResumeStudioEditor {
     /// The pool's bullets that may go in `place`, each with the posting's keywords it holds. Bullets that answer
     /// more of the posting come first; the pool's order among equals.
     pub fn candidates(&self, place: &ResumeDraftPlace) -> Vec<(ResumePoolBullet, Vec<String>)> {
-        let (Some(draft), Some(pool)) = (&self.draft, &self.pool) else { return Vec::new() };
+        let (Some(draft), Some(pool)) = (&self.draft, &self.pool) else {
+            return Vec::new();
+        };
         let terms = self.keyword_terms();
         let mut all: Vec<(ResumePoolBullet, Vec<String>)> = draft
             .candidates(place, pool)
@@ -588,8 +659,14 @@ impl ResumeStudioEditor {
     }
 
     pub fn addable_entries(&self, section: &str) -> Vec<ResumePoolEntry> {
-        let (Some(draft), Some(pool)) = (&self.draft, &self.pool) else { return Vec::new() };
-        draft.addable_entries(section, pool).into_iter().cloned().collect()
+        let (Some(draft), Some(pool)) = (&self.draft, &self.pool) else {
+            return Vec::new();
+        };
+        draft
+            .addable_entries(section, pool)
+            .into_iter()
+            .cloned()
+            .collect()
     }
 
     /// Run one edit on the draft. Nothing is sent anywhere; Go's refusal for the old draft is cleared (it was
@@ -604,18 +681,32 @@ impl ResumeStudioEditor {
             self.edit_note = Some(reason.clone());
             return Some(reason);
         }
-        let (Some(draft), Some(pool)) = (&mut self.draft, &self.pool) else { return None };
+        let (Some(draft), Some(pool)) = (&mut self.draft, &self.pool) else {
+            return None;
+        };
         let refusal = body(draft, pool);
         self.remote_issues.clear();
         self.edit_note = refusal.clone();
         refusal
     }
 
-    pub fn set_included(&mut self, id: &str, on: bool, place: &ResumeDraftPlace, cx: &mut Context<Self>) {
+    pub fn set_included(
+        &mut self,
+        id: &str,
+        on: bool,
+        place: &ResumeDraftPlace,
+        cx: &mut Context<Self>,
+    ) {
         self.mutate(|d, p| d.set_included(id, on, place, p), cx);
     }
 
-    pub fn move_group(&mut self, place: &ResumeDraftPlace, from: usize, to_offset: usize, cx: &mut Context<Self>) {
+    pub fn move_group(
+        &mut self,
+        place: &ResumeDraftPlace,
+        from: usize,
+        to_offset: usize,
+        cx: &mut Context<Self>,
+    ) {
         self.mutate(
             |d, p| {
                 d.move_group(place, from, to_offset, p);
@@ -629,7 +720,13 @@ impl ResumeStudioEditor {
         self.mutate(|d, p| d.add_bullet(id, place, p), cx);
     }
 
-    pub fn swap_bullet(&mut self, old: &str, new: &str, place: &ResumeDraftPlace, cx: &mut Context<Self>) {
+    pub fn swap_bullet(
+        &mut self,
+        old: &str,
+        new: &str,
+        place: &ResumeDraftPlace,
+        cx: &mut Context<Self>,
+    ) {
         self.mutate(|d, p| d.swap_bullet(old, new, place, p), cx);
     }
 
@@ -648,7 +745,9 @@ impl ResumeStudioEditor {
     }
 
     pub fn can_move_entry(&self, id: &str, delta: i64) -> bool {
-        self.draft.as_ref().is_some_and(|d| d.can_move_entry(id, delta))
+        self.draft
+            .as_ref()
+            .is_some_and(|d| d.can_move_entry(id, delta))
     }
 
     pub fn move_entry(&mut self, id: &str, delta: i64, cx: &mut Context<Self>) {
@@ -662,7 +761,9 @@ impl ResumeStudioEditor {
     }
 
     pub fn can_move_section(&self, title: &str, delta: i64) -> bool {
-        let (Some(draft), Some(pool)) = (&self.draft, &self.pool) else { return false };
+        let (Some(draft), Some(pool)) = (&self.draft, &self.pool) else {
+            return false;
+        };
         draft.can_move_section(title, delta, &pool.reorderable_sections)
     }
 
@@ -676,7 +777,13 @@ impl ResumeStudioEditor {
         );
     }
 
-    pub fn set_override(&mut self, field: ResumeOverrideField, value: &str, entry: &str, cx: &mut Context<Self>) {
+    pub fn set_override(
+        &mut self,
+        field: ResumeOverrideField,
+        value: &str,
+        entry: &str,
+        cx: &mut Context<Self>,
+    ) {
         self.mutate(
             |d, _| {
                 d.set_override(field, value, entry);
@@ -697,7 +804,11 @@ impl ResumeStudioEditor {
         self.resume.read(cx).make_client(cx)
     }
 
-    fn begin(&mut self, step: ResumeStudioEditorStep, cx: &mut Context<Self>) -> (u64, Arc<CancelFlag>) {
+    fn begin(
+        &mut self,
+        step: ResumeStudioEditorStep,
+        cx: &mut Context<Self>,
+    ) -> (u64, Arc<CancelFlag>) {
         self.generation += 1;
         self.flag = Arc::new(CancelFlag::new());
         self.step = Some(step);
@@ -734,12 +845,17 @@ impl ResumeStudioEditor {
                 e.step = None;
                 cx.notify();
                 match result {
-                    ResumeOutcome::Success(shown) => return e.apply(shown, check, keep_draft).then_some(()),
-                    ResumeOutcome::Failure(f) if e.shown.is_none() => e.loading = ResumeStudioEditorLoading::Failed(f),
+                    ResumeOutcome::Success(shown) => {
+                        return e.apply(shown, check, keep_draft).then_some(());
+                    }
+                    ResumeOutcome::Failure(f) if e.shown.is_none() => {
+                        e.loading = ResumeStudioEditorLoading::Failed(f)
+                    }
                     ResumeOutcome::Failure(f) => e.failure = Some(f),
                     ResumeOutcome::Cancelled if e.shown.is_none() => {
                         let why = "Stopped before anything was shown.";
-                        e.loading = ResumeStudioEditorLoading::Failed(plain_failure("cancelled", why));
+                        e.loading =
+                            ResumeStudioEditorLoading::Failed(plain_failure("cancelled", why));
                     }
                     ResumeOutcome::Cancelled => {}
                 }
@@ -773,20 +889,28 @@ impl ResumeStudioEditor {
             return false;
         }
         let pool = self.pool.as_deref();
-        let meta = if s.version > 0 { s.versions.iter().find(|v| v.version == s.version) } else { None };
+        let meta = if s.version > 0 {
+            s.versions.iter().find(|v| v.version == s.version)
+        } else {
+            None
+        };
         self.shown_version = meta.map(|v| v.version);
         self.selection_problem = None;
         let mut next = None;
         if let Some(meta) = meta {
             next = ResumeDraft::parse(meta.selection.as_ref(), pool);
             if next.is_none() {
-                let why = format!("v{}'s saved choice could not be read, so it cannot be edited here.", meta.version);
+                let why = format!(
+                    "v{}'s saved choice could not be read, so it cannot be edited here.",
+                    meta.version
+                );
                 self.selection_problem = Some(why);
             }
         } else if let Some(base) = pool.and_then(|p| p.base.as_ref()) {
             next = ResumeDraft::parse(Some(base), pool);
             if next.is_none() {
-                let why = "Your base selection could not be read, so there is nothing to start from.";
+                let why =
+                    "Your base selection could not be read, so there is nothing to start from.";
                 self.selection_problem = Some(why.into());
             }
         }
@@ -817,7 +941,9 @@ impl ResumeStudioEditor {
     /// Why "Reset to base" is greyed out.
     pub fn reset_blocked_reason(&self) -> Option<&'static str> {
         if self.pool.as_ref().is_none_or(|p| p.base.is_none()) {
-            return Some("Your base selection is not known: the knowledge base could not be checked.");
+            return Some(
+                "Your base selection is not known: the knowledge base could not be checked.",
+            );
         }
         self.is_fitting().then_some("A fit is running.")
     }
@@ -867,10 +993,14 @@ impl ResumeStudioEditor {
 
     /// Discard was chosen: do what was waiting.
     pub fn confirm_pending(&mut self, cx: &mut Context<Self>) -> Completion<()> {
-        let Some(pending) = self.pending.take() else { return Completion::ready(()) };
+        let Some(pending) = self.pending.take() else {
+            return Completion::ready(());
+        };
         cx.notify();
         match pending {
-            ResumeStudioEditorPending::SwitchTo(v) => return self.reload(Some(v), false, false, cx),
+            ResumeStudioEditorPending::SwitchTo(v) => {
+                return self.reload(Some(v), false, false, cx);
+            }
             ResumeStudioEditorPending::Reset => self.perform_reset(),
             ResumeStudioEditorPending::Close => self.close_approved = true,
         }
@@ -956,18 +1086,22 @@ impl ResumeStudioEditor {
         if self.preview_blocked_reason(cx).is_some() {
             return Completion::ready(());
         }
-        let Some((client, edit, generation, cancel)) = self.begin_render(ResumeStudioEditorStep::Previewing, cx) else {
+        let Some((client, edit, generation, cancel)) =
+            self.begin_render(ResumeStudioEditorStep::Previewing, cx)
+        else {
             return Completion::ready(());
         };
         let (key, resume) = (self.key.clone(), self.resume.clone());
         // Read and delete the page in the same step, whatever became of the window: it holds the header.
-        let work = blocking(cx, move || match client.render_preview(&key, &edit, Some(&cancel)) {
-            ResumeOutcome::Success(rendered) => {
-                let page = resume_preview_file::take(&rendered.html_path);
-                ResumeOutcome::Success((page, rendered.checks, rendered.notes))
+        let work = blocking(cx, move || {
+            match client.render_preview(&key, &edit, Some(&cancel)) {
+                ResumeOutcome::Success(rendered) => {
+                    let page = resume_preview_file::take(&rendered.html_path);
+                    ResumeOutcome::Success((page, rendered.checks, rendered.notes))
+                }
+                ResumeOutcome::Failure(f) => ResumeOutcome::Failure(f),
+                ResumeOutcome::Cancelled => ResumeOutcome::Cancelled,
             }
-            ResumeOutcome::Failure(f) => ResumeOutcome::Failure(f),
-            ResumeOutcome::Cancelled => ResumeOutcome::Cancelled,
         });
         run(cx, async move |this, cx| {
             let result = work.await;
@@ -982,9 +1116,16 @@ impl ResumeStudioEditor {
                     ResumeOutcome::Success((Ok(page), checks, notes)) => {
                         e.html_count += 1;
                         let (id, page) = (e.html_count, page.into());
-                        e.html = Some(ResumeStudioEditorHTMLPreview { id, page, checks, notes });
+                        e.html = Some(ResumeStudioEditorHTMLPreview {
+                            id,
+                            page,
+                            checks,
+                            notes,
+                        });
                     }
-                    ResumeOutcome::Success((Err(why), ..)) => e.failure = Some(plain_failure("render", &said(&why))),
+                    ResumeOutcome::Success((Err(why), ..)) => {
+                        e.failure = Some(plain_failure("render", &said(&why)))
+                    }
                     ResumeOutcome::Failure(f) => e.fail(f),
                     ResumeOutcome::Cancelled => {}
                 }
@@ -1004,14 +1145,17 @@ impl ResumeStudioEditor {
         };
         let (key, from, resume) = (self.key.clone(), self.shown_version, self.resume.clone());
         let asked = key.clone();
-        let work = blocking(cx, move || client.render_fit(&asked, &edit, from, Some(&cancel)));
+        let work = blocking(cx, move || {
+            client.render_fit(&asked, &edit, from, Some(&cancel))
+        });
         run(cx, async move |this, cx| {
             let result = work.await;
             cx.update(|cx| resume.update(cx, |m, cx| m.release_render(cx)));
             match result {
                 ResumeOutcome::Success(saved) => {
                     // The version exists whether or not this window is still open: tell the card.
-                    let noted = cx.update(|cx| resume.update(cx, |m, cx| m.note_saved(&key, &saved, cx)));
+                    let noted =
+                        cx.update(|cx| resume.update(cx, |m, cx| m.note_saved(&key, &saved, cx)));
                     noted.await;
                     let version = saved.version.version;
                     let reload = this.update(cx, |e, cx| {
@@ -1027,7 +1171,8 @@ impl ResumeStudioEditor {
                     let _ = this.update(cx, |e, cx| {
                         if e.shown_version != Some(version) {
                             // The version is saved; only the look at it failed. The draft stays as it is.
-                            let lost = "This window could not reload it: close and reopen it to see it.";
+                            let lost =
+                                "This window could not reload it: close and reopen it to see it.";
                             e.notice = Some(format!("{} {lost}", words::saved_line(&saved)));
                             cx.notify();
                         }
@@ -1088,7 +1233,8 @@ impl ResumeStudioEditor {
     fn fail(&mut self, f: ResumeFailure) {
         self.remote_issues.clear();
         let text = words::failure(&f, None);
-        let on_the_page = ["ineligible", "bad_edit", "pages", "figures", "lint"].contains(&f.code.as_str());
+        let on_the_page =
+            ["ineligible", "bad_edit", "pages", "figures", "lint"].contains(&f.code.as_str());
         if let (Some(text), Some(draft), true) = (text, &self.draft, on_the_page) {
             let named = |id: &str| f.message.contains(&format!("\"{id}\""));
             let mut targets = Vec::new();
@@ -1098,15 +1244,18 @@ impl ResumeStudioEditor {
                 };
                 targets.extend(s.bullets.iter().filter_map(bullet));
                 for e in &s.entries {
-                    targets.extend(named(&e.id).then(|| ResumeDraftIssueTarget::Entry(e.id.clone())));
+                    targets
+                        .extend(named(&e.id).then(|| ResumeDraftIssueTarget::Entry(e.id.clone())));
                     targets.extend(e.bullets.iter().filter_map(bullet));
                 }
             }
             if targets.is_empty() {
                 targets.push(ResumeDraftIssueTarget::Page);
             }
-            self.remote_issues =
-                targets.into_iter().map(|t| ResumeDraftIssue::new(t, text.message.clone(), true)).collect();
+            self.remote_issues = targets
+                .into_iter()
+                .map(|t| ResumeDraftIssue::new(t, text.message.clone(), true))
+                .collect();
         }
         self.failure = Some(f);
     }
@@ -1115,7 +1264,9 @@ impl ResumeStudioEditor {
 
     /// What "Use for this job" does for the shown version, from its fresh states.
     pub fn use_action(&self) -> ResumeUseAction {
-        let Some(v) = self.version() else { return ResumeUseAction::None };
+        let Some(v) = self.version() else {
+            return ResumeUseAction::None;
+        };
         resume_card::use_action(&ResumeSummary {
             current: v.version,
             used: if v.used { v.version } else { 0 },
@@ -1144,14 +1295,21 @@ impl ResumeStudioEditor {
     /// Why Use cannot run now; `None` when it can.
     pub fn use_blocked_reason(&self, cx: &App) -> Option<String> {
         if self.is_dirty() {
-            return Some("Fit your edits to save them as a version first. Use works on a saved version.".into());
+            return Some(
+                "Fit your edits to save them as a version first. Use works on a saved version."
+                    .into(),
+            );
         }
         if let Some(reason) = self.card_blocked_reason(cx) {
             return Some(reason);
         }
         match self.use_action() {
-            ResumeUseAction::None => Some("There is no saved version to use yet. Fit your draft first.".into()),
-            ResumeUseAction::InUse { version } => Some(format!("v{version} is already in use for this job.")),
+            ResumeUseAction::None => {
+                Some("There is no saved version to use yet. Fit your draft first.".into())
+            }
+            ResumeUseAction::InUse { version } => {
+                Some(format!("v{version} is already in use for this job."))
+            }
             ResumeUseAction::Blocked { reason, .. } => Some(reason),
             ResumeUseAction::Available { .. } => None,
         }
@@ -1162,10 +1320,19 @@ impl ResumeStudioEditor {
         if self.is_dirty() || self.step.is_some() {
             return false;
         }
-        if self.job(cx).is_none_or(|job| self.resume.read(cx).blocked_reason(&job).is_some()) {
+        if self
+            .job(cx)
+            .is_none_or(|job| self.resume.read(cx).blocked_reason(&job).is_some())
+        {
             return false;
         }
-        matches!(self.use_action(), ResumeUseAction::Blocked { offer: ResumeOffer::Revalidate, .. })
+        matches!(
+            self.use_action(),
+            ResumeUseAction::Blocked {
+                offer: ResumeOffer::Revalidate,
+                ..
+            }
+        )
     }
 
     pub fn r#use(&mut self, cx: &mut Context<Self>) {
@@ -1195,13 +1362,19 @@ impl ResumeStudioEditor {
         let ours = self.resume.read(cx).confirmation_host() == ConfirmationHost::Studio;
         cx.notify();
         match phase {
-            Phase::Estimating { .. } | Phase::Confirming { .. } if ours => self.is_redraft_open = true,
+            Phase::Estimating { .. } | Phase::Confirming { .. } if ours => {
+                self.is_redraft_open = true
+            }
             // The build runs in the window's status band, where it can be stopped; the sheet gets out of the way.
             Phase::Building { .. } if ours => self.is_redraft_open = false,
             // A refusal of the redraft itself (the instruction, the scope, the model's reply) opens the form again
             // with what the owner typed, the refusal on it, so it is corrected in place.
-            Phase::Failed { failure, .. } if ours && is_redraft_code(&failure.code) => self.is_redraft_open = true,
-            Phase::Used { .. } => return self.reload(self.shown_version, true, self.is_dirty(), cx),
+            Phase::Failed { failure, .. } if ours && is_redraft_code(&failure.code) => {
+                self.is_redraft_open = true
+            }
+            Phase::Used { .. } => {
+                return self.reload(self.shown_version, true, self.is_dirty(), cx);
+            }
             Phase::Built { saved, .. } => {
                 self.is_redraft_open = false;
                 let line = words::saved_line(saved);
@@ -1209,7 +1382,10 @@ impl ResumeStudioEditor {
                     let kept = format!("{line} Your edits here are unchanged.");
                     (self.reload(self.shown_version, false, true, cx), kept)
                 } else {
-                    (self.reload(Some(saved.version.version), true, false, cx), line)
+                    (
+                        self.reload(Some(saved.version.version), true, false, cx),
+                        line,
+                    )
                 };
                 return run(cx, async move |this, cx| {
                     reload.await;
@@ -1259,7 +1435,8 @@ impl ResumeStudioEditor {
         };
         let work = blocking(cx, move || {
             let data = resume_binding::load_pdf(&path, &sha);
-            data.map_err(|e| ResumeStudioEditorFileFailure::Message(said(&e))).and_then(then)
+            data.map_err(|e| ResumeStudioEditorFileFailure::Message(said(&e)))
+                .and_then(then)
         });
         run(cx, async move |_, _| work.await)
     }
@@ -1279,7 +1456,8 @@ impl ResumeStudioEditor {
     /// Why the bullet rows say "ends with a one-word line", from the shown version's fit note; only while the
     /// draft is exactly the fitted version (as a line count is).
     pub fn orphan_bullets(&self) -> HashSet<String> {
-        self.fitted_version().map_or_else(HashSet::new, |v| versions::orphan_ids(&v.notes, &v.bullets))
+        self.fitted_version()
+            .map_or_else(HashSet::new, |v| versions::orphan_ids(&v.notes, &v.bullets))
     }
 
     /// Why a version is out of date, naming the bullets (a figure rkb no longer verifies among them).
@@ -1300,8 +1478,7 @@ impl ResumeStudioEditor {
     /// Why Redraft cannot be asked for now; `None` when it can. A redraft starts from the version as saved.
     pub fn redraft_blocked_reason(&self, cx: &App) -> Option<String> {
         let Some(v) = self.version() else {
-            let none =
-                "There is no saved version to redraft yet. Fit your draft first, or build one from the Jobs tab.";
+            let none = "There is no saved version to redraft yet. Fit your draft first, or build one from the Jobs tab.";
             return Some(none.into());
         };
         if self.pool.is_none() {
@@ -1317,17 +1494,24 @@ impl ResumeStudioEditor {
         if let Some(reason) = self.card_blocked_reason(cx) {
             return Some(reason);
         }
-        self.redraft_targets().is_none().then(|| format!("v{} has no section Vani can redraft.", v.version))
+        self.redraft_targets()
+            .is_none()
+            .then(|| format!("v{} has no section Vani can redraft.", v.version))
     }
 
     /// Why the form cannot be sent yet, in sentences (the instruction's length, every section locked).
     pub fn redraft_problems(&self) -> Vec<String> {
-        self.redraft_targets().map_or_else(Vec::new, |t| self.redraft_form.problems(&t))
+        self.redraft_targets()
+            .map_or_else(Vec::new, |t| self.redraft_form.problems(&t))
     }
 
     fn own_phase<'a>(&self, cx: &'a App) -> &'a Phase {
         let phase = self.resume.read(cx).phase();
-        if phase.key() == Some(&self.key) { phase } else { &Phase::Idle }
+        if phase.key() == Some(&self.key) {
+            phase
+        } else {
+            &Phase::Idle
+        }
     }
 
     /// Why "Estimate cost…" is greyed out.
@@ -1336,7 +1520,12 @@ impl ResumeStudioEditor {
         if matches!(phase, Phase::Estimating { .. }) {
             return Some("Asking already.".into());
         }
-        if self.resume.read(cx).confirming_in_studio(&self.key).is_some() {
+        if self
+            .resume
+            .read(cx)
+            .confirming_in_studio(&self.key)
+            .is_some()
+        {
             return Some("The cost is already shown.".into());
         }
         // The editor's own estimate step makes `redraft_blocked_reason` say another step is running: that is this one.
@@ -1351,7 +1540,9 @@ impl ResumeStudioEditor {
         if self.redraft_blocked_reason(cx).is_some() {
             return;
         }
-        let Some(targets) = self.redraft_targets() else { return };
+        let Some(targets) = self.redraft_targets() else {
+            return;
+        };
         // What the last form named may not be on this version: drop it rather than send a name Go will refuse.
         let still_there = match &self.redraft_form.scope {
             ResumeRedraftFormScope::Whole => true,
@@ -1361,7 +1552,9 @@ impl ResumeStudioEditor {
         if !still_there {
             self.redraft_form.scope = ResumeRedraftFormScope::Whole;
         }
-        self.redraft_form.locked.retain(|l| targets.sections.iter().any(|s| s.title == *l));
+        self.redraft_form
+            .locked
+            .retain(|l| targets.sections.iter().any(|s| s.title == *l));
         if matches!(self.own_phase(cx), Phase::Failed { .. }) {
             self.resume.update(cx, |m, cx| m.dismiss(cx));
         }
@@ -1372,7 +1565,9 @@ impl ResumeStudioEditor {
     /// Close the sheet. A cost that was asked for and not confirmed is dropped: nothing was spent.
     pub fn close_redraft(&mut self, cx: &mut Context<Self>) {
         match self.own_phase(cx) {
-            Phase::Estimating { .. } | Phase::Confirming { .. } => self.resume.update(cx, |m, cx| m.cancel(cx)),
+            Phase::Estimating { .. } | Phase::Confirming { .. } => {
+                self.resume.update(cx, |m, cx| m.cancel(cx))
+            }
             Phase::Failed { .. } => self.resume.update(cx, |m, cx| m.dismiss(cx)),
             _ => {}
         }
@@ -1386,12 +1581,16 @@ impl ResumeStudioEditor {
         if self.redraft_blocked_reason(cx).is_some() {
             return;
         }
-        let (Some(job), Some(targets), Some(from)) = (self.job(cx), self.redraft_targets(), self.shown_version) else {
+        let (Some(job), Some(targets), Some(from)) =
+            (self.job(cx), self.redraft_targets(), self.shown_version)
+        else {
             return;
         };
         if self.redraft_form.problems(&targets).is_empty() {
             let request = self.redraft_form.request(from, &targets);
-            self.resume.update(cx, |m, cx| m.start(&job, Some(request), ConfirmationHost::Studio, cx));
+            self.resume.update(cx, |m, cx| {
+                m.start(&job, Some(request), ConfirmationHost::Studio, cx)
+            });
         }
     }
 
@@ -1403,8 +1602,14 @@ impl ResumeStudioEditor {
 
     /// What the comparison says, with the pool's wording where it has it.
     pub fn comparison_view(&self) -> Option<ResumeDiffView> {
-        let Some(ResumeStudioEditorComparison::Loaded(d)) = &self.comparison else { return None };
-        Some(versions::make_diff(d, self.pool.as_deref(), self.all_versions()))
+        let Some(ResumeStudioEditorComparison::Loaded(d)) = &self.comparison else {
+            return None;
+        };
+        Some(versions::make_diff(
+            d,
+            self.pool.as_deref(),
+            self.all_versions(),
+        ))
     }
 
     pub fn clear_comparison(&mut self, cx: &mut Context<Self>) {
@@ -1415,9 +1620,15 @@ impl ResumeStudioEditor {
 
     /// `to` against `from`: what changed from one stored version to the other (stored files only).
     pub fn compare(&mut self, from: i64, to: i64, cx: &mut Context<Self>) -> Completion<()> {
-        let Some(client) = self.client(cx) else { return Completion::ready(()) };
+        let Some(client) = self.client(cx) else {
+            return Completion::ready(());
+        };
         self.compare_gen += 1;
-        let (generation, key, cancel) = (self.compare_gen, self.key.clone(), Arc::clone(&self.panel_flag));
+        let (generation, key, cancel) = (
+            self.compare_gen,
+            self.key.clone(),
+            Arc::clone(&self.panel_flag),
+        );
         self.comparison = Some(ResumeStudioEditorComparison::Loading { from, to });
         cx.notify();
         let work = blocking(cx, move || client.diff(&key, from, to, Some(&cancel)));
@@ -1464,21 +1675,34 @@ impl ResumeStudioEditor {
         if self.make_current_blocked_reason(version, cx).is_some() {
             return Completion::ready(());
         }
-        let Some(client) = self.client(cx) else { return Completion::ready(()) };
+        let Some(client) = self.client(cx) else {
+            return Completion::ready(());
+        };
         self.versions_note = None;
         self.versions_failure = None;
         cx.notify();
-        let (key, cancel, resume) = (self.key.clone(), Arc::clone(&self.panel_flag), self.resume.clone());
+        let (key, cancel, resume) = (
+            self.key.clone(),
+            Arc::clone(&self.panel_flag),
+            self.resume.clone(),
+        );
         let asked = key.clone();
-        let work = blocking(cx, move || client.make_current(&asked, version, Some(&cancel)));
+        let work = blocking(cx, move || {
+            client.make_current(&asked, version, Some(&cancel))
+        });
         run(cx, async move |this, cx| {
             let note = match work.await {
                 ResumeOutcome::Success(r) if r.changed => {
-                    let was = r.previous.map_or_else(|| ".".into(), |p| format!(" (it was v{p})."));
+                    let was = r
+                        .previous
+                        .map_or_else(|| ".".into(), |p| format!(" (it was v{p})."));
                     format!("v{} is now the current version{was}", r.version)
                 }
                 ResumeOutcome::Success(r) => {
-                    format!("v{} already was the current version. Nothing changed.", r.version)
+                    format!(
+                        "v{} already was the current version. Nothing changed.",
+                        r.version
+                    )
                 }
                 ResumeOutcome::Failure(f) => {
                     let _ = this.update(cx, |e, cx| {
@@ -1498,7 +1722,9 @@ impl ResumeStudioEditor {
                 changed(&key, cx)
             });
             changed.await;
-            if let Ok(reload) = this.update(cx, |e, cx| e.reload(e.shown_version, false, e.is_dirty(), cx)) {
+            if let Ok(reload) = this.update(cx, |e, cx| {
+                e.reload(e.shown_version, false, e.is_dirty(), cx)
+            }) {
                 reload.await;
             }
         })
@@ -1513,8 +1739,14 @@ impl ResumeStudioEditor {
     // MARK: Coverage
 
     pub fn coverage_view(&self) -> Option<ResumeCoverageView> {
-        let ResumeStudioEditorCoverageState::Loaded(c) = &self.coverage else { return None };
-        Some(versions::make_coverage(c, self.pool.as_deref(), self.is_dirty()))
+        let ResumeStudioEditorCoverageState::Loaded(c) = &self.coverage else {
+            return None;
+        };
+        Some(versions::make_coverage(
+            c,
+            self.pool.as_deref(),
+            self.is_dirty(),
+        ))
     }
 
     /// The coverage on screen belongs to another version than the shown one (a version was switched to).
@@ -1528,7 +1760,9 @@ impl ResumeStudioEditor {
         if !force && loaded && !self.coverage_is_stale() {
             return Completion::ready(());
         }
-        let Some(client) = self.client(cx) else { return Completion::ready(()) };
+        let Some(client) = self.client(cx) else {
+            return Completion::ready(());
+        };
         self.coverage_gen += 1;
         let (generation, key, version) = (self.coverage_gen, self.key.clone(), self.shown_version);
         let cancel = Arc::clone(&self.panel_flag);
@@ -1555,10 +1789,11 @@ impl ResumeStudioEditor {
     pub fn select_bullet(&mut self, id: &str, cx: &mut Context<Self>) {
         cx.notify();
         let has = |rows: &[resume_edit::ResumeDraftBulletRow]| rows.iter().any(|b| b.id == id);
-        let present = self
-            .draft
-            .as_ref()
-            .is_some_and(|d| d.sections.iter().any(|s| has(&s.bullets) || s.entries.iter().any(|e| has(&e.bullets))));
+        let present = self.draft.as_ref().is_some_and(|d| {
+            d.sections
+                .iter()
+                .any(|s| has(&s.bullets) || s.entries.iter().any(|e| has(&e.bullets)))
+        });
         if !present {
             self.edit_note = Some(format!(
                 "That bullet is not on the page you are editing (it is on v{} as saved).",
@@ -1577,12 +1812,19 @@ impl ResumeStudioEditor {
     pub fn hand_off_note(&self) -> Option<String> {
         let current = self.shown.as_ref().map(|s| s.current).filter(|c| *c > 0)?;
         let shown = self.shown_version.filter(|v| *v != current)?;
-        Some(format!("The hand-off uses the current version, v{current}, not the v{shown} on screen."))
+        Some(format!(
+            "The hand-off uses the current version, v{current}, not the v{shown} on screen."
+        ))
     }
 
     /// Which terms would go (a dry run: nothing is written), for the owner to confirm.
     pub fn start_hand_off(&mut self, cx: &mut Context<Self>) -> Completion<()> {
-        self.ask_gaps(ResumeStudioEditorHandOff::Asking, true, ResumeStudioEditorHandOff::Confirming, cx)
+        self.ask_gaps(
+            ResumeStudioEditorHandOff::Asking,
+            true,
+            ResumeStudioEditorHandOff::Confirming,
+            cx,
+        )
     }
 
     /// The owner confirmed the terms: write them for the career session.
@@ -1603,9 +1845,15 @@ impl ResumeStudioEditor {
         then: fn(ResumeGaps) -> ResumeStudioEditorHandOff,
         cx: &mut Context<Self>,
     ) -> Completion<()> {
-        let Some(client) = self.client(cx) else { return Completion::ready(()) };
+        let Some(client) = self.client(cx) else {
+            return Completion::ready(());
+        };
         self.hand_off_gen += 1;
-        let (generation, key, cancel) = (self.hand_off_gen, self.key.clone(), Arc::clone(&self.panel_flag));
+        let (generation, key, cancel) = (
+            self.hand_off_gen,
+            self.key.clone(),
+            Arc::clone(&self.panel_flag),
+        );
         self.hand_off = meanwhile;
         cx.notify();
         let work = blocking(cx, move || client.gaps(&key, dry_run, Some(&cancel)));
@@ -1638,17 +1886,29 @@ async fn load_pdf(this: &WeakEntity<ResumeStudioEditor>, generation: u64, cx: &m
         cx.notify();
         let version = e.version()?.version;
         let (path, sha) = e.pdf_source()?;
-        Some((version, blocking(cx, move || resume_binding::load_pdf(&path, &sha))))
+        Some((
+            version,
+            blocking(cx, move || resume_binding::load_pdf(&path, &sha)),
+        ))
     });
-    let Ok(Some((version, work))) = started else { return };
+    let Ok(Some((version, work))) = started else {
+        return;
+    };
     let result = work.await;
     let _ = this.update(cx, |e, cx| {
         if generation != e.generation {
             return;
         }
         match result {
-            Ok(data) => e.pdf = Some(ResumeStudioEditorPDFPreview { version, data: Arc::new(data) }),
-            Err(why) => e.preview_error = Some(format!("v{version}'s PDF cannot be shown: {}", said(&why))),
+            Ok(data) => {
+                e.pdf = Some(ResumeStudioEditorPDFPreview {
+                    version,
+                    data: Arc::new(data),
+                })
+            }
+            Err(why) => {
+                e.preview_error = Some(format!("v{version}'s PDF cannot be shown: {}", said(&why)))
+            }
         }
         cx.notify();
     });
@@ -1661,7 +1921,12 @@ pub fn is_redraft_code(code: &str) -> bool {
 
 fn step_reason(step: ResumeStudioEditorStep) -> String {
     let loading = step == ResumeStudioEditorStep::Loading;
-    if loading { "Loading…" } else { "A step of this window is running." }.into()
+    if loading {
+        "Loading…"
+    } else {
+        "A step of this window is running."
+    }
+    .into()
 }
 
 fn plain_failure(code: &str, message: &str) -> ResumeFailure {

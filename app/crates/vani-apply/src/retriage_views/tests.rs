@@ -27,26 +27,54 @@ fn stored(current: bool) -> Value {
 }
 
 fn paid_calls(d: &Detail) -> usize {
-    d.other.calls_to("jobs retriage").iter().filter(|c| !c.contains("--dry-run")).count()
+    d.other
+        .calls_to("jobs retriage")
+        .iter()
+        .filter(|c| !c.contains("--dry-run"))
+        .count()
 }
-
 
 #[gpui_kit::test]
 async fn it_shows_the_cost_first_and_nothing_is_spent_when_it_is_closed(cx: &mut TestAppContext) {
     in_own_process!();
     let d = Detail::new(&[posted(&json!({}))], cx).await;
     d.other.write("retriage-dry.json", &dry());
-    d.says(&["Manual re-triage", "manual: you confirm the cost first", "Re-triage posting"], cx);
+    d.says(
+        &[
+            "Manual re-triage",
+            "manual: you confirm the cost first",
+            "Re-triage posting",
+        ],
+        cx,
+    );
     d.click("retriage.start", cx);
     let model = d.app.models.jobs.read_with(cx, |m, _| m.retriage.clone());
-    d.until("the confirmation", cx, |cx| matches!(model.read(cx).phase(), RetriageModelPhase::Confirming { .. })).await;
+    d.until("the confirmation", cx, |cx| {
+        matches!(
+            model.read(cx).phase(),
+            RetriageModelPhase::Confirming { .. }
+        )
+    })
+    .await;
     assert!(d.shows("retriage.sheet", cx));
     let texts = d.texts(cx).join("\n");
-    assert!(texts.contains("at most $0.016"), "the most it may cost: {texts}");
-    d.says(&["Waiting for your confirmation…", "Nothing is spent until you confirm."], cx);
+    assert!(
+        texts.contains("at most $0.016"),
+        "the most it may cost: {texts}"
+    );
+    d.says(
+        &[
+            "Waiting for your confirmation…",
+            "Nothing is spent until you confirm.",
+        ],
+        cx,
+    );
     d.press("escape", cx);
     d.until_gone("retriage.sheet", cx).await;
-    assert_eq!(model.read_with(cx, |m, _| m.phase().clone()), RetriageModelPhase::Idle);
+    assert_eq!(
+        model.read_with(cx, |m, _| m.phase().clone()),
+        RetriageModelPhase::Idle
+    );
     assert_eq!(paid_calls(&d), 0);
 }
 
@@ -58,9 +86,18 @@ async fn confirming_with_enter_asks_once_and_compares_the_readings(cx: &mut Test
     d.other.write("retriage.json", &read());
     d.press(RETRIAGE_SHORTCUT, cx);
     let model = d.app.models.jobs.read_with(cx, |m, _| m.retriage.clone());
-    d.until("the confirmation", cx, |cx| matches!(model.read(cx).phase(), RetriageModelPhase::Confirming { .. })).await;
+    d.until("the confirmation", cx, |cx| {
+        matches!(
+            model.read(cx).phase(),
+            RetriageModelPhase::Confirming { .. }
+        )
+    })
+    .await;
     d.press("enter", cx);
-    d.until("the reading", cx, |cx| matches!(model.read(cx).phase(), RetriageModelPhase::Succeeded { .. })).await;
+    d.until("the reading", cx, |cx| {
+        matches!(model.read(cx).phase(), RetriageModelPhase::Succeeded { .. })
+    })
+    .await;
     assert_eq!(paid_calls(&d), 1);
     d.until_gone("retriage.sheet", cx).await;
     assert!(d.shows("retriage.result", cx));
@@ -74,7 +111,10 @@ async fn confirming_with_enter_asks_once_and_compares_the_readings(cx: &mut Test
 async fn a_run_that_failed_says_why_and_can_be_put_away(cx: &mut TestAppContext) {
     in_own_process!();
     let d = Detail::new(&[posted(&json!({}))], cx).await;
-    d.other.write("retriage-dry.json", &json!({"error": "the ledger is locked", "code": "locked"}));
+    d.other.write(
+        "retriage-dry.json",
+        &json!({"error": "the ledger is locked", "code": "locked"}),
+    );
     d.other.put("retriage-dry.fail", "");
     d.click("retriage.start", cx);
     d.until_says("the ledger is locked", cx).await;
@@ -94,10 +134,19 @@ async fn a_spent_daily_cap_cannot_be_confirmed_by_the_button_or_by_enter(cx: &mu
     d.other.write("retriage-dry.json", &capped);
     d.click("retriage.start", cx);
     let model = d.app.models.jobs.read_with(cx, |m, _| m.retriage.clone());
-    d.until("the confirmation", cx, |cx| matches!(model.read(cx).phase(), RetriageModelPhase::Confirming { .. })).await;
+    d.until("the confirmation", cx, |cx| {
+        matches!(
+            model.read(cx).phase(),
+            RetriageModelPhase::Confirming { .. }
+        )
+    })
+    .await;
     assert!(d.is_disabled("retriage.confirm", cx));
     d.press("enter", cx);
-    assert!(matches!(model.read_with(cx, |m, _| m.phase().clone()), RetriageModelPhase::Confirming { .. }));
+    assert!(matches!(
+        model.read_with(cx, |m, _| m.phase().clone()),
+        RetriageModelPhase::Confirming { .. }
+    ));
     assert_eq!(paid_calls(&d), 0);
 }
 
@@ -110,7 +159,13 @@ async fn a_stored_reading_is_cleared_only_after_the_question(cx: &mut TestAppCon
         &json!({"key": "fx:alpha:1", "cleared": true, "had_manual": true, "relevance": 71.2, "priority": 55.1}),
     );
     assert!(d.shows("retriage.stored", cx));
-    d.says(&["This reading is out of date. Ranking ignores it.", "Re-run manual triage"], cx);
+    d.says(
+        &[
+            "This reading is out of date. Ranking ignores it.",
+            "Re-run manual triage",
+        ],
+        cx,
+    );
     d.click("retriage.clear", cx);
     d.says(&["Clear manual reading?", "Clear Reading"], cx);
     d.click("feedback.confirmCancel", cx);

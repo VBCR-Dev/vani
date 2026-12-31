@@ -11,7 +11,9 @@ use std::path::Path;
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::resume_edit::{is_decimal_number, is_letter};
-use crate::resume_studio::{ResumeBudget, ResumeCost, ResumeDryRun, ResumeEligibility, ResumeFailure, ResumeSaved};
+use crate::resume_studio::{
+    ResumeBudget, ResumeCost, ResumeDryRun, ResumeEligibility, ResumeFailure, ResumeSaved,
+};
 use crate::resume_studio_replies::{ResumeGaps, ResumeRedraft};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,7 +91,9 @@ pub fn sent_line(model: Option<&str>) -> String {
 
 /// Shows the active model id when present, falling back to `MODEL_NAME`.
 pub fn display_model(id: Option<&str>) -> &str {
-    id.map(str::trim).filter(|s| !s.is_empty()).unwrap_or(MODEL_NAME)
+    id.map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(MODEL_NAME)
 }
 
 /// Sentence-initial form of `display_model`.
@@ -107,7 +111,9 @@ const DETAIL_CLIP: usize = 600;
 
 /// The first `n` characters of `s`, as Swift's `String.prefix` counts them.
 pub(crate) fn prefix(s: &str, n: usize) -> &str {
-    s.grapheme_indices(true).nth(n).map_or(s, |(at, _)| &s[..at])
+    s.grapheme_indices(true)
+        .nth(n)
+        .map_or(s, |(at, _)| &s[..at])
 }
 
 /// "s" for any count but one.
@@ -117,11 +123,19 @@ pub(crate) fn plural(n: i64) -> &'static str {
 
 /// Each name clipped to `max`, joined by commas.
 pub(crate) fn clipped_list(names: &[String], max: usize) -> String {
-    names.iter().map(|n| clipped(n, max)).collect::<Vec<_>>().join(", ")
+    names
+        .iter()
+        .map(|n| clipped(n, max))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 fn word(short: &str, long: impl Into<String>, level: ResumeCheckLevel) -> ResumeCheckWord {
-    ResumeCheckWord { short: short.into(), long: long.into(), level }
+    ResumeCheckWord {
+        short: short.into(),
+        long: long.into(),
+        level,
+    }
 }
 
 // MARK: Check states
@@ -132,9 +146,11 @@ fn word(short: &str, long: impl Into<String>, level: ResumeCheckLevel) -> Resume
 pub fn eligibility(state: Option<&str>, fresh: bool) -> ResumeCheckWord {
     use ResumeCheckLevel::*;
     match state {
-        Some("current") if fresh => {
-            word("Vouched for", "Your knowledge base still vouches for every bullet on this version.", Ok)
-        }
+        Some("current") if fresh => word(
+            "Vouched for",
+            "Your knowledge base still vouches for every bullet on this version.",
+            Ok,
+        ),
         Some("current") => word(
             "Vouched for when built",
             "Your knowledge base vouched for every bullet when this version was built. Using it checks again.",
@@ -150,9 +166,11 @@ pub fn eligibility(state: Option<&str>, fresh: bool) -> ResumeCheckWord {
             "This version could not be checked against your knowledge base, so it is not treated as vouched for.",
             NotRun,
         ),
-        None | Some("") => {
-            word("Not checked", "Vani did not say whether your knowledge base vouches for this version.", NotRun)
-        }
+        None | Some("") => word(
+            "Not checked",
+            "Vani did not say whether your knowledge base vouches for this version.",
+            NotRun,
+        ),
         Some(other) => word(
             "Unrecognised",
             format!(
@@ -173,16 +191,26 @@ pub fn fit(state: Option<&str>) -> ResumeCheckWord {
             "The page fits, with a layout flaw rkb flagged (see the notes). It can be used; check it in Preview.",
             Caution,
         ),
-        Some("failed") => word("Does not fit", "The page did not fit. This version cannot be used.", Bad),
-        Some("not_run") => {
-            word("Layout not measured", "The layout was never measured, so there is no PDF to use.", NotRun)
-        }
+        Some("failed") => word(
+            "Does not fit",
+            "The page did not fit. This version cannot be used.",
+            Bad,
+        ),
+        Some("not_run") => word(
+            "Layout not measured",
+            "The layout was never measured, so there is no PDF to use.",
+            NotRun,
+        ),
         Some("could_not_run") => word(
             "Layout could not be measured",
             "Chrome or the PDF tools could not measure the layout, so this page is not known to fit.",
             NotRun,
         ),
-        None | Some("") => word("Layout not known", "Vani did not say whether the page fits.", NotRun),
+        None | Some("") => word(
+            "Layout not known",
+            "Vani did not say whether the page fits.",
+            NotRun,
+        ),
         Some(other) => word(
             "Unrecognised",
             format!(
@@ -211,10 +239,16 @@ pub fn lint(state: Option<&str>) -> ResumeCheckWord {
 pub fn figures(state: Option<&str>) -> ResumeCheckWord {
     use ResumeCheckLevel::*;
     match state {
-        Some("verified") => word("Figures verified", "Every figure on the page is one the validator backs.", Ok),
-        Some("dropped") => {
-            word("Figures dropped", "A figure the validator does not back was left off the page.", Caution)
-        }
+        Some("verified") => word(
+            "Figures verified",
+            "Every figure on the page is one the validator backs.",
+            Ok,
+        ),
+        Some("dropped") => word(
+            "Figures dropped",
+            "A figure the validator does not back was left off the page.",
+            Caution,
+        ),
         Some("not_run") => word("Figures not checked", "Figures were not checked.", NotRun),
         _ => word(
             "Figures unknown",
@@ -246,7 +280,11 @@ pub fn money(v: f64) -> String {
 /// "$0.031", or "at least $0.031" when a turn's cost was unknown, so the figure is a lower bound.
 pub fn cost_phrase(cost: &ResumeCost) -> Option<String> {
     let usd = cost.usd.filter(|v| *v > 0.0)?;
-    Some(if cost.complete { money(usd) } else { format!("at least {}", money(usd)) })
+    Some(if cost.complete {
+        money(usd)
+    } else {
+        format!("at least {}", money(usd))
+    })
 }
 
 // MARK: Before the spend
@@ -262,17 +300,30 @@ pub fn confirmation(dry: &ResumeDryRun, redraft: Option<&ResumeRedraft>) -> Resu
     let made_from_text = if from == 0 {
         None
     } else if from == dry.current {
-        Some(format!("A new version is made from v{from}, the current one, and replaces it as the current version."))
+        Some(format!(
+            "A new version is made from v{from}, the current one, and replaces it as the current version."
+        ))
     } else {
-        let current = if dry.current > 0 { format!(", v{}", dry.current) } else { String::new() };
+        let current = if dry.current > 0 {
+            format!(", v{}", dry.current)
+        } else {
+            String::new()
+        };
         Some(format!(
             "A new version is made from v{from}. It does not replace the current version{current}; make it current afterwards if you want it."
         ))
     };
     let redraft_text = is_redraft.then(|| redraft_sentence(dry, redraft));
     let Some(e) = dry.estimate.as_ref().filter(|_| dry.opus_usable) else {
-        let why = dry.no_model.as_deref().map_or_else(|| "no reason was given".into(), |r| clipped(r, 200));
-        let what = if is_redraft { "no redraft can be made" } else { "a tailored resume cannot be built" };
+        let why = dry
+            .no_model
+            .as_deref()
+            .map_or_else(|| "no reason was given".into(), |r| clipped(r, 200));
+        let what = if is_redraft {
+            "no redraft can be made"
+        } else {
+            "a tailored resume cannot be built"
+        };
         // A redraft needs the tailoring model: the base selection is not a redraft and would not keep what was kept.
         return ResumeConfirmation {
             cost_text: None,
@@ -291,7 +342,10 @@ pub fn confirmation(dry: &ResumeDryRun, redraft: Option<&ResumeRedraft>) -> Resu
     let cost_text = [
         format!("At most {}", money(e.max_usd)),
         format!("up to {} turn{}", e.turns, plural(e.turns)),
-        format!("{} input tokens at most", crate::jobs::formatted(e.input_tokens)),
+        format!(
+            "{} input tokens at most",
+            crate::jobs::formatted(e.input_tokens)
+        ),
         cap_text(&dry.budget, e.cap_reached),
     ]
     .join(" · ");
@@ -323,12 +377,18 @@ fn redrafted_from(dry: &ResumeDryRun, redraft: Option<&ResumeRedraft>) -> i64 {
 pub(crate) fn redraft_sentence(dry: &ResumeDryRun, redraft: Option<&ResumeRedraft>) -> String {
     let from = redrafted_from(dry, redraft);
     let (scope, lock, runes) = if dry.from.is_some() {
-        (dry.scope.as_deref(), dry.lock.as_slice(), dry.instruction_runes)
+        (
+            dry.scope.as_deref(),
+            dry.lock.as_slice(),
+            dry.instruction_runes,
+        )
     } else {
         match redraft {
-            Some(r) => {
-                (r.scope.as_deref(), r.lock.as_slice(), r.trimmed_instruction().map(|t| t.chars().count() as i64))
-            }
+            Some(r) => (
+                r.scope.as_deref(),
+                r.lock.as_slice(),
+                r.trimmed_instruction().map(|t| t.chars().count() as i64),
+            ),
             None => (None, &[][..], None),
         }
     };
@@ -352,7 +412,11 @@ pub(crate) fn redraft_sentence(dry: &ResumeDryRun, redraft: Option<&ResumeRedraf
 pub fn eligibility_detail(e: Option<&ResumeEligibility>) -> Option<String> {
     let e = e.filter(|e| e.state != "current")?;
     let ids = |list: &[String]| {
-        let more = if list.len() > 6 { format!(" and {} more", list.len() - 6) } else { String::new() };
+        let more = if list.len() > 6 {
+            format!(" and {} more", list.len() - 6)
+        } else {
+            String::new()
+        };
         list[..list.len().min(6)].join(", ") + &more
     };
     let mut parts: Vec<String> = [
@@ -365,7 +429,12 @@ pub fn eligibility_detail(e: Option<&ResumeEligibility>) -> Option<String> {
     .filter(|(_, list)| !list.is_empty())
     .map(|(what, list)| format!("{what}{}", ids(list)))
     .collect();
-    parts.extend(e.why.as_deref().filter(|w| !w.is_empty()).map(|w| clipped(w, 300)));
+    parts.extend(
+        e.why
+            .as_deref()
+            .filter(|w| !w.is_empty())
+            .map(|w| clipped(w, 300)),
+    );
     (!parts.is_empty()).then(|| parts.join("; ") + ".")
 }
 
@@ -374,10 +443,16 @@ pub(crate) fn cap_text(b: &ResumeBudget, cap_reached: bool) -> String {
     match (cap_reached, b.daily_cap_usd, b.remaining_usd) {
         (true, Some(cap), _) => format!("the daily cap of {} is nearly spent", money(cap)),
         (true, None, _) => "the daily cap is nearly spent".into(),
-        (false, Some(cap), Some(remaining)) => format!("daily cap {}, {} left", money(cap), money(remaining)),
-        (false, Some(cap), None) => format!("daily cap {}, today's spend could not be read", money(cap)),
+        (false, Some(cap), Some(remaining)) => {
+            format!("daily cap {}, {} left", money(cap), money(remaining))
+        }
+        (false, Some(cap), None) => {
+            format!("daily cap {}, today's spend could not be read", money(cap))
+        }
         (false, None, Some(remaining)) => format!("{} left today", money(remaining)),
-        (false, None, None) => "the daily cap was not reported, and today's spend could not be read".into(),
+        (false, None, None) => {
+            "the daily cap was not reported, and today's spend could not be read".into()
+        }
     }
 }
 
@@ -416,7 +491,12 @@ pub fn pages_phrase(pages: i64) -> String {
 /// "Charged $0.031" for a version's own build cost; none when no money was spent or none was reported.
 pub fn cost_line(cost: Option<&ResumeCost>) -> Option<String> {
     let cost = cost?;
-    Some(format!("Charged {} over {} turn{}", cost_phrase(cost)?, cost.turns, plural(cost.turns)))
+    Some(format!(
+        "Charged {} over {} turn{}",
+        cost_phrase(cost)?,
+        cost.turns,
+        plural(cost.turns)
+    ))
 }
 
 /// The cost of a version in a chip: "$0.031", "at least $0.031" when a turn's cost was unknown, none when
@@ -598,29 +678,48 @@ pub fn failure(f: &ResumeFailure, model: Option<&str>) -> Option<ResumeFailureTe
         _ => detail,
     };
     let cost_note = f.cost.as_ref().and_then(cost_phrase).map(|phrase| {
-        let recorded =
-            if f.attempt_recorded { "Vani recorded the attempt." } else { "Vani could not record the attempt." };
+        let recorded = if f.attempt_recorded {
+            "Vani recorded the attempt."
+        } else {
+            "Vani could not record the attempt."
+        };
         format!("{leading_model} was asked and charged {phrase}, but nothing was saved; {recorded}")
     });
-    Some(ResumeFailureText { message, cost_note, can_retry, offer })
+    Some(ResumeFailureText {
+        message,
+        cost_note,
+        can_retry,
+        offer,
+    })
 }
 
 /// `s` as the end of a sentence: Go's messages carry no full stop, and a sentence follows them.
 pub(crate) fn stop(s: &str) -> String {
-    if s.is_empty() || s.ends_with(['.', '!', '?', ')', '"']) { s.into() } else { format!("{s}.") }
+    if s.is_empty() || s.ends_with(['.', '!', '?', ')', '"']) {
+        s.into()
+    } else {
+        format!("{s}.")
+    }
 }
 
 /// `s` trimmed and cut to `max` characters with "…" after a cut. `CLIP` is Swift's default `max`.
 pub fn clipped(s: &str, max: usize) -> String {
     let t = s.trim();
     let kept = prefix(t, max);
-    if kept.len() == t.len() { t.into() } else { format!("{kept}…") }
+    if kept.len() == t.len() {
+        t.into()
+    } else {
+        format!("{kept}…")
+    }
 }
 
 /// vani's message without its `jobs resume: ` or `resume: ` prefix, clipped.
 pub(crate) fn detail_text(s: &str, max: usize) -> String {
     let t = s.trim();
-    let t = ["jobs resume: ", "resume: "].into_iter().find_map(|p| t.strip_prefix(p)).unwrap_or(t);
+    let t = ["jobs resume: ", "resume: "]
+        .into_iter()
+        .find_map(|p| t.strip_prefix(p))
+        .unwrap_or(t);
     clipped(t, max)
 }
 
@@ -636,7 +735,12 @@ pub fn hand_off(g: &ResumeGaps) -> String {
     } else {
         ""
     };
-    let note = || g.note.as_deref().map(|n| format!(" {}", clipped(n, 200))).unwrap_or_default();
+    let note = || {
+        g.note
+            .as_deref()
+            .map(|n| format!(" {}", clipped(n, 200)))
+            .unwrap_or_default()
+    };
     if g.written {
         let file = g
             .file
@@ -664,8 +768,10 @@ pub fn hand_off(g: &ResumeGaps) -> String {
 /// cmd/vani/resumecmd.go: runs of letters and digits joined by `_`, at most 60 characters), `Resume.pdf`
 /// when the company has none.
 pub fn resume_file_name(company: &str) -> String {
-    let words: Vec<&str> =
-        company.split(|c| !(is_letter(c) || is_decimal_number(c))).filter(|w| !w.is_empty()).collect();
+    let words: Vec<&str> = company
+        .split(|c| !(is_letter(c) || is_decimal_number(c)))
+        .filter(|w| !w.is_empty())
+        .collect();
     let joined: String = words.join("_").chars().take(60).collect();
     match joined.trim_end_matches('_') {
         "" => "Resume.pdf".into(),

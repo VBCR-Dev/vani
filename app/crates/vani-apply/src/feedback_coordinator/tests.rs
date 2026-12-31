@@ -20,7 +20,8 @@ struct Fixture<'a> {
 fn coordinator(timeout_ms: u64, cx: &mut TestAppContext) -> Fixture<'_> {
     let said = Said::default();
     let heard = Rc::clone(&said);
-    let announcer = AccessibilityAnnouncer::new(move |message, _| heard.borrow_mut().push(message.to_owned()));
+    let announcer =
+        AccessibilityAnnouncer::new(move |message, _| heard.borrow_mut().push(message.to_owned()));
     let c = cx.new(|_| FeedbackCoordinator::with(Duration::from_millis(timeout_ms), announcer));
     Fixture { c, said, cx }
 }
@@ -47,7 +48,10 @@ fn error(message: &str) -> UserFacingError {
 }
 
 impl Fixture<'_> {
-    fn update<R>(&mut self, f: impl FnOnce(&mut FeedbackCoordinator, &mut Context<FeedbackCoordinator>) -> R) -> R {
+    fn update<R>(
+        &mut self,
+        f: impl FnOnce(&mut FeedbackCoordinator, &mut Context<FeedbackCoordinator>) -> R,
+    ) -> R {
         let r = self.c.update(self.cx, f);
         self.cx.run_until_parked();
         r
@@ -66,11 +70,18 @@ impl Fixture<'_> {
     }
 
     fn waiting(&self) -> Vec<String> {
-        self.see(|c| c.pending_alerts().iter().map(|a| a.message.clone()).collect())
+        self.see(|c| {
+            c.pending_alerts()
+                .iter()
+                .map(|a| a.message.clone())
+                .collect()
+        })
     }
 
     fn pass(&mut self, milliseconds: u64) {
-        self.cx.executor().advance_clock(Duration::from_millis(milliseconds));
+        self.cx
+            .executor()
+            .advance_clock(Duration::from_millis(milliseconds));
         self.cx.run_until_parked();
     }
 }
@@ -83,7 +94,10 @@ fn a_confirmed_action_runs_once(cx: &mut TestAppContext) {
     let (runs, action) = counted();
     f.update(|c, cx| c.confirm("Remove Key?", "Deletes the key.", "Remove Key", action, cx));
     let request = f.see(|c| c.pending_confirmation().cloned()).unwrap();
-    assert_eq!((request.title.as_str(), request.confirm_label.as_str()), ("Remove Key?", "Remove Key"));
+    assert_eq!(
+        (request.title.as_str(), request.confirm_label.as_str()),
+        ("Remove Key?", "Remove Key")
+    );
     f.update(|c, cx| drop(c.confirm_pending(cx)));
     assert!(f.see(|c| c.pending_confirmation().is_none()));
     assert!(f.update(|c, cx| c.perform_confirmed(&request, cx).is_none()));
@@ -105,7 +119,15 @@ fn a_cancelled_action_does_not_run(cx: &mut TestAppContext) {
 fn a_confirm_that_lands_after_the_dialog_closed_still_counts(cx: &mut TestAppContext) {
     let mut f = coordinator(100, cx);
     let (runs, action) = counted();
-    f.update(|c, cx| c.confirm("Exclude Acme?", "Hides roles.", "Exclude Company", action, cx));
+    f.update(|c, cx| {
+        c.confirm(
+            "Exclude Acme?",
+            "Hides roles.",
+            "Exclude Company",
+            action,
+            cx,
+        )
+    });
     let request = f.see(|c| c.pending_confirmation().cloned()).unwrap();
     f.update(FeedbackCoordinator::cancel_pending);
     f.update(|c, cx| drop(c.perform_confirmed(&request, cx)));
@@ -133,7 +155,10 @@ fn undo_runs_its_action_and_ends_the_timer(cx: &mut TestAppContext) {
     let mut f = coordinator(120, cx);
     let (runs, undo) = counted();
     f.update(|c, cx| c.show_undo("Removed “jobs.lever.co” from disabled sites.", undo, cx));
-    assert_eq!(f.toast().as_deref(), Some("Removed “jobs.lever.co” from disabled sites."));
+    assert_eq!(
+        f.toast().as_deref(),
+        Some("Removed “jobs.lever.co” from disabled sites.")
+    );
     f.update(|c, cx| drop(c.perform_undo(cx)));
     assert_eq!((f.toast(), runs.get()), (None, 1));
     f.pass(60_000);
@@ -160,13 +185,22 @@ fn toasts_wait_for_each_other_and_are_announced_when_they_show(cx: &mut TestAppC
     f.update(|c, cx| c.show_undo("Excluded “Acme”.", undo_first, cx));
     f.update(|c, cx| c.show_undo("Second", undo_second, cx));
     let shortcut = undo_shortcut_spoken();
-    assert_eq!(*f.said.borrow(), [format!("Excluded “Acme”. Undo available ({shortcut}).")]);
+    assert_eq!(
+        *f.said.borrow(),
+        [format!("Excluded “Acme”. Undo available ({shortcut}).")]
+    );
     assert_eq!(f.see(|c| c.pending_toasts().len()), 1);
     f.update(FeedbackCoordinator::dismiss_toast);
     assert_eq!(f.toast().as_deref(), Some("Second"));
-    assert_eq!(f.said.borrow()[1], format!("Second. Undo available ({shortcut})."));
+    assert_eq!(
+        f.said.borrow()[1],
+        format!("Second. Undo available ({shortcut}).")
+    );
     f.update(|c, cx| drop(c.perform_undo(cx)));
-    assert_eq!((f.toast(), first.get(), second.get(), f.said.borrow().len()), (None, 0, 1, 2));
+    assert_eq!(
+        (f.toast(), first.get(), second.get(), f.said.borrow().len()),
+        (None, 0, 1, 2)
+    );
 }
 
 #[gpui_kit::test]
@@ -184,7 +218,10 @@ fn hover_and_focus_hold_a_toast_and_it_goes_on_with_the_time_left(cx: &mut TestA
     assert!(f.toast().is_some());
     f.update(|c, cx| c.set_toast_focused(false, cx));
     f.pass(99);
-    assert!(f.toast().is_some(), "100 ms of the 160 ms were left when the pointer arrived");
+    assert!(
+        f.toast().is_some(),
+        "100 ms of the 160 ms were left when the pointer arrived"
+    );
     f.pass(1);
     assert_eq!(f.toast(), None);
 }
@@ -233,20 +270,38 @@ fn a_screen_reader_holds_toasts_until_it_leaves(cx: &mut TestAppContext) {
     assert_eq!(f.toast().as_deref(), Some("First"));
     f.update(|c, cx| c.set_assistive_technology_on(false, cx));
     f.pass(60);
-    assert_eq!(f.toast().as_deref(), Some("Second"), "the first goes and the queue moves on");
+    assert_eq!(
+        f.toast().as_deref(),
+        Some("Second"),
+        "the first goes and the queue moves on"
+    );
 
     f.update(FeedbackCoordinator::keep_current_toast_open);
     f.update(|c, cx| c.set_assistive_technology_on(true, cx));
     f.update(|c, cx| c.set_assistive_technology_on(false, cx));
     f.pass(60_000);
-    assert_eq!(f.toast().as_deref(), Some("Second"), "a toast kept open does not go");
+    assert_eq!(
+        f.toast().as_deref(),
+        Some("Second"),
+        "a toast kept open does not go"
+    );
 }
 
 #[test]
 fn the_toasts_keys_yield_to_text_and_sheets() {
-    let undo = if cfg!(target_os = "macos") { "cmd-z" } else { "ctrl-z" };
+    let undo = if cfg!(target_os = "macos") {
+        "cmd-z"
+    } else {
+        "ctrl-z"
+    };
     let action = |key: &'static str, text_editing, sheet| {
-        UndoToastKey::action(&Keystroke::parse(key).unwrap(), WindowKeyFocus { text_editing, sheet })
+        UndoToastKey::action(
+            &Keystroke::parse(key).unwrap(),
+            WindowKeyFocus {
+                text_editing,
+                sheet,
+            },
+        )
     };
     assert_eq!(action(undo, false, false), Some(UndoToastKey::Undo));
     assert_eq!(action("escape", false, false), Some(UndoToastKey::Dismiss));
@@ -254,7 +309,16 @@ fn the_toasts_keys_yield_to_text_and_sheets() {
         assert_eq!(action(key, true, false), None, "{key} is the text field's");
         assert_eq!(action(key, false, true), None, "{key} is the sheet's");
     }
-    for key in ["z", "alt-z", "shift-escape", if cfg!(target_os = "macos") { "cmd-shift-z" } else { "ctrl-shift-z" }] {
+    for key in [
+        "z",
+        "alt-z",
+        "shift-escape",
+        if cfg!(target_os = "macos") {
+            "cmd-shift-z"
+        } else {
+            "ctrl-shift-z"
+        },
+    ] {
         assert_eq!(action(key, false, false), None, "{key}");
     }
 }
@@ -282,13 +346,20 @@ fn an_error_goes_to_the_topmost_sheet_that_takes_it(cx: &mut TestAppContext) {
     f.update(|c, _| c.pop_error_scope(inner));
     assert!(!f.see(FeedbackCoordinator::has_active_error_scope));
     assert!(!f.update(|c, cx| c.report_error("three", cx)));
-    assert_eq!(*got.borrow(), [("inner", "one".to_owned()), ("inner", "two".to_owned())]);
+    assert_eq!(
+        *got.borrow(),
+        [("inner", "one".to_owned()), ("inner", "two".to_owned())]
+    );
 
     got.borrow_mut().clear();
     f.update(|c, _| c.push_error_scope(sink("under", true)));
     f.update(|c, _| c.push_error_scope(sink("gone", false)));
     assert!(f.update(|c, cx| c.report_error("four", cx)));
-    assert_eq!(got.borrow().last().unwrap().0, "under", "a sheet that is gone does not swallow an error");
+    assert_eq!(
+        got.borrow().last().unwrap().0,
+        "under",
+        "a sheet that is gone does not swallow an error"
+    );
 }
 
 // MARK: Alerts
@@ -307,7 +378,10 @@ fn an_error_and_a_notice_at_once_both_show(cx: &mut TestAppContext) {
     assert_eq!(f.alert().as_deref(), Some("Could not save changes."));
     f.update(|c, cx| c.dismiss_alert(None, cx));
     assert_eq!(*gone.borrow(), ["error"]);
-    assert_eq!(f.alert().as_deref(), Some("Chrome can now reach Vani Apply."));
+    assert_eq!(
+        f.alert().as_deref(),
+        Some("Chrome can now reach Vani Apply.")
+    );
     f.update(|c, cx| c.dismiss_alert(None, cx));
     assert_eq!(*gone.borrow(), ["error", "notice"]);
     assert_eq!(f.alert(), None);
@@ -342,7 +416,11 @@ fn the_same_alert_is_up_once(cx: &mut TestAppContext) {
         f.update(|c, cx| c.dismiss_alert(None, cx));
     }
     f.update(|c, cx| c.present_error(error("Bad settings."), APP_TITLE, None, None, cx));
-    assert_eq!(f.alert().as_deref(), Some("Bad settings."), "once dismissed it may be raised again");
+    assert_eq!(
+        f.alert().as_deref(),
+        Some("Bad settings."),
+        "once dismissed it may be raised again"
+    );
 }
 
 #[gpui_kit::test]
@@ -353,17 +431,46 @@ fn a_burst_of_alerts_keeps_the_newest(cx: &mut TestAppContext) {
     for i in 0..20 {
         let gone = Rc::clone(&dropped);
         let on_dismiss: Dismissed = Rc::new(move |_| gone.borrow_mut().push(i));
-        f.update(|c, cx| c.present_error(error(&format!("error {i}")), APP_TITLE, None, Some(on_dismiss), cx));
+        f.update(|c, cx| {
+            c.present_error(
+                error(&format!("error {i}")),
+                APP_TITLE,
+                None,
+                Some(on_dismiss),
+                cx,
+            )
+        });
     }
-    assert_eq!(f.alert().as_deref(), Some("shown"), "the alert on screen is never dropped");
-    assert_eq!(f.waiting(), (12..20).map(|i| format!("error {i}")).collect::<Vec<_>>());
-    assert_eq!(*dropped.borrow(), (0..12).collect::<Vec<_>>(), "a dropped alert's owner clears its state");
+    assert_eq!(
+        f.alert().as_deref(),
+        Some("shown"),
+        "the alert on screen is never dropped"
+    );
+    assert_eq!(
+        f.waiting(),
+        (12..20).map(|i| format!("error {i}")).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        *dropped.borrow(),
+        (0..12).collect::<Vec<_>>(),
+        "a dropped alert's owner clears its state"
+    );
 }
 
 #[gpui_kit::test]
 fn a_status_is_said_once_until_another_is(cx: &mut TestAppContext) {
     let mut f = coordinator(100, cx);
-    for message in ["", "  \n\t ", "Saved.", "Saved.", "  Saved.\n", "   ", "Saved.", "Step 2 of 4", "Saved."] {
+    for message in [
+        "",
+        "  \n\t ",
+        "Saved.",
+        "Saved.",
+        "  Saved.\n",
+        "   ",
+        "Saved.",
+        "Step 2 of 4",
+        "Saved.",
+    ] {
         f.update(|c, cx| c.announce_status(message, cx));
     }
     assert_eq!(*f.said.borrow(), ["Saved.", "Step 2 of 4", "Saved."]);
@@ -371,10 +478,26 @@ fn a_status_is_said_once_until_another_is(cx: &mut TestAppContext) {
 
 #[test]
 fn a_banner_is_read_with_its_hint() {
-    let with_hint = UserFacingError::new("Could not save changes.", None, false, Some("Try again in a moment."));
-    assert_eq!(InlineErrorBanner::announcement_text(&with_hint), "Could not save changes. Try again in a moment.");
-    let bare = UserFacingError::new("Network connection failed", None, false, Some("Check your connection."));
-    assert_eq!(InlineErrorBanner::announcement_text(&bare), "Network connection failed. Check your connection.");
+    let with_hint = UserFacingError::new(
+        "Could not save changes.",
+        None,
+        false,
+        Some("Try again in a moment."),
+    );
+    assert_eq!(
+        InlineErrorBanner::announcement_text(&with_hint),
+        "Could not save changes. Try again in a moment."
+    );
+    let bare = UserFacingError::new(
+        "Network connection failed",
+        None,
+        false,
+        Some("Check your connection."),
+    );
+    assert_eq!(
+        InlineErrorBanner::announcement_text(&bare),
+        "Network connection failed. Check your connection."
+    );
 }
 
 // MARK: The host
@@ -402,28 +525,46 @@ async fn the_window_asks_undoes_and_tells(cx: &mut TestAppContext) {
     let (runs, action) = counted();
     for (button, ran) in [("feedback.confirmCancel", 0), ("feedback.confirm", 1)] {
         let action = Rc::clone(&action);
-        act(window, cx, |_, cx| feedback.update(cx, |c, cx| c.confirm("Delete?", "For good.", "Delete", action, cx)));
+        act(window, cx, |_, cx| {
+            feedback.update(cx, |c, cx| {
+                c.confirm("Delete?", "For good.", "Delete", action, cx)
+            })
+        });
         assert!(shows(window, button, cx));
         act(window, cx, |window, cx| window.click(button, cx));
         assert!(!shows(window, button, cx));
         assert_eq!(runs.get(), ran);
     }
     // Enter does not run what cannot be taken back; Escape is Cancel.
-    act(window, cx, |_, cx| feedback.update(cx, |c, cx| c.confirm("Delete?", "", "Delete", Rc::clone(&action), cx)));
+    act(window, cx, |_, cx| {
+        feedback.update(cx, |c, cx| {
+            c.confirm("Delete?", "", "Delete", Rc::clone(&action), cx)
+        })
+    });
     act(window, cx, |window, cx| window.press("enter", cx));
     assert_eq!(runs.get(), 1);
     act(window, cx, |window, cx| window.press("escape", cx));
     assert!(!shows(window, "feedback.confirm", cx));
     assert_eq!(runs.get(), 1);
 
-    let undo = if cfg!(target_os = "macos") { "cmd-z" } else { "ctrl-z" };
-    act(window, cx, |_, cx| feedback.update(cx, |c, cx| c.show_undo("Deleted.", Rc::clone(&action), cx)));
+    let undo = if cfg!(target_os = "macos") {
+        "cmd-z"
+    } else {
+        "ctrl-z"
+    };
+    act(window, cx, |_, cx| {
+        feedback.update(cx, |c, cx| c.show_undo("Deleted.", Rc::clone(&action), cx))
+    });
     assert!(shows(window, "feedback.undoToast", cx));
     act(window, cx, |window, cx| window.press(undo, cx));
     assert!(!shows(window, "feedback.undoToast", cx));
     assert_eq!(runs.get(), 2);
 
-    act(window, cx, |_, cx| feedback.update(cx, |c, cx| c.present_error(error("No."), "Jobs", Some(action), None, cx)));
+    act(window, cx, |_, cx| {
+        feedback.update(cx, |c, cx| {
+            c.present_error(error("No."), "Jobs", Some(action), None, cx)
+        })
+    });
     let dismiss = "feedback.alertDismiss";
     assert!(shows(window, dismiss, cx));
     act(window, cx, |window, cx| window.click(dismiss, cx));
@@ -433,7 +574,9 @@ async fn the_window_asks_undoes_and_tells(cx: &mut TestAppContext) {
 
 /// The pointer on the toast holds it (WCAG 2.2 SC 2.2.1), and its controls are at least 24 points (SC 2.5.8).
 #[gpui_kit::test]
-async fn the_toast_is_held_by_the_pointer_and_its_controls_are_large_enough(cx: &mut TestAppContext) {
+async fn the_toast_is_held_by_the_pointer_and_its_controls_are_large_enough(
+    cx: &mut TestAppContext,
+) {
     let app = TestApp::new(cx).await;
     let feedback = app.models.feedback.clone();
     let shown = feedback.clone();
@@ -443,13 +586,27 @@ async fn the_toast_is_held_by_the_pointer_and_its_controls_are_large_enough(cx: 
             cx.new(|_| Page(host))
         })
         .await;
-    act(window, cx, |_, cx| feedback.update(cx, |c, cx| c.show_undo("Deleted.".repeat(60), nothing(), cx)));
+    act(window, cx, |_, cx| {
+        feedback.update(cx, |c, cx| {
+            c.show_undo("Deleted.".repeat(60), nothing(), cx)
+        })
+    });
     act(window, cx, |window, cx| {
         let toast = window.find("feedback.undoToast").bounds();
-        assert!(toast.left() >= px(0.) && toast.right() <= px(820.), "{toast:?}");
-        for id in ["feedback.undoButton", "feedback.undoKeepOpen", "feedback.undoDismiss"] {
+        assert!(
+            toast.left() >= px(0.) && toast.right() <= px(820.),
+            "{toast:?}"
+        );
+        for id in [
+            "feedback.undoButton",
+            "feedback.undoKeepOpen",
+            "feedback.undoDismiss",
+        ] {
             let size = window.find(id).bounds().size;
-            assert!(size.width >= px(24.) && size.height >= px(24.), "{id}: {size:?}");
+            assert!(
+                size.width >= px(24.) && size.height >= px(24.),
+                "{id}: {size:?}"
+            );
         }
         window.hover("feedback.undoMessage", cx);
     });

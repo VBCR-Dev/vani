@@ -25,7 +25,11 @@ pub(crate) fn wait_for_processes(cx: &mut TestAppContext) {
 }
 
 /// Waits, at most ten seconds, for work a setter started.
-pub(crate) async fn eventually(cx: &mut TestAppContext, what: &str, mut done: impl FnMut(&mut App) -> bool) {
+pub(crate) async fn eventually(
+    cx: &mut TestAppContext,
+    what: &str,
+    mut done: impl FnMut(&mut App) -> bool,
+) {
     let deadline = Instant::now() + Duration::from_secs(10);
     while !cx.update(&mut done) {
         assert!(Instant::now() < deadline, "timed out waiting for {what}");
@@ -34,19 +38,30 @@ pub(crate) async fn eventually(cx: &mut TestAppContext, what: &str, mut done: im
 }
 
 pub(crate) async fn pause(cx: &TestAppContext, milliseconds: u64) {
-    cx.executor().timer(Duration::from_millis(milliseconds)).await;
+    cx.executor()
+        .timer(Duration::from_millis(milliseconds))
+        .await;
 }
 
 /// Writes an executable shell script, or replaces one. A child does the writing, so no other test's fork can hold
 /// the file open for writing when it is run ("text file busy"), and one that is running keeps the old text.
 pub(crate) fn script(path: &Path, body: &str) {
     let mut child = Command::new("/bin/sh")
-        .args(["-c", "cat > \"$1.new\" && chmod 700 \"$1.new\" && mv \"$1.new\" \"$1\"", "sh"])
+        .args([
+            "-c",
+            "cat > \"$1.new\" && chmod 700 \"$1.new\" && mv \"$1.new\" \"$1\"",
+            "sh",
+        ])
         .arg(path)
         .stdin(Stdio::piped())
         .spawn()
         .expect("sh");
-    child.stdin.take().expect("stdin").write_all(body.as_bytes()).expect("write the script");
+    child
+        .stdin
+        .take()
+        .expect("stdin")
+        .write_all(body.as_bytes())
+        .expect("write the script");
     assert!(child.wait().expect("wait").success());
 }
 
@@ -63,7 +78,11 @@ pub(crate) fn alone(test: &str) -> bool {
         .output()
         .expect("run the test");
     let said = String::from_utf8_lossy(&out.stdout);
-    assert!(out.status.success() && said.contains("1 passed"), "{said}\n{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success() && said.contains("1 passed"),
+        "{said}\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     false
 }
 
@@ -83,10 +102,14 @@ pub(crate) struct FakeVani {
 
 impl FakeVani {
     pub fn new(body: &str) -> Self {
-        let f = Self { folder: tempfile::tempdir().expect("a folder") };
+        let f = Self {
+            folder: tempfile::tempdir().expect("a folder"),
+        };
         script(
             &f.vani(),
-            &format!("#!/bin/sh\nd=$(dirname \"$0\")\nprintf '%s\\n' \"$*\" >> \"$d/calls.log\"\n{body}"),
+            &format!(
+                "#!/bin/sh\nd=$(dirname \"$0\")\nprintf '%s\\n' \"$*\" >> \"$d/calls.log\"\n{body}"
+            ),
         );
         f
     }
@@ -140,7 +163,10 @@ impl FakeVani {
 
     /// The calls that begin with `verb`.
     pub fn calls_to(&self, verb: &str) -> Vec<String> {
-        self.calls().into_iter().filter(|c| c.starts_with(verb)).collect()
+        self.calls()
+            .into_iter()
+            .filter(|c| c.starts_with(verb))
+            .collect()
     }
 }
 
@@ -179,7 +205,11 @@ impl<M: 'static> Driven<M> {
 pub(crate) type Jobs = Driven<JobsModel>;
 
 impl Jobs {
-    pub fn over(client: Rc<dyn Fn(&App) -> JobsClient>, options: JobsModelOptions, cx: &TestAppContext) -> Self {
+    pub fn over(
+        client: Rc<dyn Fn(&App) -> JobsClient>,
+        options: JobsModelOptions,
+        cx: &TestAppContext,
+    ) -> Self {
         Self::new(cx, |cx| JobsModel::new(client, options, cx))
     }
 
@@ -268,7 +298,11 @@ pub(crate) fn fresh_order() -> Vec<&'static str> {
 }
 
 pub(crate) fn strong_order() -> Vec<&'static str> {
-    ROLES.iter().filter(|r| r.fit == "strong_fit").map(|r| r.key).collect()
+    ROLES
+        .iter()
+        .filter(|r| r.fit == "strong_fit")
+        .map(|r| r.key)
+        .collect()
 }
 
 /// What the app shows for `strong_fit` over this fixture: the labels reply (Go's golden table)
@@ -339,9 +373,30 @@ impl Deref for JobsFixture {
 impl JobsFixture {
     pub fn new() -> Self {
         let f = Self(FakeVani::new(VANI));
-        f.write("list.json", &page(&standard_order(), &BTreeMap::new(), &json!({"new": 4, "all": 4})));
-        f.write("list-fresh.json", &page(&fresh_order(), &BTreeMap::new(), &json!({"new": 4, "all": 4})));
-        f.write("list-strong.json", &page(&strong_order(), &BTreeMap::new(), &json!({"new": 4, "all": 4})));
+        f.write(
+            "list.json",
+            &page(
+                &standard_order(),
+                &BTreeMap::new(),
+                &json!({"new": 4, "all": 4}),
+            ),
+        );
+        f.write(
+            "list-fresh.json",
+            &page(
+                &fresh_order(),
+                &BTreeMap::new(),
+                &json!({"new": 4, "all": 4}),
+            ),
+        );
+        f.write(
+            "list-strong.json",
+            &page(
+                &strong_order(),
+                &BTreeMap::new(),
+                &json!({"new": 4, "all": 4}),
+            ),
+        );
         f.write("stats.json", &stats());
         f.write("gaps.json", &gaps());
         f.write("excluded.json", &exclusions(&[]));
@@ -353,8 +408,8 @@ impl JobsFixture {
                 "skipped": 0}),
         );
         // Go's own table, with one word changed so a test can tell it from the built-in one.
-        let golden =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../internal/jobview/testdata/labels.golden.json");
+        let golden = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../internal/jobview/testdata/labels.golden.json");
         let text = std::fs::read_to_string(golden).expect("the labels");
         let text = text.replace("\"Strong fit\"", &format!("\"{STRONG_FIT_LABEL}\""));
         f.put("labels.json", &text);
@@ -368,7 +423,13 @@ impl JobsFixture {
     pub fn client(&self) -> Rc<dyn Fn(&App) -> JobsClient> {
         let vani = self.vani();
         Rc::new(move |_| {
-            JobsClient::new(&vani, JobsClientOptions { timeout: Duration::from_secs(10), ..Default::default() })
+            JobsClient::new(
+                &vani,
+                JobsClientOptions {
+                    timeout: Duration::from_secs(10),
+                    ..Default::default()
+                },
+            )
         })
     }
 
@@ -415,7 +476,10 @@ impl JobsFixture {
     /// Replaces what the fake `vani jobs list` (the standard order) answers, standing in for vani's
     /// list after a write: these roles in this order, `notes` on them, and these per-view counts.
     pub fn set_list_reply(&self, keys: &[&str], counts: &Value, notes: &[(&str, &str)]) {
-        self.write("list.json", &page(keys, &notes.iter().copied().collect(), counts));
+        self.write(
+            "list.json",
+            &page(keys, &notes.iter().copied().collect(), counts),
+        );
     }
 
     /// The four roles, with these notes.

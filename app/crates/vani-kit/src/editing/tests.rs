@@ -15,7 +15,10 @@ fn add(question: &str, kind: FieldKind, text: &str, bank: &Bank) -> Result<Answe
 }
 
 fn labelled(key: &str, labels: &[&str]) -> Answer {
-    Answer { labels: labels.iter().map(|l| (*l).to_owned()).collect(), ..answer(key, "v") }
+    Answer {
+        labels: labels.iter().map(|l| (*l).to_owned()).collect(),
+        ..answer(key, "v")
+    }
 }
 
 fn owner_key<'a>(question: &str, bank: &'a Bank) -> Option<&'a str> {
@@ -24,7 +27,13 @@ fn owner_key<'a>(question: &str, bank: &'a Bank) -> Option<&'a str> {
 
 #[test]
 fn new_answer_uses_the_normalized_question_as_key() {
-    let a = add("Preferred First Name *", FieldKind::Text, "  Ada  ", &Bank::empty()).unwrap();
+    let a = add(
+        "Preferred First Name *",
+        FieldKind::Text,
+        "  Ada  ",
+        &Bank::empty(),
+    )
+    .unwrap();
     assert_eq!(a.key, "preferred first name");
     assert_eq!(a.value, ["Ada"]);
     assert_eq!(a.sensitivity, Sensitivity::Standard);
@@ -35,35 +44,84 @@ fn new_answer_uses_the_normalized_question_as_key() {
 #[test]
 fn refuses_secrets_empties_duplicates_and_overflow() {
     let none = Bank::empty();
-    let refused = |question: &str, kind, text: &str, bank: &Bank| add(question, kind, text, bank).unwrap_err();
-    assert_eq!(refused("Passport number", FieldKind::Text, "X1", &none), EditError::Secret);
-    assert_eq!(refused("?", FieldKind::Text, "x", &none), EditError::EmptyQuestion);
-    assert_eq!(refused("City", FieldKind::Text, "  \n ", &none), EditError::EmptyAnswer);
+    let refused = |question: &str, kind, text: &str, bank: &Bank| {
+        add(question, kind, text, bank).unwrap_err()
+    };
+    assert_eq!(
+        refused("Passport number", FieldKind::Text, "X1", &none),
+        EditError::Secret
+    );
+    assert_eq!(
+        refused("?", FieldKind::Text, "x", &none),
+        EditError::EmptyQuestion
+    );
+    assert_eq!(
+        refused("City", FieldKind::Text, "  \n ", &none),
+        EditError::EmptyAnswer
+    );
     let held = bank_of([answer("city", "v")]);
-    assert_eq!(refused("City", FieldKind::Text, "Paris", &held), EditError::Duplicate("city".to_owned()));
-    assert_eq!(refused("Essay", FieldKind::Textarea, &"x".repeat(MAX_VALUE_CHARS + 1), &none), EditError::TooLong);
-    let options = (0..=MAX_OPTIONS).map(|i| i.to_string()).collect::<Vec<_>>().join("\n");
-    assert_eq!(refused("Which ones?", FieldKind::Checkbox, &options, &none), EditError::TooLong);
+    assert_eq!(
+        refused("City", FieldKind::Text, "Paris", &held),
+        EditError::Duplicate("city".to_owned())
+    );
+    assert_eq!(
+        refused(
+            "Essay",
+            FieldKind::Textarea,
+            &"x".repeat(MAX_VALUE_CHARS + 1),
+            &none
+        ),
+        EditError::TooLong
+    );
+    let options = (0..=MAX_OPTIONS)
+        .map(|i| i.to_string())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert_eq!(
+        refused("Which ones?", FieldKind::Checkbox, &options, &none),
+        EditError::TooLong
+    );
     let full = bank_of((0..MAX_ANSWERS).map(|i| answer(&format!("question {i}"), "v")));
-    assert_eq!(refused("One more", FieldKind::Text, "x", &full), EditError::Full);
+    assert_eq!(
+        refused("One more", FieldKind::Text, "x", &full),
+        EditError::Full
+    );
 }
 
 #[test]
 fn choice_answers_are_one_option_per_line() {
-    let a = add("Which languages?", FieldKind::Checkbox, "Go\n\n Rust \nSwift", &Bank::empty()).unwrap();
+    let a = add(
+        "Which languages?",
+        FieldKind::Checkbox,
+        "Go\n\n Rust \nSwift",
+        &Bank::empty(),
+    )
+    .unwrap();
     assert_eq!(a.value, ["Go", "Rust", "Swift"]);
     assert_eq!(text(&a), "Go\nRust\nSwift");
 }
 
 #[test]
 fn long_text_is_a_draft_and_self_id_is_marked() {
-    let essay = add("Why us?", FieldKind::Textarea, &"word ".repeat(80), &Bank::empty()).unwrap();
+    let essay = add(
+        "Why us?",
+        FieldKind::Textarea,
+        &"word ".repeat(80),
+        &Bank::empty(),
+    )
+    .unwrap();
     assert!(essay.review);
     let short = edited(&essay, "Short now.", now()).unwrap();
     assert!(!short.review);
     assert_eq!(short.key, essay.key);
     assert_eq!(edited(&essay, "  ", now()), Err(EditError::EmptyAnswer));
-    let veteran = add("Veteran status", FieldKind::Select, "I am not a veteran", &Bank::empty()).unwrap();
+    let veteran = add(
+        "Veteran status",
+        FieldKind::Select,
+        "I am not a veteran",
+        &Bank::empty(),
+    )
+    .unwrap();
     assert_eq!(veteran.sensitivity, Sensitivity::SelfID);
 }
 
@@ -72,19 +130,39 @@ fn saved_drafts_are_always_for_review() {
     let fresh = saving_draft("Why Modal?", "Short.", &Bank::empty(), now()).unwrap();
     assert!(fresh.review);
     assert_eq!(fresh.kind, FieldKind::Textarea);
-    let held = Answer { kind: FieldKind::Textarea, ..answer("why modal", "old") };
+    let held = Answer {
+        kind: FieldKind::Textarea,
+        ..answer("why modal", "old")
+    };
     let replaced = saving_draft("Why Modal?", "New draft.", &bank_of([held]), now()).unwrap();
     assert_eq!(replaced.value, ["New draft."]);
     assert!(replaced.review);
     bank_validator::validate_bank(&bank_of([replaced])).unwrap();
-    assert_eq!(saving_draft("Passport number", "x", &Bank::empty(), now()), Err(EditError::Secret));
+    assert_eq!(
+        saving_draft("Passport number", "x", &Bank::empty(), now()),
+        Err(EditError::Secret)
+    );
 }
 
 #[test]
 fn hostnames() {
-    assert_eq!(hostname(" Jobs.Lever.co ").as_deref(), Some("jobs.lever.co"));
-    assert_eq!(hostname("https://boards.greenhouse.io/acme/jobs/1").as_deref(), Some("boards.greenhouse.io"));
-    for bad in ["", "localhost", "a b.com", ".x.com", "x.com.", "javascript:alert(1)", "evil.com/../x"] {
+    assert_eq!(
+        hostname(" Jobs.Lever.co ").as_deref(),
+        Some("jobs.lever.co")
+    );
+    assert_eq!(
+        hostname("https://boards.greenhouse.io/acme/jobs/1").as_deref(),
+        Some("boards.greenhouse.io")
+    );
+    for bad in [
+        "",
+        "localhost",
+        "a b.com",
+        ".x.com",
+        "x.com.",
+        "javascript:alert(1)",
+        "evil.com/../x",
+    ] {
         assert_eq!(hostname(bad), None, "{bad}");
     }
 }
@@ -102,27 +180,58 @@ fn export_round_trips_through_import() {
 #[test]
 fn a_sibling_wording_is_a_duplicate_naming_the_existing_key() {
     let held = bank_of([answer("linkedin", "v")]);
-    let e = add("LinkedIn profile URL", FieldKind::Text, "https://l/in/a", &held).unwrap_err();
+    let e = add(
+        "LinkedIn profile URL",
+        FieldKind::Text,
+        "https://l/in/a",
+        &held,
+    )
+    .unwrap_err();
     assert_eq!(e, EditError::Duplicate("linkedin".to_owned()));
-    let held = bank_of([Answer { kind: FieldKind::Radio, ..answer("authorized to work", "Yes") }]);
-    let e = add("Are you legally authorized to work in the US?", FieldKind::Select, "No", &held).unwrap_err();
+    let held = bank_of([Answer {
+        kind: FieldKind::Radio,
+        ..answer("authorized to work", "Yes")
+    }]);
+    let e = add(
+        "Are you legally authorized to work in the US?",
+        FieldKind::Select,
+        "No",
+        &held,
+    )
+    .unwrap_err();
     assert_eq!(e, EditError::Duplicate("authorized to work".to_owned()));
 }
 
 #[test]
 fn another_kind_or_sensitivity_is_not_a_duplicate() {
     let held = bank_of([answer("country of residence", "v")]);
-    assert_eq!(add("Residence country", FieldKind::Select, "Peru", &held).unwrap().key, "residence country");
+    assert_eq!(
+        add("Residence country", FieldKind::Select, "Peru", &held)
+            .unwrap()
+            .key,
+        "residence country"
+    );
     // "Info status" classifies standard, the held row is self-ID: two rows.
-    let held = bank_of([Answer { sensitivity: Sensitivity::SelfID, ..answer("info status", "v") }]);
-    assert_eq!(add("Status of info", FieldKind::Text, "x", &held).unwrap().key, "status of info");
+    let held = bank_of([Answer {
+        sensitivity: Sensitivity::SelfID,
+        ..answer("info status", "v")
+    }]);
+    assert_eq!(
+        add("Status of info", FieldKind::Text, "x", &held)
+            .unwrap()
+            .key,
+        "status of info"
+    );
 }
 
 #[test]
 fn an_empty_concept_never_matches() {
     let held = bank_of([labelled("ab", &["ab", "url"])]);
     assert_eq!(owner_key("Profile URL", &held), None);
-    assert_eq!(add("Profile URL", FieldKind::Text, "x", &held).unwrap().key, "profile url");
+    assert_eq!(
+        add("Profile URL", FieldKind::Text, "x", &held).unwrap().key,
+        "profile url"
+    );
 }
 
 #[test]
@@ -132,7 +241,11 @@ fn the_owner_is_the_most_used_then_the_newest_then_the_smaller_key() {
         updated_at: updated_at.to_owned(),
         ..labelled(key, &[key, "linkedin"])
     };
-    let (jan, feb, mar) = ("2026-01-01T00:00:00.000Z", "2026-02-01T00:00:00.000Z", "2026-03-01T00:00:00.000Z");
+    let (jan, feb, mar) = (
+        "2026-01-01T00:00:00.000Z",
+        "2026-02-01T00:00:00.000Z",
+        "2026-03-01T00:00:00.000Z",
+    );
     let c = row("a2", 1, mar);
     let newest = bank_of([row("a1", 5, jan), row("a0", 5, feb), c.clone()]);
     assert_eq!(owner_key("LinkedIn", &newest), Some("a0"));
@@ -149,9 +262,20 @@ fn a_handle_is_not_a_url() {
     assert_ne!(concept("Twitter handle"), concept("Twitter URL"));
     let held = bank_of([answer("twitter url", "v")]);
     assert_eq!(owner_key("Twitter handle", &held), None);
-    assert_eq!(add("Twitter handle", FieldKind::Text, "@ada", &held).unwrap().key, "twitter handle");
+    assert_eq!(
+        add("Twitter handle", FieldKind::Text, "@ada", &held)
+            .unwrap()
+            .key,
+        "twitter handle"
+    );
     // A row saved under the old concept still answers its own wording.
-    assert_eq!(owner_key("LinkedIn handle", &bank_of([answer("linkedin handle", "v")])), Some("linkedin handle"));
+    assert_eq!(
+        owner_key(
+            "LinkedIn handle",
+            &bank_of([answer("linkedin handle", "v")])
+        ),
+        Some("linkedin handle")
+    );
 }
 
 #[test]
@@ -177,12 +301,21 @@ fn entry_n_is_held_under_another_wording_of_entry_ones_owner() {
     assert_eq!(owner_key(SECOND, &bank_of([first.clone()])), None);
     assert_eq!(owner_key("Degree (vani section 3)", &held), None);
     // A choice answer is no owner of a text question.
-    let choice = Answer { kind: FieldKind::Select, ..second.clone() };
+    let choice = Answer {
+        kind: FieldKind::Select,
+        ..second.clone()
+    };
     assert_eq!(owner_key(SECOND, &bank_of([first, choice])), None);
     // The most used wins among several wordings held at n.
     let first = labelled("degree type", &["degree type", "degree", "highest degree"]);
-    let third = Answer { uses: 5, ..answer("highest degree vani section 2", "v") };
-    assert_eq!(owner_key(SECOND, &bank_of([first, second, third])), Some("highest degree vani section 2"));
+    let third = Answer {
+        uses: 5,
+        ..answer("highest degree vani section 2", "v")
+    };
+    assert_eq!(
+        owner_key(SECOND, &bank_of([first, second, third])),
+        Some("highest degree vani section 2")
+    );
 }
 
 #[test]
@@ -190,5 +323,8 @@ fn a_section_label_keeps_the_marker_when_the_question_is_cut() {
     assert_eq!(section_label("Job title", 1), "Job title");
     assert_eq!(section_label("Job title", 2), "Job title (vani section 2)");
     let long = section_label(&"describe the project ".repeat(20), 3);
-    assert_eq!(entry_mark(&classifier::normalize_label(&long)).unwrap().1, 3);
+    assert_eq!(
+        entry_mark(&classifier::normalize_label(&long)).unwrap().1,
+        3
+    );
 }

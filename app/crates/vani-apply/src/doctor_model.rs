@@ -2,7 +2,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::{App, Context};
-use vani_kit::doctor::{self, DoctorClient, DoctorLast, DoctorReply, DoctorReport, DoctorRunOutcome};
+use vani_kit::doctor::{
+    self, DoctorClient, DoctorLast, DoctorReply, DoctorReport, DoctorRunOutcome,
+};
 use vani_kit::retriage::{RetriageFailure, RetriageOutcome};
 use vani_kit::vani_process::CancelFlag;
 
@@ -67,7 +69,9 @@ impl DoctorModelFailure {
             return "The review could not be priced";
         }
         match &self.reply {
-            Some(DoctorReply { result: Some(_), .. }) => "The review is incomplete",
+            Some(DoctorReply {
+                result: Some(_), ..
+            }) => "The review is incomplete",
             Some(DoctorReply { sent: false, .. }) => "The review was refused; nothing was sent",
             Some(DoctorReply { sent: true, .. }) => "The review failed after a request was sent",
             None => "The review failed",
@@ -88,7 +92,8 @@ impl DoctorModelFailure {
     /// vani refused because the worst case grew past the budget (new runs since the estimate):
     /// pricing again is the way on.
     pub fn wants_new_estimate(&self) -> bool {
-        self.reply.as_ref().is_some_and(|r| !r.sent) && self.failure.message.contains("over --budget-usd")
+        self.reply.as_ref().is_some_and(|r| !r.sent)
+            && self.failure.message.contains("over --budget-usd")
     }
 }
 
@@ -175,7 +180,9 @@ impl DoctorModel {
         }
         match &self.phase {
             DoctorModelPhase::Finished(reply) => reply.result.is_none(),
-            DoctorModelPhase::Failed(failure) => failure.reply.as_ref().is_none_or(|r| r.result.is_none()),
+            DoctorModelPhase::Failed(failure) => {
+                failure.reply.as_ref().is_none_or(|r| r.result.is_none())
+            }
             _ => true,
         }
     }
@@ -184,7 +191,9 @@ impl DoctorModel {
 
     /// Read the newest report written. Spends nothing.
     pub fn load_last(&mut self, cx: &mut Context<Self>) -> Completion<()> {
-        let Some(client) = self.client.clone() else { return Completion::ready(()) };
+        let Some(client) = self.client.clone() else {
+            return Completion::ready(());
+        };
         let c = client(cx);
         let work = blocking(cx, move || c.last(None));
         run(cx, async move |this, cx| {
@@ -206,7 +215,9 @@ impl DoctorModel {
 
     /// Ask vani what a review would send and cost. Nothing is spent.
     pub fn estimate(&mut self, cx: &mut Context<Self>) {
-        let Some(client) = self.client.clone() else { return };
+        let Some(client) = self.client.clone() else {
+            return;
+        };
         if self.is_busy() {
             return;
         }
@@ -224,11 +235,13 @@ impl DoctorModel {
                         m.budget = doctor::suggested_budget(reply.worst_case_usd).unwrap_or(0.0);
                         DoctorModelPhase::Confirming(reply)
                     }
-                    RetriageOutcome::Failure(failure) => DoctorModelPhase::Failed(DoctorModelFailure {
-                        stage: DoctorModelFailureStage::Estimate,
-                        failure,
-                        reply: None,
-                    }),
+                    RetriageOutcome::Failure(failure) => {
+                        DoctorModelPhase::Failed(DoctorModelFailure {
+                            stage: DoctorModelFailureStage::Estimate,
+                            failure,
+                            reply: None,
+                        })
+                    }
                     RetriageOutcome::Cancelled => DoctorModelPhase::Idle,
                 };
                 m.set_phase(next, cx);
@@ -241,21 +254,32 @@ impl DoctorModel {
         let max = DoctorClient::MAX_BUDGET_USD;
         let worst = doctor::usd(plan.worst_case_usd);
         if plan.nothing_to_ask() {
-            return Some("Nothing to ask: no board tripped a signal and no dropped posting was sampled.".to_owned());
+            return Some(
+                "Nothing to ask: no board tripped a signal and no dropped posting was sampled."
+                    .to_owned(),
+            );
         }
         if doctor::suggested_budget(plan.worst_case_usd).is_none() {
-            return Some(format!("The worst case, {worst}, is over the ${max:.0} a review may spend."));
+            return Some(format!(
+                "The worst case, {worst}, is over the ${max:.0} a review may spend."
+            ));
         }
         if !doctor::covers(self.budget, plan.worst_case_usd) {
-            return Some(format!("The budget must cover the worst case, {worst}, and be at most ${max:.0}."));
+            return Some(format!(
+                "The budget must cover the worst case, {worst}, and be at most ${max:.0}."
+            ));
         }
         None
     }
 
     /// The owner confirmed: ask the model. This is what spends.
     pub fn confirm(&mut self, cx: &mut Context<Self>) {
-        let Some(client) = self.client.clone() else { return };
-        let Some(plan) = self.confirming() else { return };
+        let Some(client) = self.client.clone() else {
+            return;
+        };
+        let Some(plan) = self.confirming() else {
+            return;
+        };
         if self.run_blocker(plan).is_some() {
             return;
         }
@@ -281,7 +305,14 @@ impl DoctorModel {
                         // A review that failed without saying so may still have written a report.
                         let look = !kept && reply.as_ref().is_none_or(|r| r.sent);
                         let stage = DoctorModelFailureStage::Run;
-                        m.set_phase(DoctorModelPhase::Failed(DoctorModelFailure { stage, failure, reply }), cx);
+                        m.set_phase(
+                            DoctorModelPhase::Failed(DoctorModelFailure {
+                                stage,
+                                failure,
+                                reply,
+                            }),
+                            cx,
+                        );
                         look.then(|| m.load_last(cx))
                     }
                     DoctorRunOutcome::Cancelled => {
@@ -299,8 +330,18 @@ impl DoctorModel {
 
     /// Remembers the report of a review as the newest; false when it has none.
     fn keep_as_last(&mut self, reply: Option<&DoctorReply>) -> bool {
-        let Some(DoctorReply { result: Some(result), report, .. }) = reply else { return false };
-        self.last = Some(DoctorLast { report: report.clone(), result: Some(result.clone()) });
+        let Some(DoctorReply {
+            result: Some(result),
+            report,
+            ..
+        }) = reply
+        else {
+            return false;
+        };
+        self.last = Some(DoctorLast {
+            report: report.clone(),
+            result: Some(result.clone()),
+        });
         self.last_error = None;
         true
     }

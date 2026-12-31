@@ -9,7 +9,9 @@ use vani_kit::bank_store::BankStore;
 use vani_kit::demo_mode;
 use vani_kit::distribution_channel::DistributionChannel;
 use vani_kit::notifier_lock::NotifierLock;
-use vani_kit::run_notice::{DefaultsAnnouncedRuns, NoticePoster, RunAnnouncer, RunNotice, handoff_grace};
+use vani_kit::run_notice::{
+    DefaultsAnnouncedRuns, NoticePoster, RunAnnouncer, RunNotice, handoff_grace,
+};
 
 use crate::AppModels;
 use crate::app_model::{AppModel, AppModelOptions};
@@ -32,8 +34,14 @@ impl AppModels {
         announcer: Option<RunAnnouncer>,
         cx: &mut App,
     ) -> Self {
-        let feedback = app.feedback.clone().unwrap_or_else(|| cx.new(|_| FeedbackCoordinator::new()));
-        let options = AppModelOptions { feedback: Some(feedback.clone()), ..app };
+        let feedback = app
+            .feedback
+            .clone()
+            .unwrap_or_else(|| cx.new(|_| FeedbackCoordinator::new()));
+        let options = AppModelOptions {
+            feedback: Some(feedback.clone()),
+            ..app
+        };
         let app = cx.new(|cx| match store {
             Some(store) => AppModel::with_store(Some(store), options, cx),
             None => AppModel::new(options, cx),
@@ -84,10 +92,23 @@ impl AppModels {
             let app = app.clone();
             Rc::new(move |cx: &App| Some(app.read(cx).manual_run_launcher()))
         };
-        let options = PipelineModelOptions { launcher, announcer, feedback: Some(feedback.clone()) };
-        let pipeline = cx.new(|_| PipelineModel::new(client!(pipeline_client), preferences, options));
+        let options = PipelineModelOptions {
+            launcher,
+            announcer,
+            feedback: Some(feedback.clone()),
+        };
+        let pipeline =
+            cx.new(|_| PipelineModel::new(client!(pipeline_client), preferences, options));
         let doctor = cx.new(|_| DoctorModel::new(Some(client!(doctor_client))));
-        let models = Self { app, jobs, audit, pipeline, doctor, exclusions, feedback };
+        let models = Self {
+            app,
+            jobs,
+            audit,
+            pipeline,
+            doctor,
+            exclusions,
+            feedback,
+        };
         cx.set_global(models.clone());
         models
     }
@@ -115,7 +136,9 @@ pub(crate) fn announcer(cx: &mut App) -> Option<RunAnnouncer> {
     vani_kit::run_notice::request_permission();
     let poster = SystemNotificationPoster::new(cx);
     // A launch by the daemon to announce a run also announces the run that just finished.
-    let arguments: Vec<String> = std::env::args_os().map(|a| a.to_string_lossy().into_owned()).collect();
+    let arguments: Vec<String> = std::env::args_os()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
     let preferences = vani_kit::preferences::Preferences::in_store(&folder);
     Some(RunAnnouncer::new(
         Arc::new(DefaultsAnnouncedRuns::in_preferences(preferences)),
@@ -163,7 +186,9 @@ fn body_text(body: &str) -> String {
     if cfg!(any(target_os = "macos", windows)) {
         return body.to_owned();
     }
-    body.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+    body.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
 }
 
 impl NoticePoster for SystemNotificationPoster {

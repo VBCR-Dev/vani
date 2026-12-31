@@ -10,9 +10,9 @@ use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, FontStyle, FontWeight, HighlightStyle, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, Rgba, Role, SharedString, StatefulInteractiveElement as _, Styled as _, StyledText, div, px,
-    relative,
+    AnyElement, App, FontStyle, FontWeight, HighlightStyle, Hsla, InteractiveElement as _,
+    IntoElement, ParentElement as _, Rgba, Role, SharedString, StatefulInteractiveElement as _,
+    Styled as _, StyledText, div, px, relative,
 };
 
 /// What is read of a page; the rest is left out and said so. rkb's longest page is well under a tenth of it.
@@ -123,12 +123,20 @@ impl ResumePage {
         let head = read.find("<body").map_or(read, |ix| &read[..ix]);
         let mut parser = Parser::new();
         parser.read(content(read));
-        Self { style: PageStyle::read(head), truncated: truncated || parser.full, blocks: parser.blocks }
+        Self {
+            style: PageStyle::read(head),
+            truncated: truncated || parser.full,
+            blocks: parser.blocks,
+        }
     }
 
     /// The page as plain text, a line for each block.
     pub fn text(&self) -> String {
-        self.blocks.iter().map(Block::text).collect::<Vec<_>>().join("\n")
+        self.blocks
+            .iter()
+            .map(Block::text)
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 }
 
@@ -139,11 +147,15 @@ fn content(html: &str) -> &str {
         Some(at + html[at..].find('>')? + 1)
     };
     if let Some(start) = after("<main") {
-        let end = html[start..].find("</main>").map_or(html.len(), |ix| start + ix);
+        let end = html[start..]
+            .find("</main>")
+            .map_or(html.len(), |ix| start + ix);
         return &html[start..end];
     }
     if let Some(start) = after("<body") {
-        let end = html[start..].rfind("</body>").map_or(html.len(), |ix| start + ix);
+        let end = html[start..]
+            .rfind("</body>")
+            .map_or(html.len(), |ix| start + ix);
         return &html[start..end];
     }
     html
@@ -158,12 +170,18 @@ impl Block {
         match self {
             // Real capitals, as the page's text layer has them.
             Self::Name(r) | Self::SectionTitle(r) => plain(r).to_uppercase(),
-            Self::Headline(r) | Self::SectionLead(r) | Self::Sub(r) | Self::Lead(r) | Self::Paragraph(r) => plain(r),
+            Self::Headline(r)
+            | Self::SectionLead(r)
+            | Self::Sub(r)
+            | Self::Lead(r)
+            | Self::Paragraph(r) => plain(r),
             Self::Bullet { runs, .. } | Self::Line { runs, .. } => plain(runs),
             Self::Contact(cells) => cells.iter().map(plain).collect::<Vec<_>>().join(" | "),
-            Self::Entry { title, end, .. } => {
-                [plain(title), plain(end)].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" | ")
-            }
+            Self::Entry { title, end, .. } => [plain(title), plain(end)]
+                .into_iter()
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join(" | "),
         }
     }
 }
@@ -177,9 +195,18 @@ impl PageStyle {
             // The last one wins, as in CSS: the fitted values come after the defaults.
             for (at, _) in head.match_indices(name) {
                 let rest = head[at + name.len()..].trim_start();
-                let Some(rest) = rest.strip_prefix(':') else { continue };
+                let Some(rest) = rest.strip_prefix(':') else {
+                    continue;
+                };
                 let Some(end) = rest.find(';') else { continue };
-                let Ok(v) = rest[..end].trim().trim_end_matches(unit).trim().parse::<f32>() else { continue };
+                let Ok(v) = rest[..end]
+                    .trim()
+                    .trim_end_matches(unit)
+                    .trim()
+                    .parse::<f32>()
+                else {
+                    continue;
+                };
                 if range.contains(&v) {
                     *value = v;
                 }
@@ -269,7 +296,9 @@ fn read_tag(raw: &str) -> Option<(bool, &str, Option<&str>)> {
         Some(rest) => (true, rest),
         None => (false, inner),
     };
-    let end = inner.find(|c: char| !c.is_ascii_alphanumeric()).unwrap_or(inner.len());
+    let end = inner
+        .find(|c: char| !c.is_ascii_alphanumeric())
+        .unwrap_or(inner.len());
     let (name, mut rest) = inner.split_at(end);
     if name.is_empty() || name.contains(|c: char| c.is_ascii_uppercase()) {
         return None;
@@ -300,9 +329,17 @@ fn unescape(text: &str) -> String {
     while let Some(at) = rest.find('&') {
         out.push_str(&rest[..at]);
         rest = &rest[at..];
-        let known = [("&amp;", '&'), ("&lt;", '<'), ("&gt;", '>'), ("&#34;", '"'), ("&#39;", '\'')];
-        let (len, c) =
-            known.iter().find(|(e, _)| rest.starts_with(e)).map_or((1, '&'), |(entity, c)| (entity.len(), *c));
+        let known = [
+            ("&amp;", '&'),
+            ("&lt;", '<'),
+            ("&gt;", '>'),
+            ("&#34;", '"'),
+            ("&#39;", '\''),
+        ];
+        let (len, c) = known
+            .iter()
+            .find(|(e, _)| rest.starts_with(e))
+            .map_or((1, '&'), |(entity, c)| (entity.len(), *c));
         out.push(c);
         rest = &rest[len..];
     }
@@ -336,8 +373,14 @@ impl Parser {
             rest = &rest[at..];
             // A page is read a tag at a time, so a `<` with no end cannot make each step look at all that follows.
             // rkb escapes every `<` it is given, so a second one ends the search too.
-            let end = rest.bytes().take(MAX_TAG).skip(1).position(|b| matches!(b, b'<' | b'>'));
-            let end = end.map(|ix| ix + 2).filter(|end| rest.as_bytes()[end - 1] == b'>');
+            let end = rest
+                .bytes()
+                .take(MAX_TAG)
+                .skip(1)
+                .position(|b| matches!(b, b'<' | b'>'));
+            let end = end
+                .map(|ix| ix + 2)
+                .filter(|end| rest.as_bytes()[end - 1] == b'>');
             let raw = &rest[..end.unwrap_or(1)];
             if !self.tag(raw) {
                 self.say(raw);
@@ -353,7 +396,9 @@ impl Parser {
 
     /// Whether `raw` was a tag this page may have here. When not, it is text.
     fn tag(&mut self, raw: &str) -> bool {
-        let Some((closing, name, class)) = read_tag(raw) else { return false };
+        let Some((closing, name, class)) = read_tag(raw) else {
+            return false;
+        };
         if closing {
             if self.open.last().is_none_or(|open| open.name != name) {
                 return false;
@@ -375,14 +420,19 @@ impl Parser {
         };
         let block = |leaf| (Tag::Leaf, Some(leaf), RunStyle::default());
         let holds = |tag| (tag, None, RunStyle::default());
-        let bold = RunStyle { bold: true, ..RunStyle::default() };
+        let bold = RunStyle {
+            bold: true,
+            ..RunStyle::default()
+        };
         let (name, (tag, leaf, style)) = match (name, class) {
             ("b", None) => ("b", inline(|s| s.bold = true)),
             ("i", None) => ("i", inline(|s| s.italic = true)),
             // Where it goes is not kept: a link on the page is its visible text.
             ("a", None) => ("a", inline(|_| {})),
             ("span", Some("unverified")) => ("span", inline(|s| s.unverified = true)),
-            ("span", Some("ttl")) if self.leaf == Some(Leaf::EntryTitle) => ("span", inline(|s| s.bold = true)),
+            ("span", Some("ttl")) if self.leaf == Some(Leaf::EntryTitle) => {
+                ("span", inline(|s| s.bold = true))
+            }
             ("span", Some("lbl")) if matches!(self.leaf, Some(Leaf::Line { .. })) => (
                 "span",
                 inline(|s| {
@@ -392,10 +442,15 @@ impl Parser {
             ),
             ("span", None) if in_text => ("span", inline(|_| {})),
             ("span", None) if parent == Some(Tag::ContactBox) => ("span", block(Leaf::Cell)),
-            ("span", Some("t")) if parent == Some(Tag::EntryHead) => ("span", block(Leaf::EntryTitle)),
-            ("span", Some(class @ ("d" | "d stack"))) if parent == Some(Tag::EntryHead) => {
-                ("span", block(Leaf::EntryEnd { stack: class == "d stack" }))
+            ("span", Some("t")) if parent == Some(Tag::EntryHead) => {
+                ("span", block(Leaf::EntryTitle))
             }
+            ("span", Some(class @ ("d" | "d stack"))) if parent == Some(Tag::EntryHead) => (
+                "span",
+                block(Leaf::EntryEnd {
+                    stack: class == "d stack",
+                }),
+            ),
             // Everything below starts a block, which text cannot hold.
             _ if in_text => return false,
             ("h1", None) => ("h1", (Tag::Leaf, Some(Leaf::Name), bold)),
@@ -465,13 +520,20 @@ impl Parser {
         for c in text.chars() {
             // As HTML lays it out: any run of white space is one space, and none starts a block. A control character
             // draws nothing a reader could see, so it is one too.
-            let c = if c.is_ascii_whitespace() || c.is_control() { ' ' } else { c };
+            let c = if c.is_ascii_whitespace() || c.is_control() {
+                ' '
+            } else {
+                c
+            };
             if c == ' ' && self.runs.last().is_none_or(|run| run.text.ends_with(' ')) {
                 continue;
             }
             match self.runs.last_mut() {
                 Some(run) if run.style == self.style => run.text.push(c),
-                _ => self.runs.push(Run { text: c.into(), style: self.style }),
+                _ => self.runs.push(Run {
+                    text: c.into(),
+                    style: self.style,
+                }),
             }
         }
     }
@@ -515,7 +577,10 @@ impl Parser {
             Leaf::SectionLead => Block::SectionLead(runs),
             Leaf::Sub => Block::Sub(runs),
             Leaf::Lead => Block::Lead(runs),
-            Leaf::Bullet => Block::Bullet { runs, first: std::mem::take(&mut self.first_bullet) },
+            Leaf::Bullet => Block::Bullet {
+                runs,
+                first: std::mem::take(&mut self.first_bullet),
+            },
             Leaf::Line { labeled } => Block::Line { runs, labeled },
             Leaf::Paragraph => Block::Paragraph(runs),
         };
@@ -526,9 +591,24 @@ impl Parser {
 // MARK: - Drawing
 
 // Paper: black on white in the light theme and in the dark one.
-const PAPER: Rgba = Rgba { r: 1., g: 1., b: 1., a: 1. };
-const INK: Rgba = Rgba { r: 0., g: 0., b: 0., a: 1. };
-const UNVERIFIED: Rgba = Rgba { r: 1., g: 0.945, b: 0.722, a: 1. };
+const PAPER: Rgba = Rgba {
+    r: 1.,
+    g: 1.,
+    b: 1.,
+    a: 1.,
+};
+const INK: Rgba = Rgba {
+    r: 0.,
+    g: 0.,
+    b: 0.,
+    a: 1.,
+};
+const UNVERIFIED: Rgba = Rgba {
+    r: 1.,
+    g: 0.945,
+    b: 0.722,
+    a: 1.,
+};
 
 /// The page's typeface: the first of the template's list this system has, else a serif most systems have.
 pub fn typeface(cx: &App) -> SharedString {
@@ -544,7 +624,11 @@ pub fn typeface(cx: &App) -> SharedString {
         "DejaVu Serif",
     ];
     let names = cx.text_system().all_font_names();
-    LIST.iter().copied().find(|name| names.iter().any(|n| n == name)).unwrap_or("Times New Roman").into()
+    LIST.iter()
+        .copied()
+        .find(|name| names.iter().any(|n| n == name))
+        .unwrap_or("Times New Roman")
+        .into()
 }
 
 struct Sheet {
@@ -563,7 +647,9 @@ impl Sheet {
 
     /// Text in this many times the page's font size.
     fn text(&self, runs: &Runs, scale: f32, upper: bool) -> gpui_kit::Div {
-        div().text_size(self.pt(self.style.font_size * scale)).child(styled(runs, upper))
+        div()
+            .text_size(self.pt(self.style.font_size * scale))
+            .child(styled(runs, upper))
     }
 }
 
@@ -572,8 +658,17 @@ fn styled(runs: &Runs, upper: bool) -> StyledText {
     let mut styles = Vec::new();
     for run in runs {
         let from = text.len();
-        text.push_str(&if upper { run.text.to_uppercase() } else { run.text.clone() });
-        let RunStyle { bold, italic, unverified, .. } = run.style;
+        text.push_str(&if upper {
+            run.text.to_uppercase()
+        } else {
+            run.text.clone()
+        });
+        let RunStyle {
+            bold,
+            italic,
+            unverified,
+            ..
+        } = run.style;
         let style = HighlightStyle {
             font_weight: bold.then_some(FontWeight::BOLD),
             font_style: italic.then_some(FontStyle::Italic),
@@ -589,7 +684,10 @@ fn styled(runs: &Runs, upper: bool) -> StyledText {
 
 /// The page as it is drawn on screen, `zoom` times its printed size.
 pub fn draw(page: &ResumePage, typeface: SharedString, zoom: f32) -> impl IntoElement + use<> {
-    let sheet = Sheet { style: page.style, zoom };
+    let sheet = Sheet {
+        style: page.style,
+        zoom,
+    };
     let [top, right, bottom, left] = page.style.margins;
     let ink = Hsla::from(INK);
     v_flex()
@@ -606,7 +704,12 @@ pub fn draw(page: &ResumePage, typeface: SharedString, zoom: f32) -> impl IntoEl
         .font_weight(FontWeight::NORMAL)
         .line_height(relative(page.style.line_height))
         .shadow_md()
-        .children(page.blocks.iter().enumerate().map(|(ix, block)| sheet.block(ix, block)))
+        .children(
+            page.blocks
+                .iter()
+                .enumerate()
+                .map(|(ix, block)| sheet.block(ix, block)),
+        )
 }
 
 impl Sheet {
@@ -626,10 +729,16 @@ impl Sheet {
             .w_full()
             .min_w_0()
             .when(matches!(block, Block::Name(_)), |this| this.aria_level(1))
-            .when(matches!(block, Block::SectionTitle(_)), |this| this.aria_level(2));
+            .when(matches!(block, Block::SectionTitle(_)), |this| {
+                this.aria_level(2)
+            });
         match block {
             Block::Name(runs) => row
-                .child(self.text(runs, 2.1, true).text_center().line_height(relative(1.05)))
+                .child(
+                    self.text(runs, 2.1, true)
+                        .text_center()
+                        .line_height(relative(1.05)),
+                )
                 // 14 cm wide.
                 .child(
                     div()
@@ -641,19 +750,25 @@ impl Sheet {
                         .h(self.pt(1.).max(px(1.)))
                         .bg(INK),
                 ),
-            Block::Headline(runs) => row.mb(self.pt(2.)).child(self.text(runs, 1., false).text_center()),
+            Block::Headline(runs) => row
+                .mb(self.pt(2.))
+                .child(self.text(runs, 1., false).text_center()),
             Block::Contact(cells) => row.mb(self.pt(2.)).children(cells.chunks(3).map(|cells| {
-                h_flex().w_full().items_start().gap(self.pt(8.)).children((0..3).map(|column| {
-                    let cell = cells.get(column).map(|runs| self.text(runs, 0.92, false));
-                    div()
-                        .min_w_0()
-                        .map(|this| match column {
-                            0 => this.flex_1(),
-                            1 => this.text_center(),
-                            _ => this.flex_1().text_right(),
-                        })
-                        .children(cell)
-                }))
+                h_flex()
+                    .w_full()
+                    .items_start()
+                    .gap(self.pt(8.))
+                    .children((0..3).map(|column| {
+                        let cell = cells.get(column).map(|runs| self.text(runs, 0.92, false));
+                        div()
+                            .min_w_0()
+                            .map(|this| match column {
+                                0 => this.flex_1(),
+                                1 => this.text_center(),
+                                _ => this.flex_1().text_right(),
+                            })
+                            .children(cell)
+                    }))
             })),
             Block::SectionTitle(runs) => row
                 .mt(self.pt(style.section_gap))
@@ -662,7 +777,10 @@ impl Sheet {
                 .border_b(self.pt(0.6).max(px(1.)))
                 .border_color(INK)
                 .child(self.text(runs, 0.95, true)),
-            Block::SectionLead(runs) => row.italic().mb(self.pt(1.)).child(self.text(runs, 1., false)),
+            Block::SectionLead(runs) => row
+                .italic()
+                .mb(self.pt(1.))
+                .child(self.text(runs, 1., false)),
             Block::Entry { title, end, stack } => {
                 // A long stack wraps at its own end of the line rather than run off the paper.
                 let end = self
@@ -670,7 +788,13 @@ impl Sheet {
                     .max_w(relative(0.55))
                     .flex_shrink_0()
                     .text_right()
-                    .map(|this| if *stack { this.italic() } else { this.font_weight(FontWeight::BOLD) });
+                    .map(|this| {
+                        if *stack {
+                            this.italic()
+                        } else {
+                            this.font_weight(FontWeight::BOLD)
+                        }
+                    });
                 row.mt(self.pt(style.entry_gap)).child(
                     h_flex()
                         .w_full()
@@ -688,11 +812,18 @@ impl Sheet {
                 .flex()
                 .items_start()
                 .child(
-                    self.text(&vec![Run { text: "•".into(), style: RunStyle::default() }], 1., false)
-                        .flex_shrink_0()
-                        .w(self.inches(0.32))
-                        .pr(self.pt(5.))
-                        .text_right(),
+                    self.text(
+                        &vec![Run {
+                            text: "•".into(),
+                            style: RunStyle::default(),
+                        }],
+                        1.,
+                        false,
+                    )
+                    .flex_shrink_0()
+                    .w(self.inches(0.32))
+                    .pr(self.pt(5.))
+                    .text_right(),
                 )
                 .child(self.text(runs, 1., false).flex_1().min_w_0()),
             Block::Line { runs, labeled } => {
@@ -705,7 +836,11 @@ impl Sheet {
                     }
                     row.flex()
                         .items_start()
-                        .child(self.text(&label, 1., false).flex_shrink_0().w(relative(0.2)))
+                        .child(
+                            self.text(&label, 1., false)
+                                .flex_shrink_0()
+                                .w(relative(0.2)),
+                        )
                         .child(self.text(&rest, 1., false).flex_1().min_w_0())
                 } else {
                     row.child(self.text(runs, 1., false))

@@ -31,8 +31,12 @@ pub enum AuditVerdict {
 }
 
 impl AuditVerdict {
-    pub const ALL_CASES: [AuditVerdict; 4] =
-        [AuditVerdict::Yes, AuditVerdict::Maybe, AuditVerdict::No, AuditVerdict::Skip];
+    pub const ALL_CASES: [AuditVerdict; 4] = [
+        AuditVerdict::Yes,
+        AuditVerdict::Maybe,
+        AuditVerdict::No,
+        AuditVerdict::Skip,
+    ];
 
     pub fn raw_value(self) -> &'static str {
         match self {
@@ -67,7 +71,9 @@ impl AuditVerdict {
     }
 
     pub fn from_shortcut(shortcut: char) -> Option<AuditVerdict> {
-        Self::ALL_CASES.into_iter().find(|v| shortcut.to_lowercase().eq([v.shortcut()]))
+        Self::ALL_CASES
+            .into_iter()
+            .find(|v| shortcut.to_lowercase().eq([v.shortcut()]))
     }
 }
 
@@ -83,8 +89,13 @@ pub enum AuditReason {
 }
 
 impl AuditReason {
-    pub const ALL_CASES: [AuditReason; 5] =
-        [AuditReason::Level, AuditReason::Domain, AuditReason::Location, AuditReason::EmployerType, AuditReason::Other];
+    pub const ALL_CASES: [AuditReason; 5] = [
+        AuditReason::Level,
+        AuditReason::Domain,
+        AuditReason::Location,
+        AuditReason::EmployerType,
+        AuditReason::Other,
+    ];
 
     pub fn raw_value(self) -> &'static str {
         match self {
@@ -145,7 +156,11 @@ impl AuditPick {
 impl<'de> Deserialize<'de> for AuditPick {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         read_object(deserializer, |f| {
-            Ok(AuditPick { key: f.required("key")?, stratum: f.required("stratum")?, p_select: f.required("p_select")? })
+            Ok(AuditPick {
+                key: f.required("key")?,
+                stratum: f.required("stratum")?,
+                p_select: f.required("p_select")?,
+            })
         })
     }
 }
@@ -237,14 +252,21 @@ impl AuditCard {
     /// vani that predates the row).
     pub fn new(job: &Job) -> AuditCard {
         let row = job.row.as_ref();
-        let location = row.and_then(|r| r.location.clone()).or_else(|| job.location.clone());
-        let description = job.description.as_deref().map(str::trim).filter(|d| !d.is_empty());
+        let location = row
+            .and_then(|r| r.location.clone())
+            .or_else(|| job.location.clone());
+        let description = job
+            .description
+            .as_deref()
+            .map(str::trim)
+            .filter(|d| !d.is_empty());
         AuditCard {
             key: job.key.clone(),
             title: row.map_or(&job.title, |r| &r.title).clone(),
             company: row.map_or(&job.company, |r| &r.company).clone(),
             location: location.filter(|l| !l.trim().is_empty()),
-            description: description.map(|d| d.graphemes(true).take(Self::MAX_DESCRIPTION).collect()),
+            description: description
+                .map(|d| d.graphemes(true).take(Self::MAX_DESCRIPTION).collect()),
         }
     }
 }
@@ -261,8 +283,15 @@ impl AuditSession {
     /// A duplicate key in the draw is shown once: an answer is one label per posting.
     pub fn new(picks: Vec<AuditPick>) -> AuditSession {
         let mut seen = HashSet::new();
-        let picks = picks.into_iter().filter(|p| seen.insert(p.key.clone())).collect();
-        AuditSession { picks, index: 0, answers: Vec::new() }
+        let picks = picks
+            .into_iter()
+            .filter(|p| seen.insert(p.key.clone()))
+            .collect();
+        AuditSession {
+            picks,
+            index: 0,
+            answers: Vec::new(),
+        }
     }
 
     pub fn picks(&self) -> &[AuditPick] {
@@ -292,20 +321,33 @@ impl AuditSession {
 
     /// "3 of 15", counting the card on screen.
     pub fn position(&self) -> String {
-        format!("{} of {}", if self.is_done() { self.picks.len() } else { self.index + 1 }, self.picks.len())
+        format!(
+            "{} of {}",
+            if self.is_done() {
+                self.picks.len()
+            } else {
+                self.index + 1
+            },
+            self.picks.len()
+        )
     }
 
     /// Records the verdict for the card on screen and moves to the next. Call it
     /// only once `vani audit answer` succeeded, so a failed write never advances.
     /// Does nothing when the draw is finished.
     pub fn record(&mut self, verdict: AuditVerdict) {
-        let Some(key) = self.current().map(|p| p.key.clone()) else { return };
+        let Some(key) = self.current().map(|p| p.key.clone()) else {
+            return;
+        };
         self.answers.push((key, verdict));
         self.index += 1;
     }
 
     pub fn count(&self, v: AuditVerdict) -> usize {
-        self.answers.iter().filter(|(_, verdict)| *verdict == v).count()
+        self.answers
+            .iter()
+            .filter(|(_, verdict)| *verdict == v)
+            .count()
     }
 }
 
@@ -350,9 +392,16 @@ impl AuditClient {
     /// This week's draw, with the model's readings left out of it (`--blind`)
     /// and the given overlay picks; with none given, vani's defaults.
     pub fn draw(&self, overlays: &AuditOverlays) -> anyhow::Result<AuditDraw> {
-        let draw: AuditDraw = self.call(&Self::draw_arguments(overlays)?, Self::draw_timeout(self.jobs.timeout))?;
+        let draw: AuditDraw = self.call(
+            &Self::draw_arguments(overlays)?,
+            Self::draw_timeout(self.jobs.timeout),
+        )?;
         if draw.picks.len() > Self::MAX_PICKS {
-            let message = format!("vani audit drew {} postings; this app shows at most {}", draw.picks.len(), Self::MAX_PICKS);
+            let message = format!(
+                "vani audit drew {} postings; this app shows at most {}",
+                draw.picks.len(),
+                Self::MAX_PICKS
+            );
             return Err(BankError::new(message, None).into());
         }
         for pick in &draw.picks {
@@ -368,15 +417,31 @@ impl AuditClient {
 
     /// Writes the verdict as a would_apply label carrying the pick's stratum and
     /// p_select, with what kept a maybe or a no from a yes when given.
-    pub fn answer(&self, pick: &AuditPick, verdict: AuditVerdict, reason: Option<AuditReason>) -> anyhow::Result<AuditAnswered> {
-        self.call(&Self::answer_arguments(pick, verdict, reason)?, self.jobs.timeout)
+    pub fn answer(
+        &self,
+        pick: &AuditPick,
+        verdict: AuditVerdict,
+        reason: Option<AuditReason>,
+    ) -> anyhow::Result<AuditAnswered> {
+        self.call(
+            &Self::answer_arguments(pick, verdict, reason)?,
+            self.jobs.timeout,
+        )
     }
 
     /// One-tap "Would you apply?" on a posting the owner is looking at: vani takes the stratum
     /// and p_select from the posting's newest sampled impression, else records the label as manual.
     /// A maybe or a no may carry what kept it from a yes, as in the Audit tab.
-    pub fn answer_shown(&self, key: &str, verdict: AuditVerdict, reason: Option<AuditReason>) -> anyhow::Result<AuditAnswered> {
-        self.call(&Self::shown_answer_arguments(key, verdict, reason)?, self.jobs.timeout)
+    pub fn answer_shown(
+        &self,
+        key: &str,
+        verdict: AuditVerdict,
+        reason: Option<AuditReason>,
+    ) -> anyhow::Result<AuditAnswered> {
+        self.call(
+            &Self::shown_answer_arguments(key, verdict, reason)?,
+            self.jobs.timeout,
+        )
     }
 
     /// vani refuses a second answer for a key with this phrase in its error.
@@ -393,7 +458,9 @@ impl AuditClient {
         if !Self::usable(key, Self::MAX_KEY_BYTES) {
             return Err(BankError::new("this posting has no usable key", None));
         }
-        let mut args = ["audit", "answer", "--json", "--shown"].map(String::from).to_vec();
+        let mut args = ["audit", "answer", "--json", "--shown"]
+            .map(String::from)
+            .to_vec();
         args.push(format!("--key={key}"));
         args.push(format!("--verdict={}", verdict.raw_value()));
         args.extend(Self::reason_argument(verdict, reason)?);
@@ -408,7 +475,10 @@ impl AuditClient {
         let engineering = o.engineering.unwrap_or(Self::DEFAULT_ENGINEERING);
         let within = |what: &str, n: i64, max: i64| match (0..=max).contains(&n) {
             true => Ok(()),
-            false => Err(BankError::new(format!("the {what} picks must be within 0 to {max}, got {n}"), None)),
+            false => Err(BankError::new(
+                format!("the {what} picks must be within 0 to {max}, got {n}"),
+                None,
+            )),
         };
         within("disagreement", disagree, Self::MAX_DISAGREE)?;
         within("yes-neighbour", neighbours, Self::MAX_NEIGHBOURS)?;
@@ -421,7 +491,9 @@ impl AuditClient {
             return Err(BankError::new(message, None));
         }
         within("engineering", engineering, Self::MAX_ENGINEERING)?;
-        let mut args = ["audit", "--json", "--blind", "--soft-overlays"].map(String::from).to_vec();
+        let mut args = ["audit", "--json", "--blind", "--soft-overlays"]
+            .map(String::from)
+            .to_vec();
         args.extend(o.disagree.map(|n| format!("--disagree={n}")));
         args.extend(o.neighbours.map(|n| format!("--yes-neighbours={n}")));
         args.extend(o.engineering.map(|n| format!("--engineering={n}")));
@@ -440,10 +512,16 @@ impl AuditClient {
         }
         let shown = || pick.key.graphemes(true).take(60).collect::<String>();
         if !Self::usable(&pick.stratum, 128) {
-            return Err(BankError::new(format!("the audit pick {} has no usable stratum", shown()), None));
+            return Err(BankError::new(
+                format!("the audit pick {} has no usable stratum", shown()),
+                None,
+            ));
         }
         if !(pick.p_select > 0.0 && pick.p_select <= 1.0) {
-            let message = format!("the audit pick {} has an inclusion probability outside (0, 1]", shown());
+            let message = format!(
+                "the audit pick {} has an inclusion probability outside (0, 1]",
+                shown()
+            );
             return Err(BankError::new(message, None));
         }
         let mut args = ["audit", "answer", "--json"].map(String::from).to_vec();
@@ -465,15 +543,25 @@ impl AuditClient {
         !text.is_empty() && text.len() <= max_bytes && !text.contains('\0')
     }
 
-    fn reason_argument(verdict: AuditVerdict, reason: Option<AuditReason>) -> Result<Option<String>, BankError> {
+    fn reason_argument(
+        verdict: AuditVerdict,
+        reason: Option<AuditReason>,
+    ) -> Result<Option<String>, BankError> {
         if reason.is_some() && !AuditReason::allowed(verdict) {
-            let message = format!("a reason goes with a maybe or a no, not with {}", verdict.title());
+            let message = format!(
+                "a reason goes with a maybe or a no, not with {}",
+                verdict.title()
+            );
             return Err(BankError::new(message, None));
         }
         Ok(reason.map(|r| format!("--reason={}", r.raw_value())))
     }
 
-    fn call<T: DeserializeOwned + 'static>(&self, args: &[String], timeout: Duration) -> anyhow::Result<T> {
+    fn call<T: DeserializeOwned + 'static>(
+        &self,
+        args: &[String],
+        timeout: Duration,
+    ) -> anyhow::Result<T> {
         vani_process::call(
             &self.jobs.vani_binary,
             args,

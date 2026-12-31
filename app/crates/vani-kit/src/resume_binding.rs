@@ -52,7 +52,9 @@ impl ResumeBoundCenter {
     }
 
     fn observers(&self) -> MutexGuard<'_, ResumeBoundObservers> {
-        self.observers.lock().unwrap_or_else(PoisonError::into_inner)
+        self.observers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     pub fn add_observer(&self, observer: ResumeBoundObserver) -> ResumeBoundToken {
@@ -69,7 +71,12 @@ impl ResumeBoundCenter {
 
     /// Calls every observer, with no lock held: one may add or remove observers.
     pub(crate) fn post(&self, keys: &[String]) {
-        let list: Vec<ResumeBoundObserver> = self.observers().list.iter().map(|(_, o)| o.clone()).collect();
+        let list: Vec<ResumeBoundObserver> = self
+            .observers()
+            .list
+            .iter()
+            .map(|(_, o)| o.clone())
+            .collect();
         for observer in list {
             observer(keys);
         }
@@ -114,14 +121,24 @@ pub fn bind(
 ) -> Result<ResumeBindingOutcome, ResumeStoreFailure> {
     let keys = distinct(keys);
     if keys.is_empty() {
-        return Err(ResumeStoreFailure::new("bad_request", "there is no page key to save the resume under"));
+        return Err(ResumeStoreFailure::new(
+            "bad_request",
+            "there is no page key to save the resume under",
+        ));
     }
     let mut bound = Vec::new();
     let mut failures = Vec::new();
     for key in keys {
         match resumes.put(key, name, data) {
-            Ok(entry) => bound.push(ResumeBindingBound { key: key.clone(), entry }),
-            Err(f) => failures.push(ResumeBindingKeyFailure { key: key.clone(), code: f.code, message: f.message }),
+            Ok(entry) => bound.push(ResumeBindingBound {
+                key: key.clone(),
+                entry,
+            }),
+            Err(f) => failures.push(ResumeBindingKeyFailure {
+                key: key.clone(),
+                code: f.code,
+                message: f.message,
+            }),
         }
     }
     if bound.is_empty() {
@@ -154,7 +171,9 @@ pub fn targets(url: Option<&str>, apply_url: Option<&str>) -> ResumeBindingTarge
     let mut skipped = Vec::new();
     let mut present = 0;
     for (label, raw) in [("posting page", url), ("application page", apply_url)] {
-        let Some(raw) = raw.map(str::trim).filter(|raw| !raw.is_empty()) else { continue };
+        let Some(raw) = raw.map(str::trim).filter(|raw| !raw.is_empty()) else {
+            continue;
+        };
         present += 1;
         match resume_page_key::posting_key(raw) {
             Some(key) if keys.contains(&key) => {}
@@ -165,7 +184,11 @@ pub fn targets(url: Option<&str>, apply_url: Option<&str>) -> ResumeBindingTarge
         }
     }
     let same_key = present == 2 && skipped.is_empty() && keys.len() == 1;
-    ResumeBindingTargets { keys, skipped, same_key }
+    ResumeBindingTargets {
+        keys,
+        skipped,
+        same_key,
+    }
 }
 
 // A version's PDF
@@ -177,19 +200,27 @@ pub fn load_pdf(path: &str, sha256: &str) -> Result<Vec<u8>, ResumeStoreFailure>
     let cap = ResumeStore::MAX_BYTES / 1024;
     let file = Path::new(path);
     if !file.is_absolute() || path.contains('\0') || !path.to_lowercase().ends_with(".pdf") {
-        return Err(failed("bad_request", "vani named a PDF path this app will not read"));
+        return Err(failed(
+            "bad_request",
+            "vani named a PDF path this app will not read",
+        ));
     }
     let about = fs::symlink_metadata(file)
         .map_err(|_| failed("missing", "the version's PDF is not where vani said it is"))?;
     if !about.is_file() {
-        return Err(failed("bad_request", "vani named a PDF path that is not a plain file"));
+        return Err(failed(
+            "bad_request",
+            "vani named a PDF path that is not a plain file",
+        ));
     }
     if about.len() > ResumeStore::MAX_BYTES as u64 {
         let size = about.len() / 1024;
-        let why = format!("the version's PDF is {size} KB, over the {cap} KB a browser resume can be");
+        let why =
+            format!("the version's PDF is {size} KB, over the {cap} KB a browser resume can be");
         return Err(failed("too_large", &why));
     }
-    let opened = File::open(file).map_err(|_| failed("missing", "the version's PDF could not be opened"))?;
+    let opened =
+        File::open(file).map_err(|_| failed("missing", "the version's PDF could not be opened"))?;
     let data = read_past(opened, ResumeStore::MAX_BYTES).unwrap_or_default();
     if data.len() > ResumeStore::MAX_BYTES {
         let why = format!("the version's PDF is over the {cap} KB a browser resume can be");
@@ -215,14 +246,24 @@ pub fn bind_used(
     center: &ResumeBoundCenter,
 ) -> Result<ResumeBindingOutcome, ResumeStoreFailure> {
     let refused = |why: &str| ResumeStoreFailure::new("bad_request", why);
-    let name =
-        ResumeStore::checked_name(&used.name).ok_or_else(|| refused("the resume's file name was refused"))?;
+    let name = ResumeStore::checked_name(&used.name)
+        .ok_or_else(|| refused("the resume's file name was refused"))?;
     if targets.keys.is_empty() {
         let none = "this job has no address a browser resume can be saved under";
-        return Err(refused(targets.skipped.first().map_or(none, String::as_str)));
+        return Err(refused(
+            targets.skipped.first().map_or(none, String::as_str),
+        ));
     }
     let data = load_pdf(&used.pdf_path, &used.pdf_sha256)?;
-    bind(&data, &name, &targets.keys, resumes, store, Source::App, center)
+    bind(
+        &data,
+        &name,
+        &targets.keys,
+        resumes,
+        store,
+        Source::App,
+        center,
+    )
 }
 
 /// What was bound, in a sentence, and every address that was not.
@@ -232,7 +273,12 @@ pub fn note(outcome: &ResumeBindingOutcome, targets: &ResumeBindingTargets) -> S
         1 => "Saved for the browsers under 1 address of this job.".to_owned(),
         n => format!("Saved for the browsers under {n} addresses of this job."),
     }];
-    parts.extend(outcome.failures.iter().map(|f| format!("One address was not saved: {}", f.message)));
+    parts.extend(
+        outcome
+            .failures
+            .iter()
+            .map(|f| format!("One address was not saved: {}", f.message)),
+    );
     parts.extend(targets.skipped.iter().cloned());
     parts.join(" ")
 }

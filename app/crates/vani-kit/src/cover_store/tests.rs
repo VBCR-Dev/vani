@@ -44,7 +44,10 @@ fn put_then_get_returns_the_body_and_not_the_other_job() {
         }
     }
     assert_eq!(letters.info(JOB).unwrap().as_ref(), Some(&entry));
-    assert_eq!(letters.get(JOB).unwrap(), Some((entry, Some(cover()), BODY.to_owned())));
+    assert_eq!(
+        letters.get(JOB).unwrap(),
+        Some((entry, Some(cover()), BODY.to_owned()))
+    );
     assert_eq!(letters.get(OTHER).unwrap(), None);
 }
 
@@ -69,14 +72,20 @@ fn a_text_only_letter_has_no_pdf_and_a_bad_letter_is_refused() {
         assert_eq!(code(letters.put(key, NAME, pdf, body)), want);
     }
     let again = letters.put(JOB, NAME, None, BODY).unwrap();
-    assert_eq!((again.text_sha256, again.text_file), (entry.text_sha256, entry.text_file));
+    assert_eq!(
+        (again.text_sha256, again.text_file),
+        (entry.text_sha256, entry.text_file)
+    );
     assert_eq!(files(&letters.directory, ".txt").len(), 1);
 }
 
 #[test]
 fn checked_name_rejects_unsafe_characters_and_put_falls_back() {
     assert_eq!(CoverStore::checked_name(NAME).as_deref(), Some(NAME));
-    assert_eq!(CoverStore::checked_name("  résumé_cover.PDF  ").as_deref(), Some("résumé_cover.PDF"));
+    assert_eq!(
+        CoverStore::checked_name("  résumé_cover.PDF  ").as_deref(),
+        Some("résumé_cover.PDF")
+    );
     let long = "a".repeat(201) + ".pdf";
     for bad in [
         "../escape.pdf",
@@ -98,7 +107,13 @@ fn checked_name_rejects_unsafe_characters_and_put_falls_back() {
         assert_eq!(CoverStore::checked_name(bad), None, "{bad:?}");
     }
     let (_dir, letters) = temp_letters();
-    assert_eq!(letters.put(JOB, "Cover_\u{202E}fdp.pdf", Some(&cover()), BODY).unwrap().name, NAME);
+    assert_eq!(
+        letters
+            .put(JOB, "Cover_\u{202E}fdp.pdf", Some(&cover()), BODY)
+            .unwrap()
+            .name,
+        NAME
+    );
 }
 
 /// From #417: an index written before cover letters were bound by posting URL (entries under a Vani job key)
@@ -117,7 +132,8 @@ fn entries_under_a_vani_job_key_do_not_break_reads_or_new_writes() {
     assert_eq!(letters.get(JOB).unwrap(), None);
     letters.put(JOB, NAME, Some(&cover()), BODY).unwrap();
     assert_eq!(letters.get(JOB).unwrap().unwrap().2, BODY);
-    let index: Value = serde_json::from_slice(&fs::read(letters.directory.join("index.json")).unwrap()).unwrap();
+    let index: Value =
+        serde_json::from_slice(&fs::read(letters.directory.join("index.json")).unwrap()).unwrap();
     assert_eq!(index["entries"]["gh:acme:1"], old["entries"]["gh:acme:1"]);
 }
 
@@ -126,7 +142,9 @@ fn entries_under_a_vani_job_key_do_not_break_reads_or_new_writes() {
 #[test]
 fn a_rebind_never_deletes_a_file_the_index_names_outside_the_store() {
     let (dir, letters) = temp_letters();
-    letters.put(JOB, NAME, Some(&cover()), "First letter.").unwrap();
+    letters
+        .put(JOB, NAME, Some(&cover()), "First letter.")
+        .unwrap();
     let victim = dir.path().join("victim.txt");
     fs::write(&victim, "keep me").unwrap();
     let index_url = letters.directory.join("index.json");
@@ -136,7 +154,9 @@ fn a_rebind_never_deletes_a_file_the_index_names_outside_the_store() {
     fs::write(&index_url, index.to_string()).unwrap();
     assert_eq!(code(letters.get(JOB)), "unreadable", "nor read it");
 
-    letters.put(JOB, NAME, Some(&cover()), "Second letter.").unwrap();
+    letters
+        .put(JOB, NAME, Some(&cover()), "Second letter.")
+        .unwrap();
     assert_eq!(fs::read_to_string(&victim).unwrap(), "keep me");
     assert_eq!(letters.get(JOB).unwrap().unwrap().2, "Second letter.");
 }
@@ -145,7 +165,10 @@ fn a_rebind_never_deletes_a_file_the_index_names_outside_the_store() {
 fn a_changed_or_missing_letter_is_reported_never_sent_as_is() {
     let (_dir, letters) = temp_letters();
     let entry = letters.put(JOB, NAME, Some(&cover()), BODY).unwrap();
-    let (text, file) = (letters.directory.join(&entry.text_file), letters.directory.join(&entry.file));
+    let (text, file) = (
+        letters.directory.join(&entry.text_file),
+        letters.directory.join(&entry.file),
+    );
     fs::write(&text, "Another letter.").unwrap();
     assert!(letters.get(JOB).is_err());
     fs::write(&text, BODY).unwrap();
@@ -162,18 +185,33 @@ fn a_corrupt_index_is_reported_and_left_in_place() {
     let index = letters.directory.join("index.json");
     fs::write(&index, "{not json").unwrap();
     assert!(letters.get(JOB).is_err());
-    assert!(letters.put(JOB, NAME, None, BODY).is_err(), "a write over a corrupt index would drop every letter");
+    assert!(
+        letters.put(JOB, NAME, None, BODY).is_err(),
+        "a write over a corrupt index would drop every letter"
+    );
     assert_eq!(fs::read_to_string(index).unwrap(), "{not json");
 }
 
 #[test]
 fn delete_removes_only_that_jobs_letter() {
     let (_dir, letters) = temp_letters();
-    let first = letters.put(JOB, NAME, Some(&cover()), "Body for the first job.").unwrap();
-    letters.put(OTHER, NAME, Some(&pdf(64, b'o')), "Body for the second job.").unwrap();
+    let first = letters
+        .put(JOB, NAME, Some(&cover()), "Body for the first job.")
+        .unwrap();
+    letters
+        .put(
+            OTHER,
+            NAME,
+            Some(&pdf(64, b'o')),
+            "Body for the second job.",
+        )
+        .unwrap();
     assert!(letters.delete(JOB).unwrap());
     assert_eq!(letters.get(JOB).unwrap(), None);
-    assert_eq!(letters.get(OTHER).unwrap().unwrap().2, "Body for the second job.");
+    assert_eq!(
+        letters.get(OTHER).unwrap().unwrap().2,
+        "Body for the second job."
+    );
     assert!(!letters.directory.join(first.file).exists());
     assert!(!letters.delete(JOB).unwrap());
 }
@@ -185,9 +223,14 @@ fn delete_keeps_the_entry_when_a_file_cannot_be_removed_and_retries() {
     let (_dir, letters) = temp_letters();
     let entry = letters.put(JOB, NAME, Some(&cover()), BODY).unwrap();
     let text = letters.directory.join(entry.text_file);
-    let Some(held) = Immutable::new(&text) else { return };
+    let Some(held) = Immutable::new(&text) else {
+        return;
+    };
     assert!(letters.delete(JOB).is_err());
-    assert!(letters.info(JOB).unwrap().is_some(), "the entry stays so a retry can remove the file");
+    assert!(
+        letters.info(JOB).unwrap().is_some(),
+        "the entry stays so a retry can remove the file"
+    );
     assert!(text.exists());
     drop(held);
     assert!(letters.delete(JOB).unwrap());

@@ -11,8 +11,9 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, AnyView, App, ElementId, Entity, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce,
-    Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    AnyElement, AnyView, App, ElementId, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, div, px,
 };
 use vani_kit::jobs::Job;
 use vani_kit::resume_card::{self, ResumeUseAction};
@@ -36,7 +37,12 @@ pub(crate) fn chip(text: impl Into<SharedString>, tone: SemanticTone, cx: &App) 
         .semantic_surface(tone, false, cx)
         .semantic_foreground(tone, cx)
         .font_caption()
-        .child(Label::new(text).whitespace_nowrap().overflow_hidden().text_ellipsis())
+        .child(
+            Label::new(text)
+                .whitespace_nowrap()
+                .overflow_hidden()
+                .text_ellipsis(),
+        )
 }
 
 /// The same with a tooltip that says more.
@@ -48,9 +54,9 @@ pub(crate) fn chip_with_help(
     cx: &App,
 ) -> impl IntoElement {
     let help = help.into();
-    chip(text, tone, cx)
-        .id(id)
-        .when(!help.is_empty(), |this| this.tooltip(move |window, cx| help_tooltip(help.clone(), window, cx)))
+    chip(text, tone, cx).id(id).when(!help.is_empty(), |this| {
+        this.tooltip(move |window, cx| help_tooltip(help.clone(), window, cx))
+    })
 }
 
 /// A quiet line that wraps.
@@ -60,17 +66,35 @@ pub(crate) fn note(text: impl Into<SharedString>, cx: &App) -> Label {
 
 /// The same in a tone.
 pub(crate) fn toned_note(text: impl Into<SharedString>, tone: SemanticTone, cx: &App) -> Label {
-    Label::new(text).min_w_0().font_caption().semantic_foreground(tone, cx)
+    Label::new(text)
+        .min_w_0()
+        .font_caption()
+        .semantic_foreground(tone, cx)
 }
 
 /// An icon beside text that wraps. The icon's tone is said by the text too.
-pub(crate) fn line(icon: IconName, tone: SemanticTone, text: impl Into<SharedString>, cx: &App) -> gpui_kit::Div {
+pub(crate) fn line(
+    icon: IconName,
+    tone: SemanticTone,
+    text: impl Into<SharedString>,
+    cx: &App,
+) -> gpui_kit::Div {
     line_with(icon, tone, Label::new(text), cx)
 }
 
 /// The same with the text in the icon's tone.
-pub(crate) fn toned_line(icon: IconName, tone: SemanticTone, text: impl Into<SharedString>, cx: &App) -> gpui_kit::Div {
-    line_with(icon, tone, Label::new(text).semantic_foreground(tone, cx), cx)
+pub(crate) fn toned_line(
+    icon: IconName,
+    tone: SemanticTone,
+    text: impl Into<SharedString>,
+    cx: &App,
+) -> gpui_kit::Div {
+    line_with(
+        icon,
+        tone,
+        Label::new(text).semantic_foreground(tone, cx),
+        cx,
+    )
 }
 
 fn line_with(icon: IconName, tone: SemanticTone, text: Label, cx: &App) -> gpui_kit::Div {
@@ -78,7 +102,13 @@ fn line_with(icon: IconName, tone: SemanticTone, text: Label, cx: &App) -> gpui_
         .min_w_0()
         .items_start()
         .gap(px(6.))
-        .child(Icon::new(icon).with_size(px(16.)).flex_shrink_0().mt(px(2.)).text_color(tone.foreground(cx)))
+        .child(
+            Icon::new(icon)
+                .with_size(px(16.))
+                .flex_shrink_0()
+                .mt(px(2.))
+                .text_color(tone.foreground(cx)),
+        )
         .child(text.selectable(true).flex_1().min_w_0())
 }
 
@@ -88,12 +118,23 @@ pub(crate) fn warning_line(text: impl Into<SharedString>, cx: &App) -> gpui_kit:
 }
 
 /// A group that is found and read by its id.
-pub(crate) fn group(id: impl Into<ElementId>) -> gpui_kit::base::ObservedElement<gpui_kit::Stateful<gpui_kit::Div>> {
-    v_flex().id(id).test_support().role(Role::Group).w_full().min_w_0()
+pub(crate) fn group(
+    id: impl Into<ElementId>,
+) -> gpui_kit::base::ObservedElement<gpui_kit::Stateful<gpui_kit::Div>> {
+    v_flex()
+        .id(id)
+        .test_support()
+        .role(Role::Group)
+        .w_full()
+        .min_w_0()
 }
 
 /// A tooltip whose text wraps: the stock one is a single line, which runs out of a small window.
-pub(crate) fn help_tooltip(text: impl Into<SharedString>, window: &mut Window, cx: &mut App) -> AnyView {
+pub(crate) fn help_tooltip(
+    text: impl Into<SharedString>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
     let text = text.into();
     Tooltip::element(move |_, _| div().max_w(px(360.)).child(text.clone())).build(window, cx)
 }
@@ -105,7 +146,11 @@ pub(crate) fn plain_button(
     help: impl Into<SharedString>,
 ) -> Button {
     let help = help.into();
-    Button::new(id).outline().small().label(label).when(!help.is_empty(), |b| b.tooltip(help))
+    Button::new(id)
+        .outline()
+        .small()
+        .label(label)
+        .when(!help.is_empty(), |b| b.tooltip(help))
 }
 
 /// A spinner beside what is running and what to expect of it.
@@ -116,10 +161,11 @@ pub(crate) fn progress_line(title: &str, detail: &str, cx: &App) -> gpui_kit::Di
         .items_start()
         .gap(px(10.))
         .child(
-            div()
-                .mt(px(2.))
-                .flex_shrink_0()
-                .child(Spinner::new().with_size(px(16.)).color(cx.theme().muted_foreground)),
+            div().mt(px(2.)).flex_shrink_0().child(
+                Spinner::new()
+                    .with_size(px(16.))
+                    .color(cx.theme().muted_foreground),
+            ),
         )
         .child(
             v_flex()
@@ -155,21 +201,29 @@ impl ResumePhaseView {
         id: &'static str,
         label: impl Into<SharedString>,
         help: &'static str,
-        press: impl Fn(&mut ResumeStudioModel, &Job, &mut gpui_kit::Context<ResumeStudioModel>) + 'static,
+        press: impl Fn(&mut ResumeStudioModel, &Job, &mut gpui_kit::Context<ResumeStudioModel>)
+        + 'static,
     ) -> Button {
         let (job, resume) = (self.job.clone(), self.resume.clone());
-        plain_button(id, label, help).on_click(move |_, _, cx| resume.update(cx, |m, cx| press(m, &job, cx)))
+        plain_button(id, label, help)
+            .on_click(move |_, _, cx| resume.update(cx, |m, cx| press(m, &job, cx)))
     }
 
     fn progress(&self, title: &str, detail: &str, stoppable: bool, cx: &App) -> AnyElement {
         group("resume.progress")
-            .child(h_flex().w_full().items_start().gap_2().child(progress_line(title, detail, cx)).when(
-                stoppable,
-                |this| {
-                    let help = "Stop. Nothing more is asked or spent.";
-                    this.child(self.button("resume.cancel", "Cancel", help, |m, _, cx| m.cancel(cx)))
-                },
-            ))
+            .child(
+                h_flex()
+                    .w_full()
+                    .items_start()
+                    .gap_2()
+                    .child(progress_line(title, detail, cx))
+                    .when(stoppable, |this| {
+                        let help = "Stop. Nothing more is asked or spent.";
+                        this.child(
+                            self.button("resume.cancel", "Cancel", help, |m, _, cx| m.cancel(cx)),
+                        )
+                    }),
+            )
             .into_any_element()
     }
 
@@ -245,7 +299,9 @@ impl ResumePhaseView {
 
     fn failure(&self, failure: &ResumeFailure, cx: &App) -> AnyElement {
         // The owner stopped it: nothing went wrong.
-        let Some(text) = words::failure(failure, None) else { return div().into_any_element() };
+        let Some(text) = words::failure(failure, None) else {
+            return div().into_any_element();
+        };
         group("resume.error")
             .gap(px(6.))
             .child(warning_line(text.message, cx))
@@ -276,9 +332,11 @@ impl ResumePhaseView {
                 "Revalidate",
                 "Drop what your knowledge base no longer vouches for and rebuild the page. No model, nothing is spent.",
             ),
-            ResumeOffer::BuildAgain => {
-                ("resume.buildAgain", "Build again…", "Ask for the cost again. You confirm before anything is spent.")
-            }
+            ResumeOffer::BuildAgain => (
+                "resume.buildAgain",
+                "Build again…",
+                "Ask for the cost again. You confirm before anything is spent.",
+            ),
             ResumeOffer::BuildBase => (
                 "resume.buildBaseAnyway",
                 "Build base anyway…",
@@ -294,18 +352,34 @@ impl RenderOnce for ResumePhaseView {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let model = self.resume.read(cx);
         // This posting's state; another posting's is not shown here.
-        let phase = if model.phase().key() == Some(&self.job.key) { model.phase().clone() } else { Phase::Idle };
+        let phase = if model.phase().key() == Some(&self.job.key) {
+            model.phase().clone()
+        } else {
+            Phase::Idle
+        };
         match phase {
             Phase::Idle => div().into_any_element(),
-            Phase::Estimating { .. } => {
-                self.progress("Asking Vani what this would cost…", "Nothing is spent yet.", true, cx)
-            }
-            Phase::Confirming { .. } => {
-                self.progress("Waiting for your confirmation…", "Nothing is spent until you confirm.", false, cx)
-            }
-            Phase::Building { allow_base, cancelling, .. } => {
+            Phase::Estimating { .. } => self.progress(
+                "Asking Vani what this would cost…",
+                "Nothing is spent yet.",
+                true,
+                cx,
+            ),
+            Phase::Confirming { .. } => self.progress(
+                "Waiting for your confirmation…",
+                "Nothing is spent until you confirm.",
+                false,
+                cx,
+            ),
+            Phase::Building {
+                allow_base,
+                cancelling,
+                ..
+            } => {
                 let asking = match model.active_redraft() {
-                    Some(redraft) => format!("Asking {} to redraft v{}…", words::MODEL_NAME, redraft.from),
+                    Some(redraft) => {
+                        format!("Asking {} to redraft v{}…", words::MODEL_NAME, redraft.from)
+                    }
                     None => format!("Asking {}…", words::MODEL_NAME),
                 };
                 let title = match (cancelling, allow_base) {
@@ -321,8 +395,16 @@ impl RenderOnce for ResumePhaseView {
                 };
                 self.progress(title, &detail, !cancelling, cx)
             }
-            Phase::Revalidating { version, cancelling, .. } => {
-                let title = if cancelling { "Stopping…".to_owned() } else { format!("Revalidating v{version}…") };
+            Phase::Revalidating {
+                version,
+                cancelling,
+                ..
+            } => {
+                let title = if cancelling {
+                    "Stopping…".to_owned()
+                } else {
+                    format!("Revalidating v{version}…")
+                };
                 let detail = "Dropping what your knowledge base no longer vouches for, then fitting the page. Nothing is \
                               spent.";
                 self.progress(&title, detail, !cancelling, cx)

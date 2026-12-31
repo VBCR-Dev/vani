@@ -10,12 +10,14 @@ use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::label::Label;
 use gpui_kit::component::live_region::LiveRegion;
 use gpui_kit::component::spinner::Spinner;
-use gpui_kit::component::{ActiveTheme, Disableable, Icon, Selectable, Sizable, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme, Disableable, Icon, Selectable, Sizable, StyledExt as _, h_flex, v_flex,
+};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, ClipboardItem, Div, ElementId, Entity, FontWeight, Global, Hsla, InteractiveElement,
-    IntoElement, ParentElement, RenderOnce, Rgba, Role, SharedString, Stateful, StatefulInteractiveElement, Styled,
-    Task, Window, div, px,
+    AnyElement, App, ClickEvent, ClipboardItem, Div, ElementId, Entity, FontWeight, Global, Hsla,
+    InteractiveElement, IntoElement, ParentElement, RenderOnce, Rgba, Role, SharedString, Stateful,
+    StatefulInteractiveElement, Styled, Task, Window, div, px,
 };
 
 use crate::vani_chrome::{Chrome, SemanticTone, TextStyles, increased_contrast};
@@ -63,7 +65,12 @@ impl Announcements {
     fn post(&mut self, message: &str) {
         self.count += 1;
         // A live region speaks when its text changes, so the same message twice is told apart by a space.
-        self.message = if self.count.is_multiple_of(2) { format!("{message}\u{a0}") } else { message.into() }.into();
+        self.message = if self.count.is_multiple_of(2) {
+            format!("{message}\u{a0}")
+        } else {
+            message.into()
+        }
+        .into();
     }
 
     pub fn message(&self) -> &str {
@@ -72,8 +79,15 @@ impl Announcements {
 
     /// The unseen element that speaks the message. A window shows one.
     pub fn region(cx: &App) -> impl IntoElement + use<> {
-        let message = cx.try_global::<Self>().map(|a| a.message.clone()).unwrap_or_default();
-        LiveRegion::new("accessibility.announcements", message).assertive().absolute().size_0().overflow_hidden()
+        let message = cx
+            .try_global::<Self>()
+            .map(|a| a.message.clone())
+            .unwrap_or_default();
+        LiveRegion::new("accessibility.announcements", message)
+            .assertive()
+            .absolute()
+            .size_0()
+            .overflow_hidden()
     }
 }
 
@@ -84,7 +98,13 @@ pub fn heading(
     level: usize,
 ) -> ObservedElement<Stateful<Div>> {
     let text = text.into();
-    div().id(id).test_support().role(Role::Heading).aria_level(level).aria_label(text.clone()).child(text)
+    div()
+        .id(id)
+        .test_support()
+        .role(Role::Heading)
+        .aria_level(level)
+        .aria_label(text.clone())
+        .child(text)
 }
 
 /// The trimmed label, or nothing when it is blank.
@@ -112,7 +132,11 @@ pub struct AccessibleIconButton {
 impl AccessibleIconButton {
     pub const DEFAULT_HIT_TARGET: f32 = 28.;
 
-    pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>, icon: impl Into<Icon>) -> Self {
+    pub fn new(
+        id: impl Into<ElementId>,
+        label: impl Into<SharedString>,
+        icon: impl Into<Icon>,
+    ) -> Self {
         Self {
             id: id.into(),
             label: label.into(),
@@ -167,7 +191,10 @@ impl AccessibleIconButton {
         self
     }
 
-    pub fn on_click(mut self, action: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+    pub fn on_click(
+        mut self,
+        action: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
         self.on_click = Some(Rc::new(action));
         self
     }
@@ -177,17 +204,29 @@ impl RenderOnce for AccessibleIconButton {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let tint = self.tint.unwrap_or(cx.theme().muted_foreground);
         Button::new(self.id)
-            .map(|b| if self.bordered { b.outline() } else { b.ghost() })
+            .map(|b| {
+                if self.bordered {
+                    b.outline()
+                } else {
+                    b.ghost()
+                }
+            })
             // A button draws its icon at three quarters of its size, whatever the icon's own.
             .with_size(px(16. / 0.75))
             .size(px(self.hit_target))
-            .icon(self.icon.text_color(if self.disabled { tint.opacity(0.45) } else { tint }))
+            .icon(self.icon.text_color(if self.disabled {
+                tint.opacity(0.45)
+            } else {
+                tint
+            }))
             .tooltip(self.help.unwrap_or_else(|| self.label.clone()))
             .accessibility_label(self.label)
             .disabled(self.disabled)
             .selected(self.selected)
             .when_some(self.expanded, |b, expanded| b.aria_expanded(expanded))
-            .when_some(self.on_click, |b, f| b.on_click(move |ev, window, cx| f(ev, window, cx)))
+            .when_some(self.on_click, |b, f| {
+                b.on_click(move |ev, window, cx| f(ev, window, cx))
+            })
     }
 }
 
@@ -197,7 +236,11 @@ pub fn accessible_disclosure_button(
     label: impl Into<SharedString>,
     is_expanded: bool,
 ) -> AccessibleIconButton {
-    let icon = if is_expanded { IconName::ChevronDown } else { IconName::ChevronRight };
+    let icon = if is_expanded {
+        IconName::ChevronDown
+    } else {
+        IconName::ChevronRight
+    };
     AccessibleIconButton::new(id, label, icon).expanded(is_expanded)
 }
 
@@ -218,7 +261,13 @@ impl Disclosure {
         is_expanded: bool,
         on_toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
-        Self { id: id.into(), label: label.into(), is_expanded, on_toggle: Rc::new(on_toggle), children: Vec::new() }
+        Self {
+            id: id.into(),
+            label: label.into(),
+            is_expanded,
+            on_toggle: Rc::new(on_toggle),
+            children: Vec::new(),
+        }
     }
 }
 
@@ -239,13 +288,19 @@ impl RenderOnce for Disclosure {
                         .ghost()
                         .compact()
                         .small()
-                        .icon(if self.is_expanded { IconName::ChevronDown } else { IconName::ChevronRight })
+                        .icon(if self.is_expanded {
+                            IconName::ChevronDown
+                        } else {
+                            IconName::ChevronRight
+                        })
                         .label(self.label)
                         .aria_expanded(self.is_expanded)
                         .on_click(move |ev, window, cx| on_toggle(ev, window, cx)),
                 ),
             )
-            .when(self.is_expanded, |this| this.child(v_flex().w_full().pt_1().children(self.children)))
+            .when(self.is_expanded, |this| {
+                this.child(v_flex().w_full().pt_1().children(self.children))
+            })
     }
 }
 
@@ -268,7 +323,11 @@ struct CopyState {
 impl AccessibleCopyButton {
     const SHOWN: Duration = Duration::from_millis(1500);
 
-    pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>, text: impl Into<String>) -> Self {
+    pub fn new(
+        id: impl Into<ElementId>,
+        label: impl Into<SharedString>,
+        text: impl Into<String>,
+    ) -> Self {
         let text = text.into();
         Self::with(id, label, move |_| text.clone())
     }
@@ -312,32 +371,58 @@ impl AccessibleCopyButton {
             Some(head) if head.eq_ignore_ascii_case("copy ") => trimmed[5..].trim(),
             _ => "",
         };
-        if subject.is_empty() { "Copied to clipboard".into() } else { format!("Copied {subject}") }
+        if subject.is_empty() {
+            "Copied to clipboard".into()
+        } else {
+            format!("Copied {subject}")
+        }
     }
 }
 
 /// Puts text on the clipboard and says so.
-pub fn perform_copy(text: String, announcement: &str, announcer: &AccessibilityAnnouncer, cx: &mut App) {
+pub fn perform_copy(
+    text: String,
+    announcement: &str,
+    announcer: &AccessibilityAnnouncer,
+    cx: &mut App,
+) {
     cx.write_to_clipboard(ClipboardItem::new_string(text));
     announcer.announce(announcement, cx);
 }
 
 impl RenderOnce for AccessibleCopyButton {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let state = window.use_keyed_state(self.id.clone(), cx, |_, _| CopyState { copied: false, reset: None });
+        let state = window.use_keyed_state(self.id.clone(), cx, |_, _| CopyState {
+            copied: false,
+            reset: None,
+        });
         let copied = state.read(cx).copied;
         let (text, announcement, announcer) = (self.text, self.announcement, self.announcer);
-        let icon = if copied { IconName::Check } else { IconName::Copy };
-        let tint = if copied { SemanticTone::Healthy.foreground(cx) } else { cx.theme().muted_foreground };
+        let icon = if copied {
+            IconName::Check
+        } else {
+            IconName::Copy
+        };
+        let tint = if copied {
+            SemanticTone::Healthy.foreground(cx)
+        } else {
+            cx.theme().muted_foreground
+        };
         AccessibleIconButton::new(self.id, self.label.clone(), icon)
             .tint(tint)
-            .help(if copied { "Copied".into() } else { self.help.unwrap_or(self.label) })
+            .help(if copied {
+                "Copied".into()
+            } else {
+                self.help.unwrap_or(self.label)
+            })
             .on_click(move |_, _, cx| {
                 perform_copy(text(cx), &announcement, &announcer, cx);
                 state.update(cx, |state, cx| {
                     state.copied = true;
                     state.reset = Some(cx.spawn(async move |this, cx| {
-                        cx.background_executor().timer(AccessibleCopyButton::SHOWN).await;
+                        cx.background_executor()
+                            .timer(AccessibleCopyButton::SHOWN)
+                            .await;
                         let _ = this.update(cx, |state, cx| {
                             state.copied = false;
                             cx.notify();
@@ -360,7 +445,11 @@ pub struct AccessibleSpinner {
 impl AccessibleSpinner {
     /// A blank label reads as "Loading".
     pub fn new(id: impl Into<ElementId>, label: &str) -> Self {
-        Self { id: id.into(), label: validated_label(label).unwrap_or_else(|| "Loading".into()), size: 16. }
+        Self {
+            id: id.into(),
+            label: validated_label(label).unwrap_or_else(|| "Loading".into()),
+            size: 16.,
+        }
     }
 
     pub fn size(mut self, points: f32) -> Self {
@@ -376,7 +465,11 @@ impl RenderOnce for AccessibleSpinner {
             .flex_shrink_0()
             .role(Role::ProgressIndicator)
             .aria_label(self.label)
-            .child(Spinner::new().with_size(px(self.size)).color(cx.theme().muted_foreground))
+            .child(
+                Spinner::new()
+                    .with_size(px(self.size))
+                    .color(cx.theme().muted_foreground),
+            )
     }
 }
 
@@ -389,7 +482,10 @@ pub struct InlineLoadingStatus {
 
 impl InlineLoadingStatus {
     pub fn new(id: impl Into<ElementId>, message: &str) -> Self {
-        Self { id: id.into(), message: validated_label(message).unwrap_or_else(|| "Loading".into()) }
+        Self {
+            id: id.into(),
+            message: validated_label(message).unwrap_or_else(|| "Loading".into()),
+        }
     }
 }
 
@@ -399,8 +495,17 @@ impl RenderOnce for InlineLoadingStatus {
             .id(self.id)
             .gap_2()
             .min_w_0()
-            .child(Spinner::new().with_size(px(14.)).color(cx.theme().muted_foreground))
-            .child(Label::new(self.message).min_w_0().font_callout().text_secondary(cx))
+            .child(
+                Spinner::new()
+                    .with_size(px(14.))
+                    .color(cx.theme().muted_foreground),
+            )
+            .child(
+                Label::new(self.message)
+                    .min_w_0()
+                    .font_callout()
+                    .text_secondary(cx),
+            )
     }
 }
 
@@ -413,8 +518,16 @@ pub fn accessible_busy_button(
     is_busy: bool,
 ) -> Button {
     let title = title.into();
-    let name = if is_busy { busy_label.into() } else { title.clone() };
-    Button::new(id).icon(icon.into()).label(title).loading(is_busy).accessibility_label(name)
+    let name = if is_busy {
+        busy_label.into()
+    } else {
+        title.clone()
+    };
+    Button::new(id)
+        .icon(icon.into())
+        .label(title)
+        .loading(is_busy)
+        .accessibility_label(name)
 }
 
 /// Where the label of an `AccessibleLabeledField` stands.
@@ -553,11 +666,19 @@ impl ReorderControlPair {
     }
 
     pub(crate) fn move_up_help(item: &str, can: bool) -> String {
-        if can { format!("Move {item} up.") } else { format!("{item} is already first.") }
+        if can {
+            format!("Move {item} up.")
+        } else {
+            format!("{item} is already first.")
+        }
     }
 
     pub(crate) fn move_down_help(item: &str, can: bool) -> String {
-        if can { format!("Move {item} down.") } else { format!("{item} is already last.") }
+        if can {
+            format!("Move {item} down.")
+        } else {
+            format!("{item} is already last.")
+        }
     }
 }
 
@@ -565,7 +686,10 @@ impl RenderOnce for ReorderControlPair {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let item = self.item_name;
         let (up_help, down_help) = self.helps.unwrap_or_else(|| {
-            (Self::move_up_help(&item, self.can_move_up).into(), Self::move_down_help(&item, self.can_move_down).into())
+            (
+                Self::move_up_help(&item, self.can_move_up).into(),
+                Self::move_down_help(&item, self.can_move_down).into(),
+            )
         });
         let (up, down) = (self.on_move_up, self.on_move_down);
         h_flex()
@@ -697,8 +821,15 @@ impl RenderOnce for AccessibleSectionCard {
                     .max_w_full()
                     .gap_1p5()
                     .when_some(self.title_tint, |this, tint| this.text_color(tint))
-                    .children(self.icon.map(|icon| icon.with_size(px(16.)).flex_shrink_0()))
-                    .child(heading(title_id, self.title, self.level).min_w_0().font_headline()),
+                    .children(
+                        self.icon
+                            .map(|icon| icon.with_size(px(16.)).flex_shrink_0()),
+                    )
+                    .child(
+                        heading(title_id, self.title, self.level)
+                            .min_w_0()
+                            .font_headline(),
+                    ),
             )
             .when(self.caption.is_some() || self.trailing.is_some(), |this| {
                 this.child(
@@ -706,22 +837,37 @@ impl RenderOnce for AccessibleSectionCard {
                         .gap_2()
                         .min_w_0()
                         .max_w_full()
-                        .children(self.caption.map(|c| Label::new(c).font_caption().text_secondary(cx)))
+                        .children(
+                            self.caption
+                                .map(|c| Label::new(c).font_caption().text_secondary(cx)),
+                        )
                         .children(self.trailing),
                 )
             });
-        let note = self.note.map(|note| Label::new(note).font_caption().text_secondary(cx));
+        let note = self
+            .note
+            .map(|note| Label::new(note).font_caption().text_secondary(cx));
         let base = v_flex().id(self.id).w_full().min_w_0();
         match self.style {
-            AccessibleSectionCardStyle::Card => {
-                base.gap(px(10.)).card_style(cx).child(header).children(note).children(self.children)
-            }
-            AccessibleSectionCardStyle::Panel => {
-                base.gap_2().child(header).children(note).child(
-                    v_flex().w_full().min_w_0().gap(px(6.)).card_style_with(12., 12., cx).children(self.children),
-                )
-            }
-            AccessibleSectionCardStyle::Plain => base.gap(px(6.)).child(header).children(note).children(self.children),
+            AccessibleSectionCardStyle::Card => base
+                .gap(px(10.))
+                .card_style(cx)
+                .child(header)
+                .children(note)
+                .children(self.children),
+            AccessibleSectionCardStyle::Panel => base.gap_2().child(header).children(note).child(
+                v_flex()
+                    .w_full()
+                    .min_w_0()
+                    .gap(px(6.))
+                    .card_style_with(12., 12., cx)
+                    .children(self.children),
+            ),
+            AccessibleSectionCardStyle::Plain => base
+                .gap(px(6.))
+                .child(header)
+                .children(note)
+                .children(self.children),
         }
     }
 }
@@ -737,7 +883,13 @@ pub enum AccessibleStatusTone {
 }
 
 impl AccessibleStatusTone {
-    pub const ALL_CASES: [Self; 5] = [Self::Neutral, Self::Info, Self::Success, Self::Warning, Self::Error];
+    pub const ALL_CASES: [Self; 5] = [
+        Self::Neutral,
+        Self::Info,
+        Self::Success,
+        Self::Warning,
+        Self::Error,
+    ];
 
     /// Each tone has its own shape, so none is told by colour alone (WCAG 2.2 SC 1.4.1).
     pub fn default_symbol(self) -> IconName {
@@ -778,7 +930,8 @@ impl AccessibleStatusTone {
     }
 
     pub fn fill_color(self, cx: &App) -> Hsla {
-        self.border_color(cx).opacity(if increased_contrast(cx) { 0.22 } else { 0.14 })
+        self.border_color(cx)
+            .opacity(if increased_contrast(cx) { 0.22 } else { 0.14 })
     }
 }
 
@@ -800,7 +953,14 @@ impl AccessibleSelectionChip {
         is_selected: bool,
         action: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
-        Self { id: id.into(), title: title.into(), is_selected, tint: None, disabled: false, on_click: Rc::new(action) }
+        Self {
+            id: id.into(),
+            title: title.into(),
+            is_selected,
+            tint: None,
+            disabled: false,
+            on_click: Rc::new(action),
+        }
     }
 
     pub fn tint(mut self, tint: Hsla) -> Self {
@@ -816,10 +976,17 @@ impl AccessibleSelectionChip {
 
 impl RenderOnce for AccessibleSelectionChip {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let tint = self.tint.unwrap_or_else(|| SemanticTone::Accent.foreground(cx));
+        let tint = self
+            .tint
+            .unwrap_or_else(|| SemanticTone::Accent.foreground(cx));
         let theme = cx.theme();
         let (fill, border, text, weight) = if self.is_selected {
-            (tint.opacity(0.16), tint, theme.foreground, FontWeight::SEMIBOLD)
+            (
+                tint.opacity(0.16),
+                tint,
+                theme.foreground,
+                FontWeight::SEMIBOLD,
+            )
         } else {
             (
                 gpui_kit::transparent_black(),
@@ -841,7 +1008,13 @@ impl RenderOnce for AccessibleSelectionChip {
             .text_color(text)
             .font_weight(weight)
             .font_caption()
-            .when(self.is_selected, |b| b.icon(Icon::new(IconName::Check).with_size(px(12.)).text_color(tint)))
+            .when(self.is_selected, |b| {
+                b.icon(
+                    Icon::new(IconName::Check)
+                        .with_size(px(12.))
+                        .text_color(tint),
+                )
+            })
             .label(self.title)
             .aria_selected(self.is_selected)
             .disabled(self.disabled)
@@ -859,8 +1032,17 @@ pub struct AccessibleStatusBadge {
 }
 
 impl AccessibleStatusBadge {
-    pub fn new(id: impl Into<ElementId>, title: impl Into<SharedString>, tone: AccessibleStatusTone) -> Self {
-        Self { id: id.into(), title: title.into(), tone, icon: Icon::new(tone.default_symbol()) }
+    pub fn new(
+        id: impl Into<ElementId>,
+        title: impl Into<SharedString>,
+        tone: AccessibleStatusTone,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            title: title.into(),
+            tone,
+            icon: Icon::new(tone.default_symbol()),
+        }
     }
 
     pub fn icon(mut self, icon: impl Into<Icon>) -> Self {
@@ -881,7 +1063,12 @@ impl RenderOnce for AccessibleStatusBadge {
             .bg(self.tone.fill_color(cx))
             .border_1()
             .border_color(self.tone.border_color(cx))
-            .child(self.icon.with_size(px(12.)).flex_shrink_0().text_color(self.tone.symbol_color(cx)))
+            .child(
+                self.icon
+                    .with_size(px(12.))
+                    .flex_shrink_0()
+                    .text_color(self.tone.symbol_color(cx)),
+            )
             .child(
                 Label::new(self.title)
                     .id(self.id)

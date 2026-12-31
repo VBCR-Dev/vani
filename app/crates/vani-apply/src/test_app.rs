@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, Bounds, Entity, Render, TestAppContext, Window, WindowBounds, WindowOptions,
-    px, size,
+    AnyWindowHandle, App, AppContext as _, Bounds, Entity, Render, TestAppContext, Window,
+    WindowBounds, WindowOptions, px, size,
 };
 use vani_kit::bank_store::BankStore;
 
@@ -34,7 +34,11 @@ impl TestApp {
         wait_for_processes(cx);
         let folder = tempfile::tempdir().unwrap();
         fill(folder.path());
-        let store = BankStore::new(folder.path(), BankStore::DEFAULT_MAX_ACTIVITY_BYTES, BankStore::DEFAULT_LOCK_WAIT);
+        let store = BankStore::new(
+            folder.path(),
+            BankStore::DEFAULT_MAX_ACTIVITY_BYTES,
+            BankStore::DEFAULT_LOCK_WAIT,
+        );
         let options = AppModelOptions {
             auto_start_timer: false,
             vani: Some(folder.path().join("vani")),
@@ -63,13 +67,16 @@ impl TestApp {
     ) -> (AnyWindowHandle, Entity<V>) {
         let opening = cx.update(|cx| {
             let bounds = Bounds::centered(None, size(px(width), px(height)), cx);
-            let options =
-                WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), ..WindowOptions::default() };
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                ..WindowOptions::default()
+            };
             gpui_kit::open_window(options, cx, build)
         });
         let opened = opening.await.unwrap();
         if std::env::var_os(A11Y_ACTIVE).is_some() {
-            gpui_kit::VisualTestContext::from_window(opened.0, cx).simulate_accessibility_activation();
+            gpui_kit::VisualTestContext::from_window(opened.0, cx)
+                .simulate_accessibility_activation();
         }
         cx.run_until_parked();
         opened
@@ -95,16 +102,22 @@ pub(crate) fn act<R>(
     f: impl FnOnce(&mut Window, &mut App) -> R,
 ) -> R {
     use gpui_kit::test::TestWindowExt as _;
-    let result = cx.update_window(window, |_, window, cx| f(window, cx)).unwrap();
+    let result = cx
+        .update_window(window, |_, window, cx| f(window, cx))
+        .unwrap();
     cx.run_until_parked();
-    cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+    cx.update_window(window, |_, window, cx| window.render_frame(cx))
+        .unwrap();
     result
 }
 
 /// Whether the element is on the screen now.
 pub(crate) fn shows(window: AnyWindowHandle, id: &'static str, cx: &mut TestAppContext) -> bool {
     use gpui_kit::test::TestWindowExt as _;
-    cx.update_window(window, |_, window, _| window.try_find(id).is_some_and(|e| e.visible())).unwrap()
+    cx.update_window(window, |_, window, _| {
+        window.try_find(id).is_some_and(|e| e.visible())
+    })
+    .unwrap()
 }
 
 /// Every text and control name drawn now, scrolled out of sight or not, a line each, in no order to rely on.
@@ -112,15 +125,21 @@ pub(crate) fn screen_text(window: AnyWindowHandle, cx: &mut TestAppContext) -> S
     use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        let texts =
-            window.elements().into_iter().flat_map(|e| [e.label().map(str::to_owned), e.value().map(str::to_owned)]);
+        let texts = window
+            .elements()
+            .into_iter()
+            .flat_map(|e| [e.label().map(str::to_owned), e.value().map(str::to_owned)]);
         texts.flatten().collect::<Vec<_>>().join("\n")
     })
     .unwrap()
 }
 
 /// Waits until the element is on the screen.
-pub(crate) async fn until_shown(window: AnyWindowHandle, id: &'static str, cx: &mut TestAppContext) {
+pub(crate) async fn until_shown(
+    window: AnyWindowHandle,
+    id: &'static str,
+    cx: &mut TestAppContext,
+) {
     use gpui_kit::test::TestWindowExt as _;
     eventually(cx, id, |cx| {
         cx.update_window(window, |_, window, cx| {
@@ -145,6 +164,10 @@ pub(crate) fn alone_with_a11y_tree(test: &str) -> bool {
         .output()
         .unwrap();
     let said = String::from_utf8_lossy(&out.stdout);
-    assert!(out.status.success() && said.contains("1 passed"), "{said}\n{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success() && said.contains("1 passed"),
+        "{said}\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     false
 }

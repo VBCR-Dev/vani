@@ -34,9 +34,18 @@ fn a_width_that_makes_no_sense_still_gives_a_column() {
 #[test]
 fn a_sheet_never_outgrows_its_window() {
     let window = gpui_kit::size(px(820.), px(520.));
-    assert_eq!(SheetSize::new(560., 460.).fitting(window), gpui_kit::size(px(560.), px(460.)));
-    assert_eq!(SheetSize::new(2000., 2000.).fitting(window), gpui_kit::size(px(772.), px(472.)));
-    assert_eq!(SheetSize::default().fitting(gpui_kit::size(px(10.), px(10.))), gpui_kit::size(px(0.), px(0.)));
+    assert_eq!(
+        SheetSize::new(560., 460.).fitting(window),
+        gpui_kit::size(px(560.), px(460.))
+    );
+    assert_eq!(
+        SheetSize::new(2000., 2000.).fitting(window),
+        gpui_kit::size(px(772.), px(472.))
+    );
+    assert_eq!(
+        SheetSize::default().fitting(gpui_kit::size(px(10.), px(10.))),
+        gpui_kit::size(px(0.), px(0.))
+    );
 }
 
 struct Page;
@@ -75,7 +84,11 @@ impl Render for Form {
 async fn open(has_slot: bool, cx: &mut TestAppContext) -> (TestApp, AnyWindowHandle, Entity<Form>) {
     let app = TestApp::new(cx).await;
     let (window, _) = app.window((820., 520.), cx, |_, cx| cx.new(|_| Page)).await;
-    let form = cx.new(|_| Form { error: None, has_slot, is_saving: false });
+    let form = cx.new(|_| Form {
+        error: None,
+        has_slot,
+        is_saving: false,
+    });
     let shown = form.clone();
     act(window, cx, |window, cx| {
         open_sheet(&shown, window, cx);
@@ -89,10 +102,17 @@ async fn a_sheet_keeps_its_footer_on_screen_and_closes_when_it_may(cx: &mut Test
     let (_app, window, form) = open(true, cx).await;
     act(window, cx, |window, _| {
         let sheet = window.find("form").bounds();
-        assert!(sheet.top() >= px(0.) && sheet.bottom() <= px(520.), "{sheet:?}");
+        assert!(
+            sheet.top() >= px(0.) && sheet.bottom() <= px(520.),
+            "{sheet:?}"
+        );
         for id in ["form.dismiss", "form.save"] {
             let button = window.find(id);
-            assert!(button.visible() && button.bounds().bottom() <= sheet.bottom(), "{id}: {:?}", button.bounds());
+            assert!(
+                button.visible() && button.bounds().bottom() <= sheet.bottom(),
+                "{id}: {:?}",
+                button.bounds()
+            );
         }
         assert_eq!(window.find_all("form").len(), 1);
     });
@@ -111,14 +131,25 @@ async fn a_sheet_keeps_its_footer_on_screen_and_closes_when_it_may(cx: &mut Test
 }
 
 #[gpui_kit::test]
-async fn an_error_shows_in_the_sheet_above_its_footer_until_it_is_dismissed(cx: &mut TestAppContext) {
+async fn an_error_shows_in_the_sheet_above_its_footer_until_it_is_dismissed(
+    cx: &mut TestAppContext,
+) {
     let (app, window, form) = open(true, cx).await;
     let feedback = app.models.feedback.clone();
-    act(window, cx, |_, cx| assert!(feedback.update(cx, |f, cx| f.report_error("It was not saved.", cx))));
-    assert!(shows(window, "form.error", cx), "seen without scrolling, however long the form is");
-    act(window, cx, |window, cx| window.click("feedback.inlineErrorDismiss", cx));
+    act(window, cx, |_, cx| {
+        assert!(feedback.update(cx, |f, cx| f.report_error("It was not saved.", cx)))
+    });
+    assert!(
+        shows(window, "form.error", cx),
+        "seen without scrolling, however long the form is"
+    );
+    act(window, cx, |window, cx| {
+        window.click("feedback.inlineErrorDismiss", cx)
+    });
     assert!(!shows(window, "form.error", cx));
-    act(window, cx, |window, cx| close_sheet(form.entity_id(), window, cx));
+    act(window, cx, |window, cx| {
+        close_sheet(form.entity_id(), window, cx)
+    });
     assert!(!feedback.read_with(cx, |f, _| f.has_active_error_scope()));
     assert!(!feedback.update(cx, |f, cx| f.report_error("late", cx)));
 }
@@ -127,7 +158,11 @@ async fn an_error_shows_in_the_sheet_above_its_footer_until_it_is_dismissed(cx: 
 #[gpui_kit::test]
 async fn a_sheet_without_a_slot_takes_no_errors(cx: &mut TestAppContext) {
     let (app, _window, _form) = open(false, cx).await;
-    assert!(!app.models.feedback.update(cx, |f, cx| f.report_error("No.", cx)));
+    assert!(
+        !app.models
+            .feedback
+            .update(cx, |f, cx| f.report_error("No.", cx))
+    );
 }
 
 #[gpui_kit::test]
@@ -135,7 +170,11 @@ async fn a_window_that_closes_takes_its_sheets_along(cx: &mut TestAppContext) {
     let (app, window, form) = open(true, cx).await;
     cx.update(|cx| window_closed(window.window_id(), cx));
     assert!(!cx.update(|cx| is_sheet_open(form.entity_id(), cx)));
-    assert!(!app.models.feedback.read_with(cx, |f, _| f.has_active_error_scope()));
+    assert!(
+        !app.models
+            .feedback
+            .read_with(cx, |f, _| f.has_active_error_scope())
+    );
 }
 
 struct Tiles;
@@ -143,10 +182,11 @@ struct Tiles;
 impl Render for Tiles {
     fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         use gpui_kit::base::TestSupportExt as _;
-        div().w(window.viewport_size().width).child(
-            AdaptiveMetricGrid::new("grid")
-                .children((0..4usize).map(|i| div().id(("tile", i)).test_support().h(px(40.)).child("7"))),
-        )
+        div()
+            .w(window.viewport_size().width)
+            .child(AdaptiveMetricGrid::new("grid").children(
+                (0..4usize).map(|i| div().id(("tile", i)).test_support().h(px(40.)).child("7")),
+            ))
     }
 }
 
@@ -154,11 +194,19 @@ impl Render for Tiles {
 async fn the_grid_follows_its_width(cx: &mut TestAppContext) {
     let app = TestApp::new(cx).await;
     for (width, first_row) in [(1180., 4), (520., 2), (220., 1)] {
-        let (window, _) = app.window((width, 520.), cx, |_, cx| cx.new(|_| Tiles)).await;
+        let (window, _) = app
+            .window((width, 520.), cx, |_, cx| cx.new(|_| Tiles))
+            .await;
         act(window, cx, |_, _| {});
         act(window, cx, |window, _| {
-            let tops: Vec<_> = (0..4usize).map(|i| window.find(("tile", i)).bounds().top()).collect();
-            assert_eq!(tops.iter().filter(|top| **top == tops[0]).count(), first_row, "{width}: {tops:?}");
+            let tops: Vec<_> = (0..4usize)
+                .map(|i| window.find(("tile", i)).bounds().top())
+                .collect();
+            assert_eq!(
+                tops.iter().filter(|top| **top == tops[0]).count(),
+                first_row,
+                "{width}: {tops:?}"
+            );
         });
     }
 }
@@ -167,12 +215,17 @@ async fn the_grid_follows_its_width(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 async fn a_window_made_narrower_steps_the_grid_down_by_itself(cx: &mut TestAppContext) {
     let app = TestApp::new(cx).await;
-    let (window, _) = app.window((1180., 520.), cx, |_, cx| cx.new(|_| Tiles)).await;
+    let (window, _) = app
+        .window((1180., 520.), cx, |_, cx| cx.new(|_| Tiles))
+        .await;
     act(window, cx, |_, _| {});
     cx.simulate_window_resize(window, gpui_kit::size(px(220.), px(520.)));
     cx.run_until_parked();
     cx.update_window(window, |_, window, _| {
-        assert!(window.find(("tile", 1usize)).bounds().top() > window.find(("tile", 0usize)).bounds().top());
+        assert!(
+            window.find(("tile", 1usize)).bounds().top()
+                > window.find(("tile", 0usize)).bounds().top()
+        );
     })
     .unwrap();
 }
@@ -191,7 +244,12 @@ impl Sheet for Question {
 impl Render for Question {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         AdaptiveModalSheet::new("question", "A question", self, cx)
-            .child(div().id("text").track_focus(&self.ask_focus).child("Enter answers it"))
+            .child(
+                div()
+                    .id("text")
+                    .track_focus(&self.ask_focus)
+                    .child("Enter answers it"),
+            )
             .primary_action(Button::new("question.ask").label("Ask"))
     }
 }
@@ -200,7 +258,10 @@ impl Render for Question {
 async fn enter_that_no_control_takes_does_what_the_primary_action_does(cx: &mut TestAppContext) {
     let app = TestApp::new(cx).await;
     let (window, _) = app.window((820., 520.), cx, |_, cx| cx.new(|_| Page)).await;
-    let sheet = cx.new(|cx| Question { answers: 0, ask_focus: cx.focus_handle() });
+    let sheet = cx.new(|cx| Question {
+        answers: 0,
+        ask_focus: cx.focus_handle(),
+    });
     let shown = sheet.clone();
     act(window, cx, |window, cx| {
         open_sheet(&shown, window, cx);
@@ -209,5 +270,8 @@ async fn enter_that_no_control_takes_does_what_the_primary_action_does(cx: &mut 
     });
     act(window, cx, |window, cx| window.press("enter", cx));
     assert_eq!(sheet.read_with(cx, |s, _| s.answers), 1);
-    assert!(cx.update(|cx| is_sheet_open(sheet.entity_id(), cx)), "the sheet closes itself, when it is done");
+    assert!(
+        cx.update(|cx| is_sheet_open(sheet.entity_id(), cx)),
+        "the sheet closes itself, when it is done"
+    );
 }

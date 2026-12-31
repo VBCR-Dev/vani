@@ -120,12 +120,24 @@ fn a_key_never_set_here_is_the_swift_apps() {
         }),
         ..p
     };
-    assert_eq!(p.string("chromeExtensionID").as_deref(), Some("abcdefghijklmnopabcdefghijklmnop"));
-    assert_eq!((p.bool("similarResident"), p.value("other")), (Some(false), None));
+    assert_eq!(
+        p.string("chromeExtensionID").as_deref(),
+        Some("abcdefghijklmnopabcdefghijklmnop")
+    );
+    assert_eq!(
+        (p.bool("similarResident"), p.value("other")),
+        (Some(false), None)
+    );
     assert!(!p.file().exists(), "reading never writes");
 
     p.set("chromeExtensionID", Some(json!("mine"))).unwrap();
-    assert_eq!((p.string("chromeExtensionID").as_deref(), p.bool("similarResident")), (Some("mine"), Some(false)));
+    assert_eq!(
+        (
+            p.string("chromeExtensionID").as_deref(),
+            p.bool("similarResident")
+        ),
+        (Some("mine"), Some(false))
+    );
     // One removed here does not come back from there.
     for key in ["chromeExtensionID", "similarResident", "other"] {
         p.set(key, None).unwrap();

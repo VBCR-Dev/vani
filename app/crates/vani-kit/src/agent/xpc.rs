@@ -10,10 +10,13 @@ use std::time::Duration;
 
 use block2::{Block, ManualBlockEncoding, RcBlock};
 use objc2::rc::Retained;
-use objc2::runtime::{AnyObject, AnyProtocol, Bool, NSObject, NSObjectProtocol, ProtocolObject, Sel};
+use objc2::runtime::{
+    AnyObject, AnyProtocol, Bool, NSObject, NSObjectProtocol, ProtocolObject, Sel,
+};
 use objc2::{AllocAnyThread, DefinedClass, Message, define_class, ffi, msg_send, sel};
 use objc2_foundation::{
-    NSData, NSError, NSString, NSXPCConnection, NSXPCConnectionOptions, NSXPCInterface, NSXPCListener, NSXPCListenerDelegate,
+    NSData, NSError, NSString, NSXPCConnection, NSXPCConnectionOptions, NSXPCInterface,
+    NSXPCListener, NSXPCListenerDelegate,
 };
 
 use super::{AgentDataReply, AgentXPC, ReplyBox, client_requirement};
@@ -166,8 +169,16 @@ macro_rules! block_encoding {
     };
 }
 
-block_encoding!(TextsEncoding, (*mut NSString, *mut NSString), cr#"v24@?0@"NSString"8@"NSString"16"#);
-block_encoding!(DataEncoding, (*mut NSData, *mut NSString), cr#"v24@?0@"NSData"8@"NSString"16"#);
+block_encoding!(
+    TextsEncoding,
+    (*mut NSString, *mut NSString),
+    cr#"v24@?0@"NSString"8@"NSString"16"#
+);
+block_encoding!(
+    DataEncoding,
+    (*mut NSData, *mut NSString),
+    cr#"v24@?0@"NSData"8@"NSString"16"#
+);
 block_encoding!(TextEncoding, (*mut NSString), cr#"v16@?0@"NSString"8"#);
 block_encoding!(ErrorEncoding, (NonNull<NSError>), cr#"v16@?0@"NSError"8"#);
 block_encoding!(
@@ -195,7 +206,9 @@ fn text_object(text: Option<String>) -> Option<Retained<NSString>> {
 }
 
 fn pointer<T: Message>(object: &Option<Retained<T>>) -> *mut T {
-    object.as_ref().map_or(ptr::null_mut(), |object| Retained::as_ptr(object).cast_mut())
+    object.as_ref().map_or(ptr::null_mut(), |object| {
+        Retained::as_ptr(object).cast_mut()
+    })
 }
 
 /// Takes a reply that may be called once out of a block that could be called again.
@@ -342,16 +355,29 @@ define_class!(
 );
 
 pub(super) fn listen(service_name: &str, service: Arc<dyn AgentXPC>) -> anyhow::Result<()> {
-    let listener = NSXPCListener::initWithMachServiceName(NSXPCListener::alloc(), &NSString::from_str(service_name));
+    let listener = NSXPCListener::initWithMachServiceName(
+        NSXPCListener::alloc(),
+        &NSString::from_str(service_name),
+    );
     serve(&listener, service, Some(client_requirement()))?;
     // The agent listens until the process ends.
     std::mem::forget(listener);
     Ok(())
 }
 
-fn serve(listener: &NSXPCListener, service: Arc<dyn AgentXPC>, requirement: Option<String>) -> anyhow::Result<()> {
-    anyhow::ensure!(interface().is_some(), "the agent's XPC interface is not registered in this build");
-    let object = Service::alloc().set_ivars(ServiceIvars { service, requirement });
+fn serve(
+    listener: &NSXPCListener,
+    service: Arc<dyn AgentXPC>,
+    requirement: Option<String>,
+) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        interface().is_some(),
+        "the agent's XPC interface is not registered in this build"
+    );
+    let object = Service::alloc().set_ivars(ServiceIvars {
+        service,
+        requirement,
+    });
     // SAFETY: `init` is NSObject's.
     let object: Retained<Service> = unsafe { msg_send![super(object), init] };
     listener.setDelegate(Some(ProtocolObject::from_ref(&*object)));
@@ -386,7 +412,8 @@ fn call_over<T: Send + 'static>(
     connection.setRemoteObjectInterface(Some(&*interface()?));
     connection.resume();
     let failed = reply.clone();
-    let handler = RcBlock::with_encoding::<_, _, _, ErrorEncoding>(move |_: NonNull<NSError>| failed.close());
+    let handler =
+        RcBlock::with_encoding::<_, _, _, ErrorEncoding>(move |_: NonNull<NSError>| failed.close());
     let agent = Agent(connection.remoteObjectProxyWithErrorHandler(&handler));
     body(&agent, reply.clone());
     let answer = reply.wait(timeout);
@@ -407,21 +434,30 @@ impl Agent {
     /// # Safety
     /// The selector must take one object and then a reply block of `F`'s type.
     unsafe fn send<A, F: ?Sized>(&self, selector: Sel, argument: &A, reply: &Block<F>) {
-        type Send = unsafe extern "C-unwind" fn(*const AnyObject, Sel, *const c_void, *const c_void);
+        type Send =
+            unsafe extern "C-unwind" fn(*const AnyObject, Sel, *const c_void, *const c_void);
         // SAFETY: the caller vouches for the arguments; objc_msgSend is called through its method's own type.
         unsafe {
-            let send = std::mem::transmute::<unsafe extern "C-unwind" fn(), Send>(ffi::objc_msgSend);
-            send(Retained::as_ptr(&self.0), selector, ptr::from_ref(argument).cast(), ptr::from_ref(reply).cast());
+            let send =
+                std::mem::transmute::<unsafe extern "C-unwind" fn(), Send>(ffi::objc_msgSend);
+            send(
+                Retained::as_ptr(&self.0),
+                selector,
+                ptr::from_ref(argument).cast(),
+                ptr::from_ref(reply).cast(),
+            );
         }
     }
 
     unsafe fn send_for_data<A>(&self, selector: Sel, argument: &A, reply: AgentDataReply) {
         let reply = once(reply);
-        let block = RcBlock::with_encoding::<_, _, _, DataEncoding>(move |bytes: *mut NSData, error: *mut NSString| {
-            if let Some(reply) = reply() {
-                reply(data(bytes), text(error));
-            }
-        });
+        let block = RcBlock::with_encoding::<_, _, _, DataEncoding>(
+            move |bytes: *mut NSData, error: *mut NSString| {
+                if let Some(reply) = reply() {
+                    reply(data(bytes), text(error));
+                }
+            },
+        );
         // SAFETY: the caller vouches for the selector.
         unsafe { self.send(selector, argument, &*block) }
     }
@@ -429,23 +465,47 @@ impl Agent {
 
 // SAFETY of each send below: the selector and its types are `methods!`' own.
 impl AgentXPC for Agent {
-    fn start(&self, kind: &str, request: &[u8], reply: Box<dyn FnOnce(Option<String>, Option<String>) + Send>) {
-        type Send = unsafe extern "C-unwind" fn(*const AnyObject, Sel, *const NSString, *const NSData, *const TextsBlock);
+    fn start(
+        &self,
+        kind: &str,
+        request: &[u8],
+        reply: Box<dyn FnOnce(Option<String>, Option<String>) + Send>,
+    ) {
+        type Send = unsafe extern "C-unwind" fn(
+            *const AnyObject,
+            Sel,
+            *const NSString,
+            *const NSData,
+            *const TextsBlock,
+        );
         let reply = once(reply);
-        let block = RcBlock::with_encoding::<_, _, _, TextsEncoding>(move |id: *mut NSString, error: *mut NSString| {
-            if let Some(reply) = reply() {
-                reply(text(id), text(error));
-            }
-        });
+        let block = RcBlock::with_encoding::<_, _, _, TextsEncoding>(
+            move |id: *mut NSString, error: *mut NSString| {
+                if let Some(reply) = reply() {
+                    reply(text(id), text(error));
+                }
+            },
+        );
         let (kind, request) = (NSString::from_str(kind), NSData::with_bytes(request));
         // SAFETY: as above; the arguments outlive the call, and XPC copies the block.
         unsafe {
-            let send = std::mem::transmute::<unsafe extern "C-unwind" fn(), Send>(ffi::objc_msgSend);
-            send(Retained::as_ptr(&self.0), sel!(startWithKind:request:reply:), &*kind, &*request, &*block);
+            let send =
+                std::mem::transmute::<unsafe extern "C-unwind" fn(), Send>(ffi::objc_msgSend);
+            send(
+                Retained::as_ptr(&self.0),
+                sel!(startWithKind:request:reply:),
+                &*kind,
+                &*request,
+                &*block,
+            );
         }
     }
 
-    fn result(&self, job: &str, reply: Box<dyn FnOnce(Option<Vec<u8>>, bool, Option<String>) + Send>) {
+    fn result(
+        &self,
+        job: &str,
+        reply: Box<dyn FnOnce(Option<Vec<u8>>, bool, Option<String>) + Send>,
+    ) {
         let reply = once(reply);
         let block = RcBlock::with_encoding::<_, _, _, ResultEncoding>(
             move |bytes: *mut NSData, pending: Bool, error: *mut NSString| {
@@ -454,7 +514,13 @@ impl AgentXPC for Agent {
                 }
             },
         );
-        unsafe { self.send(sel!(resultWithJob:reply:), &*NSString::from_str(job), &*block) }
+        unsafe {
+            self.send(
+                sel!(resultWithJob:reply:),
+                &*NSString::from_str(job),
+                &*block,
+            )
+        }
     }
 
     fn find(&self, url: &str, reply: AgentDataReply) {
@@ -468,19 +534,43 @@ impl AgentXPC for Agent {
                 reply(text(error));
             }
         });
-        unsafe { self.send(sel!(markAppliedWithKey:reply:), &*NSString::from_str(key), &*block) }
+        unsafe {
+            self.send(
+                sel!(markAppliedWithKey:reply:),
+                &*NSString::from_str(key),
+                &*block,
+            )
+        }
     }
 
     fn ingest(&self, payload: &[u8], reply: AgentDataReply) {
-        unsafe { self.send_for_data(sel!(ingestWithPayload:reply:), &*NSData::with_bytes(payload), reply) }
+        unsafe {
+            self.send_for_data(
+                sel!(ingestWithPayload:reply:),
+                &*NSData::with_bytes(payload),
+                reply,
+            )
+        }
     }
 
     fn similar(&self, request: &[u8], reply: AgentDataReply) {
-        unsafe { self.send_for_data(sel!(similarWithRequest:reply:), &*NSData::with_bytes(request), reply) }
+        unsafe {
+            self.send_for_data(
+                sel!(similarWithRequest:reply:),
+                &*NSData::with_bytes(request),
+                reply,
+            )
+        }
     }
 
     fn contacts(&self, request: &[u8], reply: AgentDataReply) {
-        unsafe { self.send_for_data(sel!(contactsWithRequest:reply:), &*NSData::with_bytes(request), reply) }
+        unsafe {
+            self.send_for_data(
+                sel!(contactsWithRequest:reply:),
+                &*NSData::with_bytes(request),
+                reply,
+            )
+        }
     }
 
     fn export_diagnostic_bundle(&self, payload: &[u8], reply: AgentDataReply) {
@@ -498,7 +588,8 @@ impl AgentXPC for Agent {
         });
         // SAFETY: as above; XPC copies the block.
         unsafe {
-            let send = std::mem::transmute::<unsafe extern "C-unwind" fn(), Send>(ffi::objc_msgSend);
+            let send =
+                std::mem::transmute::<unsafe extern "C-unwind" fn(), Send>(ffi::objc_msgSend);
             send(Retained::as_ptr(&self.0), sel!(identityWithReply:), &*block);
         }
     }

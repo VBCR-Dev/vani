@@ -276,7 +276,11 @@ impl Bridge {
         let var = |name: &str| key.environment.get(name).filter(|v| !v.is_empty()).cloned();
         let mut b = lock(&self.state);
         if b.shut || b.host_gone {
-            let why = if b.shut { "vani is shutting down" } else { "vani's engine has stopped" };
+            let why = if b.shut {
+                "vani is shutting down"
+            } else {
+                "vani's engine has stopped"
+            };
             return Err(io::Error::new(io::ErrorKind::NotConnected, why));
         }
         if b.sessions.len() >= MAX_SESSIONS {

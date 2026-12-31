@@ -41,10 +41,14 @@ fn the_store_folder_is_made_for_this_user_alone() {
 #[cfg(target_os = "macos")]
 fn the_store_folder_is_the_containers_and_else_the_homes() {
     let (home, container) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    let granted = store_directory_for(&|_| None, home.path(), Some(container.path().to_owned())).unwrap();
+    let granted =
+        store_directory_for(&|_| None, home.path(), Some(container.path().to_owned())).unwrap();
     assert_eq!(granted, container.path().join("apply"));
     let groups = home.path().join("Library/Group Containers");
-    assert_eq!(store(&[], home.path()).unwrap(), groups.join(identifier()).join("apply"));
+    assert_eq!(
+        store(&[], home.path()).unwrap(),
+        groups.join(identifier()).join("apply")
+    );
 
     std::fs::remove_dir_all(&groups).unwrap();
     std::fs::write(&groups, "").unwrap();

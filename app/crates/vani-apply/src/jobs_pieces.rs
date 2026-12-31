@@ -15,9 +15,9 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, StyledExt as _, h_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    App, ClipboardItem, ElementId, EntityId, Global, Hsla, Image, ImageFormat, InteractiveElement, IntoElement,
-    ParentElement, RenderImage, RenderOnce, SharedString, StatefulInteractiveElement, Styled, StyledImage, SvgRenderer,
-    Window, div, hsla, img, px, relative,
+    App, ClipboardItem, ElementId, EntityId, Global, Hsla, Image, ImageFormat, InteractiveElement,
+    IntoElement, ParentElement, RenderImage, RenderOnce, SharedString, StatefulInteractiveElement,
+    Styled, StyledImage, SvgRenderer, Window, div, hsla, img, px, relative,
 };
 use vani_kit::job_list_presentation::{CompanyMonogram, JobScore, JobScoreGrade};
 use vani_kit::jobs::{Job, JobMark, JobView};
@@ -31,7 +31,11 @@ use crate::vani_apply_app::{Pane, show_pane};
 use crate::vani_chrome::{Chrome, SemanticTone, TextStyles, status};
 
 /// `element` with a tooltip, as Swift's `.help(…)`. `id` is the element's own among its siblings.
-pub fn helped(id: impl Into<ElementId>, help: impl Into<SharedString>, element: impl IntoElement) -> impl IntoElement {
+pub fn helped(
+    id: impl Into<ElementId>,
+    help: impl Into<SharedString>,
+    element: impl IntoElement,
+) -> impl IntoElement {
     let help = help.into();
     div()
         .id(id)
@@ -39,7 +43,9 @@ pub fn helped(id: impl Into<ElementId>, help: impl Into<SharedString>, element: 
         .flex_shrink_0()
         .max_w_full()
         .min_w_0()
-        .when(!help.is_empty(), |this| this.tooltip(move |window, cx| Tooltip::new(help.clone()).build(window, cx)))
+        .when(!help.is_empty(), |this| {
+            this.tooltip(move |window, cx| Tooltip::new(help.clone()).build(window, cx))
+        })
         .child(element)
 }
 
@@ -54,7 +60,10 @@ pub struct Chip {
 
 impl Chip {
     pub fn new(text: impl Into<SharedString>, tone: SemanticTone) -> Self {
-        Self { text: text.into(), tone }
+        Self {
+            text: text.into(),
+            tone,
+        }
     }
 
     /// The chip with a tooltip that says more.
@@ -95,22 +104,28 @@ impl CompanyAvatar {
     pub const DEFAULT_SIZE: f32 = 34.;
 
     pub fn new(company: impl Into<SharedString>, logo: Option<String>, size: f32) -> Self {
-        Self { company: company.into(), logo, size }
+        Self {
+            company: company.into(),
+            logo,
+            size,
+        }
     }
 }
 
 impl RenderOnce for CompanyAvatar {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let size = self.size;
-        let image = self.logo.and_then(|path| match CompanyLogoImages::cached_image(&path, cx) {
-            CompanyLogoImagesLookup::Hit(image) => Some(image),
-            CompanyLogoImagesLookup::Missing => None,
-            CompanyLogoImagesLookup::Uncached => {
-                // The monogram stands until the icon is read; then the view that drew this draws again.
-                CompanyLogoImages::load_for(&path, window.current_view(), cx);
-                None
-            }
-        });
+        let image = self
+            .logo
+            .and_then(|path| match CompanyLogoImages::cached_image(&path, cx) {
+                CompanyLogoImagesLookup::Hit(image) => Some(image),
+                CompanyLogoImagesLookup::Missing => None,
+                CompanyLogoImagesLookup::Uncached => {
+                    // The monogram stands until the icon is read; then the view that drew this draws again.
+                    CompanyLogoImages::load_for(&path, window.current_view(), cx);
+                    None
+                }
+            });
         let tile = div()
             .flex_shrink_0()
             .size(px(size))
@@ -125,7 +140,11 @@ impl RenderOnce for CompanyAvatar {
                 .border(px(0.5))
                 .border_color(cx.theme().foreground.opacity(0.12))
                 .p(px(size * 0.1))
-                .child(img(image).size_full().object_fit(gpui_kit::ObjectFit::Contain)),
+                .child(
+                    img(image)
+                        .size_full()
+                        .object_fit(gpui_kit::ObjectFit::Contain),
+                ),
             None => {
                 let m = CompanyMonogram::new(&self.company);
                 tile.bg(monogram_fill(m.hue))
@@ -154,7 +173,8 @@ pub enum CompanyLogoImagesLookup {
 }
 
 /// Reads and decodes the icon at a path, off the UI thread.
-pub type CompanyLogoImagesDecoder = Arc<dyn Fn(&str, SvgRenderer) -> Option<Arc<RenderImage>> + Send + Sync>;
+pub type CompanyLogoImagesDecoder =
+    Arc<dyn Fn(&str, SvgRenderer) -> Option<Arc<RenderImage>> + Send + Sync>;
 
 /// Decoded company icons by file path, so a list of a thousand rows reads each file once, off the UI thread. A file
 /// that does not decode is remembered as absent. Icons are refetched monthly at the same path; a running app keeps the
@@ -218,11 +238,16 @@ impl CompanyLogoImages {
         let mut guard = shared.borrow_mut();
         let this = &mut *guard;
         this.tick += 1;
-        let Some((image, used)) = this.entries.get_mut(path) else { return CompanyLogoImagesLookup::Uncached };
+        let Some((image, used)) = this.entries.get_mut(path) else {
+            return CompanyLogoImagesLookup::Uncached;
+        };
         this.by_use.remove(used);
         *used = this.tick;
         this.by_use.insert(this.tick, path.to_owned());
-        image.clone().map_or(CompanyLogoImagesLookup::Missing, CompanyLogoImagesLookup::Hit)
+        image.clone().map_or(
+            CompanyLogoImagesLookup::Missing,
+            CompanyLogoImagesLookup::Hit,
+        )
     }
 
     /// The icon at `path`, read once however many ask for it.
@@ -297,7 +322,9 @@ impl CompanyLogoImages {
             dropped.extend(old);
         }
         while self.entries.len() > self.max_entries {
-            let Some((_, oldest)) = self.by_use.pop_first() else { break };
+            let Some((_, oldest)) = self.by_use.pop_first() else {
+                break;
+            };
             dropped.extend(self.entries.remove(&oldest).and_then(|(image, _)| image));
         }
         dropped
@@ -308,7 +335,9 @@ impl CompanyLogoImages {
     pub fn decode_image(path: &str, svg: SvgRenderer) -> Option<Arc<RenderImage>> {
         let file = std::fs::File::open(path).ok()?;
         let mut bytes = Vec::new();
-        file.take(Self::MAX_FILE_BYTES + 1).read_to_end(&mut bytes).ok()?;
+        file.take(Self::MAX_FILE_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .ok()?;
         if bytes.len() as u64 > Self::MAX_FILE_BYTES {
             return None;
         }
@@ -327,7 +356,12 @@ impl CompanyLogoImages {
     pub fn reset(max_entries: usize, decoder: CompanyLogoImagesDecoder, cx: &mut App) {
         let shared = shared_logos(cx);
         let generation = shared.borrow().generation + 1;
-        let old = shared.replace(Self { max_entries, decoder, generation, ..Self::default() });
+        let old = shared.replace(Self {
+            max_entries,
+            decoder,
+            generation,
+            ..Self::default()
+        });
         for image in old.entries.into_values().filter_map(|(image, _)| image) {
             cx.drop_image(image, None);
         }
@@ -389,7 +423,9 @@ impl RenderOnce for TriageNowButton {
                     ManualRunOptions::backlog_help_for_schedule(
                         self.waiting,
                         schedule.and_then(|s| s.kept),
-                        schedule.and_then(|s| s.unkept.as_ref()).and_then(|u| u.advance_per_run),
+                        schedule
+                            .and_then(|s| s.unkept.as_ref())
+                            .and_then(|u| u.advance_per_run),
                     )
                 },
                 str::to_owned,
@@ -404,7 +440,10 @@ impl RenderOnce for TriageNowButton {
             .tooltip(help)
             .on_click(move |_, _, cx| {
                 pipeline.update(cx, |m, cx| m.propose_run(ManualRunOptions::BACKLOG, cx));
-                let proposed = pipeline.read(cx).run_sheet().is_some_and(|s| s.source == RunSheetSource::TriageNow);
+                let proposed = pipeline
+                    .read(cx)
+                    .run_sheet()
+                    .is_some_and(|s| s.source == RunSheetSource::TriageNow);
                 if proposed {
                     show_pane(Pane::Pipeline, cx);
                 }
@@ -422,7 +461,11 @@ pub struct StatePill {
 
 impl StatePill {
     pub fn new(symbol: IconName, text: impl Into<SharedString>, tone: SemanticTone) -> Self {
-        Self { symbol, text: text.into(), tone }
+        Self {
+            symbol,
+            text: text.into(),
+            tone,
+        }
     }
 }
 
@@ -492,7 +535,9 @@ impl RenderOnce for JobBadge {
         div().flex_shrink_0().children(self.mark.map(|mark| {
             let word = mark.raw_value();
             let capitalized = word[..1].to_uppercase() + &word[1..];
-            let symbol = Icon::new(Self::symbol_for_mark(mark)).with_size(px(15.)).text_color(Self::tint(mark, cx));
+            let symbol = Icon::new(Self::symbol_for_mark(mark))
+                .with_size(px(15.))
+                .text_color(Self::tint(mark, cx));
             helped("mark", capitalized, symbol)
         }))
     }
@@ -510,7 +555,12 @@ pub fn fit_tone_code(code: &str) -> SemanticTone {
 }
 
 pub fn fit_tone(job: &Job) -> SemanticTone {
-    fit_tone_code(job.triage.as_ref().and_then(|t| t.get("role_fit")).map_or("none", String::as_str))
+    fit_tone_code(
+        job.triage
+            .as_ref()
+            .and_then(|t| t.get("role_fit"))
+            .map_or("none", String::as_str),
+    )
 }
 
 pub fn batch_tone(state: &RetriageRowState) -> SemanticTone {
@@ -531,7 +581,11 @@ pub struct ScoreBar {
 impl ScoreBar {
     /// Nothing for a score that is not a number.
     fn fraction(&self) -> f32 {
-        if self.value.is_finite() { (self.value.clamp(0., 100.) / 100.) as f32 } else { 0. }
+        if self.value.is_finite() {
+            (self.value.clamp(0., 100.) / 100.) as f32
+        } else {
+            0.
+        }
     }
 
     fn tint(&self, cx: &App) -> Hsla {
@@ -550,7 +604,13 @@ impl RenderOnce for ScoreBar {
             .rounded_full()
             .overflow_hidden()
             .bg(cx.theme().muted)
-            .child(div().h_full().w(relative(self.fraction())).rounded_full().bg(self.tint(cx)))
+            .child(
+                div()
+                    .h_full()
+                    .w(relative(self.fraction()))
+                    .rounded_full()
+                    .bg(self.tint(cx)),
+            )
     }
 }
 
@@ -566,31 +626,43 @@ pub struct BackToTopButton {
 }
 
 impl BackToTopButton {
-    pub fn new(id: impl Into<ElementId>, shown: bool, scroll: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        Self { id: id.into(), shown, scroll: Rc::new(scroll) }
+    pub fn new(
+        id: impl Into<ElementId>,
+        shown: bool,
+        scroll: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            shown,
+            scroll: Rc::new(scroll),
+        }
     }
 }
 
 impl RenderOnce for BackToTopButton {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let scroll = self.scroll;
-        div().absolute().bottom(px(12.)).right(px(16.)).when(self.shown, |this| {
-            this.child(
-                div()
-                    .rounded_full()
-                    .bg(cx.theme().popover)
-                    .border_1()
-                    .border_color(cx.theme().border)
-                    .shadow_md()
-                    .occlude()
-                    .child(
-                        AccessibleIconButton::new(self.id, "Back to top", IconName::ArrowUp)
-                            .hit_target(32.)
-                            .tint(cx.theme().foreground)
-                            .on_click(move |_, window, cx| scroll(window, cx)),
-                    ),
-            )
-        })
+        div()
+            .absolute()
+            .bottom(px(12.))
+            .right(px(16.))
+            .when(self.shown, |this| {
+                this.child(
+                    div()
+                        .rounded_full()
+                        .bg(cx.theme().popover)
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .shadow_md()
+                        .occlude()
+                        .child(
+                            AccessibleIconButton::new(self.id, "Back to top", IconName::ArrowUp)
+                                .hit_target(32.)
+                                .tint(cx.theme().foreground)
+                                .on_click(move |_, window, cx| scroll(window, cx)),
+                        ),
+                )
+            })
     }
 }
 
@@ -603,7 +675,9 @@ pub fn job_details_text(job: &Job, description: Option<&str>) -> String {
     let mut lines = vec![heading];
     lines.extend(job.where_label().filter(|w| !w.is_empty()));
     lines.extend(job.share_link().or_else(|| job.posting_link()));
-    let description = description.or(job.description.as_deref()).unwrap_or_default();
+    let description = description
+        .or(job.description.as_deref())
+        .unwrap_or_default();
     if !description.is_empty() {
         lines.push(String::new());
         lines.push(description.to_owned());
@@ -613,7 +687,10 @@ pub fn job_details_text(job: &Job, description: Option<&str>) -> String {
 
 /// Puts a job's details on the clipboard.
 pub fn copy_job_details_to_pasteboard(job: &Job, description: Option<&str>, cx: &mut App) {
-    cx.write_to_clipboard(ClipboardItem::new_string(job_details_text(job, description)));
+    cx.write_to_clipboard(ClipboardItem::new_string(job_details_text(
+        job,
+        description,
+    )));
 }
 
 #[cfg(test)]

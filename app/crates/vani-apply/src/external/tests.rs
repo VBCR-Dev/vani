@@ -22,7 +22,10 @@ fn only_web_links_open(cx: &mut TestAppContext) {
         assert_eq!(cx.opened_url(), None);
     }
     assert!(cx.update(|cx| open("https://jobs.example.invalid/1?a=b", cx)));
-    assert_eq!(cx.opened_url().as_deref(), Some("https://jobs.example.invalid/1?a=b"));
+    assert_eq!(
+        cx.opened_url().as_deref(),
+        Some("https://jobs.example.invalid/1?a=b")
+    );
 }
 
 #[gpui_kit::test]
@@ -64,10 +67,19 @@ async fn one_file_is_asked_for_as_one_file(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 async fn a_panel_that_did_not_open_is_an_alert(cx: &mut TestAppContext) {
     let app = TestApp::new(cx).await;
-    let alert =
-        |cx: &TestAppContext| app.models.feedback.read_with(cx, |f, _| f.current_alert().map(|a| a.message.clone()));
+    let alert = |cx: &TestAppContext| {
+        app.models
+            .feedback
+            .read_with(cx, |f, _| f.current_alert().map(|a| a.message.clone()))
+    };
     assert_eq!(cx.update(|cx| panel_answer::<PathBuf>(Ok(None), cx)), None);
     assert_eq!(alert(cx), None);
-    assert_eq!(cx.update(|cx| panel_answer::<PathBuf>(Err(anyhow::anyhow!("no portal")), cx)), None);
-    assert_eq!(alert(cx).as_deref(), Some("The file panel could not be opened."));
+    assert_eq!(
+        cx.update(|cx| panel_answer::<PathBuf>(Err(anyhow::anyhow!("no portal")), cx)),
+        None
+    );
+    assert_eq!(
+        alert(cx).as_deref(),
+        Some("The file panel could not be opened.")
+    );
 }

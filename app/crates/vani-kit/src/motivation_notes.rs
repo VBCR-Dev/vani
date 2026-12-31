@@ -20,7 +20,10 @@ wire_struct!(MotivationNotes);
 
 impl WireStruct for MotivationNotes {
     fn from_wire(c: &WireObject) -> Result<Self, WireError> {
-        Ok(Self { text: c.required("motivation_notes")?, max_bytes: c.required("max_bytes")? })
+        Ok(Self {
+            text: c.required("motivation_notes")?,
+            max_bytes: c.required("max_bytes")?,
+        })
     }
 }
 
@@ -42,7 +45,12 @@ impl MotivationNotesClient {
         state_dir: Option<String>,
         timeout: Duration,
     ) -> Self {
-        Self { vani_binary: vani_binary.into(), config_path, state_dir, timeout }
+        Self {
+            vani_binary: vani_binary.into(),
+            config_path,
+            state_dir,
+            timeout,
+        }
     }
 
     pub fn load(&self) -> anyhow::Result<MotivationNotes> {

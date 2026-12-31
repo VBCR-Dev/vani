@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::agent::XPCAgentClient;
@@ -138,7 +138,11 @@ impl SimilarLabels {
         let mut index: HashMap<String, usize> = HashMap::new();
         let mut req = SimilarLabelsRequest::default();
         // By key: `answers` is sorted.
-        for a in bank.answers.values().filter(|a| dedup::offered(a, &bank.settings)) {
+        for a in bank
+            .answers
+            .values()
+            .filter(|a| dedup::offered(a, &bank.settings))
+        {
             for raw in std::iter::once(&a.key).chain(&a.labels) {
                 let text = classifier::prefix_utf16(raw, 300);
                 if text.is_empty() {
@@ -182,7 +186,10 @@ impl SimilarLabels {
     }
 
     /// The reply's pairs by key, or why it cannot be trusted.
-    fn pairs(req: &SimilarLabelsRequest, reply: SimilarLabelsReply) -> Result<SimilarResult, String> {
+    fn pairs(
+        req: &SimilarLabelsRequest,
+        reply: SimilarLabelsReply,
+    ) -> Result<SimilarResult, String> {
         if !reply.available {
             return Err(reply
                 .reason
@@ -206,9 +213,17 @@ impl SimilarLabels {
                         continue;
                     }
                     if out.len() >= Self::MAX_PAIRS {
-                        return Err(format!("vani returned more than {} similar pairs", Self::MAX_PAIRS));
+                        return Err(format!(
+                            "vani returned more than {} similar pairs",
+                            Self::MAX_PAIRS
+                        ));
                     }
-                    out.push(SimilarPair::new(key.0.clone(), key.1.clone(), p.cos, p.tier.clone()));
+                    out.push(SimilarPair::new(
+                        key.0.clone(),
+                        key.1.clone(),
+                        p.cos,
+                        p.tier.clone(),
+                    ));
                 }
             }
         }
@@ -225,7 +240,13 @@ impl SimilarLabels {
     ) -> Map<String, Value> {
         let raw = vani_process::call_raw(
             &self.vani_binary,
-            &["answers", "similar", "--json", "--timeout", &format!("{vani_seconds}s")],
+            &[
+                "answers",
+                "similar",
+                "--json",
+                "--timeout",
+                &format!("{vani_seconds}s"),
+            ],
             self.config_path.as_deref(),
             self.state_dir.as_deref(),
             Some(&data(request)),
@@ -270,7 +291,9 @@ impl SimilarBackend for SimilarLabels {
         };
         let left = hard_limit.saturating_duration_since(Instant::now());
         let reply = if left < Self::MIN_FALLBACK_SECONDS {
-            unavailable(&format!("{why}, and no time was left to run vani on its own"))
+            unavailable(&format!(
+                "{why}, and no time was left to run vani on its own"
+            ))
         } else {
             // vani's own deadline keeps the one-shot's 2 s of slack under the kill where the budget allows it.
             let vani_seconds = (left.as_secs() as i64 - 2).clamp(1, VANI_SECONDS);
@@ -324,7 +347,9 @@ pub fn request(req: &Map<String, Value>) -> Option<SimilarOpRequest> {
         return None;
     }
     let readable = |s: &&str| {
-        s.len() <= 4 * MAX_TEXT_SCALARS && s.chars().count() <= MAX_TEXT_SCALARS && !s.trim().is_empty()
+        s.len() <= 4 * MAX_TEXT_SCALARS
+            && s.chars().count() <= MAX_TEXT_SCALARS
+            && !s.trim().is_empty()
     };
     let texts = raw
         .iter()
@@ -333,7 +358,12 @@ pub fn request(req: &Map<String, Value>) -> Option<SimilarOpRequest> {
     let split = usize::try_from(exact_int(req.get("split"))?).ok()?;
     let min_cos = req.get("min_cos")?.as_f64()?;
     ((1..texts.len()).contains(&split) && (0.0..=1.0).contains(&min_cos)).then_some(
-        SimilarOpRequest { split, is_private: req.get("private")?.as_bool()?, min_cos, texts },
+        SimilarOpRequest {
+            split,
+            is_private: req.get("private")?.as_bool()?,
+            min_cos,
+            texts,
+        },
     )
 }
 
@@ -356,7 +386,8 @@ pub fn request_from_data(data: &[u8]) -> Option<SimilarOpRequest> {
 /// error string; a check that could not run is an `available:false` reply.
 pub fn agent_reply(request: &[u8], backend: &dyn SimilarBackend) -> Result<Vec<u8>, String> {
     let r = request_from_data(request).ok_or("not a similar request (SimilarOp.request)")?;
-    serde_json::to_vec(&backend.similar(&r)).map_err(|_| "the reply could not be encoded".to_owned())
+    serde_json::to_vec(&backend.similar(&r))
+        .map_err(|_| "the reply could not be encoded".to_owned())
 }
 
 /// The reply to a check that did not run; `reason` is cut at 200 characters.
@@ -374,7 +405,10 @@ pub fn checked(object: &Map<String, Value>, r: &SimilarOpRequest) -> Map<String,
     match object.get("available").and_then(Value::as_bool) {
         None => return unavailable("vani's similar reply had no availability"),
         Some(false) => {
-            let reason = object.get("reason").and_then(Value::as_str).filter(|r| !r.is_empty());
+            let reason = object
+                .get("reason")
+                .and_then(Value::as_str)
+                .filter(|r| !r.is_empty());
             return unavailable(reason.unwrap_or("vani reported no reason"));
         }
         Some(true) => {}
@@ -395,8 +429,14 @@ pub fn checked(object: &Map<String, Value>, r: &SimilarOpRequest) -> Map<String,
     let pair = |p: &Value| {
         let a = exact_int(p.get("a")).filter(|a| (0..split).contains(a))?;
         let b = exact_int(p.get("b")).filter(|b| (split..count).contains(b))?;
-        let cos = p.get("cos")?.as_f64().filter(|c| (-1.0..=1.0).contains(c))?;
-        let tier = p.get("tier")?.as_str().filter(|t| matches!(*t, "likely" | "possible"))?;
+        let cos = p
+            .get("cos")?
+            .as_f64()
+            .filter(|c| (-1.0..=1.0).contains(c))?;
+        let tier = p
+            .get("tier")?
+            .as_str()
+            .filter(|t| matches!(*t, "likely" | "possible"))?;
         Some(json!({ "a": a, "b": b, "cos": cos, "tier": tier }))
     };
     let Some(pairs) = raw.iter().map(pair).collect::<Option<Vec<_>>>() else {
@@ -483,7 +523,9 @@ impl SimilarOpTiming {
     /// boolean warm for the resident process only.
     pub fn from_value(any: Option<&Value>) -> Option<Self> {
         let o = any?.as_object()?;
-        if o.keys().any(|k| !matches!(k.as_str(), "ms" | "via" | "warm")) {
+        if o.keys()
+            .any(|k| !matches!(k.as_str(), "ms" | "via" | "warm"))
+        {
             return None;
         }
         let ms = exact_int(o.get("ms")).filter(|ms| (0..=Self::MAX_MS).contains(ms))?;

@@ -16,12 +16,15 @@ use vani_kit::agent_launch::AgentLaunch;
 use vani_kit::audit::AuditClient;
 use vani_kit::bank::{Answer, Bank, FieldKind, MAX_BANK_BYTES, Settings, iso_now};
 use vani_kit::bank_store::{
-    ActivityEntry, ActivityEntryEvent, BankStore, BankStoreActivityStamp, BankStoreBackupNotRemoved,
-    BankStoreBankStamp, PathProbeLeaf, ReplaceResult, Snapshot, Source, leaf,
+    ActivityEntry, ActivityEntryEvent, BankStore, BankStoreActivityStamp,
+    BankStoreBackupNotRemoved, BankStoreBankStamp, PathProbeLeaf, ReplaceResult, Snapshot, Source,
+    leaf,
 };
 use vani_kit::bank_validator::{BankError, validate_json};
 use vani_kit::chrome_connector::{ChromeConnector, ChromeConnectorBrowser, ChromeConnectorStatus};
-use vani_kit::contacts::{self, ContactsClient, ContactsRunning as _, JarvisLocation, JarvisLocationState};
+use vani_kit::contacts::{
+    self, ContactsClient, ContactsRunning as _, JarvisLocation, JarvisLocationState,
+};
 use vani_kit::cover_letter::CoverLetterClient;
 use vani_kit::dedup::{self, DedupCluster, DedupMergePlan};
 use vani_kit::demo_mode;
@@ -171,10 +174,22 @@ struct Written {
 }
 
 impl Written {
-    fn after(store: &BankStore, snapshot: Snapshot, previous: Option<&BankStoreActivityStamp>) -> Self {
+    fn after(
+        store: &BankStore,
+        snapshot: Snapshot,
+        previous: Option<&BankStoreActivityStamp>,
+    ) -> Self {
         let stamp = store.activity_stamp();
-        let entries = if Some(&stamp) == previous { None } else { recent_activity(store).ok() };
-        Self { snapshot, stamp, entries }
+        let entries = if Some(&stamp) == previous {
+            None
+        } else {
+            recent_activity(store).ok()
+        };
+        Self {
+            snapshot,
+            stamp,
+            entries,
+        }
     }
 }
 
@@ -187,7 +202,9 @@ impl AppModel {
         match BankStore::shared() {
             Ok(store) => {
                 // A rig leaves the owner's login items alone.
-                let arguments: Vec<String> = std::env::args_os().map(|a| a.to_string_lossy().into_owned()).collect();
+                let arguments: Vec<String> = std::env::args_os()
+                    .map(|a| a.to_string_lossy().into_owned())
+                    .collect();
                 if !is_demo && AgentLaunch::from(&arguments).0 == AgentLaunch::Register {
                     let vani = options.vani.clone().unwrap_or_else(vani_binary);
                     options.schedule = ScheduleUnit::for_current_user(&vani, &store.directory);
@@ -202,11 +219,17 @@ impl AppModel {
         }
     }
 
-    pub fn with_store(store: Option<Arc<BankStore>>, options: AppModelOptions, cx: &mut Context<Self>) -> Self {
+    pub fn with_store(
+        store: Option<Arc<BankStore>>,
+        options: AppModelOptions,
+        cx: &mut Context<Self>,
+    ) -> Self {
         // Without a store folder there is nowhere to keep a setting: under the null device every read is empty and
         // every write fails, which `SettingsWriter` says on stderr.
         let nowhere = if cfg!(windows) { "NUL" } else { "/dev/null" };
-        let folder = store.as_ref().map_or_else(|| PathBuf::from(nowhere), |s| s.directory.clone());
+        let folder = store
+            .as_ref()
+            .map_or_else(|| PathBuf::from(nowhere), |s| s.directory.clone());
         let preferences = Preferences::in_store(&folder);
         let ticks = options.auto_start_timer.then(|| {
             // Re-read when a browser writes: a stat of bank.json every tick, the read itself (in the background)
@@ -214,7 +237,9 @@ impl AppModel {
             cx.spawn(async move |this, cx| {
                 loop {
                     cx.background_executor().timer(Self::TICK).await;
-                    let Ok(tick) = this.update(cx, |m, cx| m.reload_if_changed(cx)) else { return };
+                    let Ok(tick) = this.update(cx, |m, cx| m.reload_if_changed(cx)) else {
+                        return;
+                    };
                     tick.await;
                 }
             })
@@ -236,9 +261,7 @@ impl AppModel {
             extension_id: preferences
                 .string(EXTENSION_ID_KEY)
                 .unwrap_or_else(|| ChromeConnector::DEFAULT_EXTENSION_ID.to_owned()),
-            allow_unpacked_chrome_extension: preferences
-                .bool(ALLOW_UNPACKED_KEY)
-                .unwrap_or(false),
+            allow_unpacked_chrome_extension: preferences.bool(ALLOW_UNPACKED_KEY).unwrap_or(false),
             agent_answers: None,
             // Shown as a set up computer shows it.
             demo_schedule_on: true,
@@ -321,7 +344,9 @@ impl AppModel {
 
     /// The size of the stored bank, encoded once per snapshot rather than once per render.
     pub fn bank_bytes(&self) -> usize {
-        *self.bank_bytes_cache.get_or_init(|| (self.seams.measure_bank)(&self.snapshot.bank))
+        *self
+            .bank_bytes_cache
+            .get_or_init(|| (self.seams.measure_bank)(&self.snapshot.bank))
     }
 
     pub fn feedback(&self) -> Option<&Entity<FeedbackCoordinator>> {
@@ -377,7 +402,8 @@ impl AppModel {
 
     pub fn set_onboarding_step(&mut self, step: i64, cx: &mut Context<Self>) {
         self.onboarding_step = step;
-        self.settings_writer.set(WIZARD_STEP_KEY, Some(json!(step)), cx);
+        self.settings_writer
+            .set(WIZARD_STEP_KEY, Some(json!(step)), cx);
         cx.notify();
     }
 
@@ -410,11 +436,18 @@ impl AppModel {
                     }
                 });
             });
-            feedback.update(cx, |f, cx| f.present_notice(message, APP_TITLE, Some(on_dismiss), cx));
+            feedback.update(cx, |f, cx| {
+                f.present_notice(message, APP_TITLE, Some(on_dismiss), cx)
+            });
         }
     }
 
-    pub fn present_action_error(&mut self, error: UserFacingError, on_retry: Option<Action>, cx: &mut Context<Self>) {
+    pub fn present_action_error(
+        &mut self,
+        error: UserFacingError,
+        on_retry: Option<Action>,
+        cx: &mut Context<Self>,
+    ) {
         let message = error.message.clone();
         self.action_error = Some(message.clone());
         cx.notify();
@@ -428,15 +461,19 @@ impl AppModel {
                     }
                 });
             });
-            feedback.update(cx, |f, cx| f.present_error(error, APP_TITLE, on_retry, Some(on_dismiss), cx));
+            feedback.update(cx, |f, cx| {
+                f.present_error(error, APP_TITLE, on_retry, Some(on_dismiss), cx)
+            });
         }
     }
 
     /// The sheet that is up shows it, else the window's alert. Called from work that has left the view's own
     /// update: a sheet takes it by changing itself.
     fn report_action_error(&mut self, error: UserFacingError, cx: &mut Context<Self>) {
-        let taken =
-            self.feedback.as_ref().is_some_and(|f| f.update(cx, |f, cx| f.report_error(&error.message, cx)));
+        let taken = self
+            .feedback
+            .as_ref()
+            .is_some_and(|f| f.update(cx, |f, cx| f.report_error(&error.message, cx)));
         if !taken {
             self.present_action_error(error, None, cx);
         }
@@ -488,7 +525,10 @@ impl AppModel {
             Ok(s) => s.target_summary_client(&self.vani),
             Err(e) => TargetSummaryClient::new(
                 &self.vani,
-                TargetSummaryClientOptions { refusal: Some(e.to_string()), ..Default::default() },
+                TargetSummaryClientOptions {
+                    refusal: Some(e.to_string()),
+                    ..Default::default()
+                },
             ),
         }
     }
@@ -496,7 +536,9 @@ impl AppModel {
     /// The Jobs client for the wizard's board add and remove, which write the configured config: refused, with the
     /// reason, when the saved settings cannot be read, so no board lands in the default config.
     pub fn board_write_client(&self) -> anyhow::Result<JobsClient> {
-        Ok(self.settings_for_write()?.jobs_client(&self.vani, resident()))
+        Ok(self
+            .settings_for_write()?
+            .jobs_client(&self.vani, resident()))
     }
 
     /// The saved draft settings read from disk now (a missing file is the defaults), for a client that writes.
@@ -528,7 +570,11 @@ impl AppModel {
     /// draft runner and gets the keys drafting gets (never read here: on the anthropic path `anthropic-account`
     /// adds them). Its estimate and clear start `vani` with no key.
     pub fn retriage_client(&self) -> RetriageClient {
-        RetriageClient::new(self.draft_runner(), RetriageClient::RUN_TIMEOUT, RetriageClient::QUICK_TIMEOUT)
+        RetriageClient::new(
+            self.draft_runner(),
+            RetriageClient::RUN_TIMEOUT,
+            RetriageClient::QUICK_TIMEOUT,
+        )
     }
 
     /// `vani jobs resume` for the Jobs tab's Resume card: a build asks Opus, so it runs through the draft runner and
@@ -541,7 +587,11 @@ impl AppModel {
     /// `vani doctor` for the Pipeline tab's doctor: a review asks Opus, so it runs through the draft runner like a
     /// re-triage. Its estimate and `--last` start `vani` with no key.
     pub fn doctor_client(&self) -> DoctorClient {
-        DoctorClient::new(self.draft_runner(), DoctorClient::QUICK_TIMEOUT, DoctorClient::RUN_TIMEOUT)
+        DoctorClient::new(
+            self.draft_runner(),
+            DoctorClient::QUICK_TIMEOUT,
+            DoctorClient::RUN_TIMEOUT,
+        )
     }
 
     /// `vani jobs cover` for the Resume card's letter. Build spends the draft budget. Use does not.
@@ -568,7 +618,8 @@ impl AppModel {
             return Completion::ready(());
         }
         run(cx, async move |this, cx| {
-            let ask = cx.update(|cx| blocking(cx, || XPCAgentClient::default().identity().is_some()));
+            let ask =
+                cx.update(|cx| blocking(cx, || XPCAgentClient::default().identity().is_some()));
             let answers = ask.await;
             let _ = this.update(cx, |m, cx| {
                 m.agent_answers = Some(answers);
@@ -598,7 +649,9 @@ impl AppModel {
             Some(false) if cfg!(windows) => {
                 "Not available on Windows yet: browsers cannot ask for drafts and suggestions."
             }
-            Some(false) => "Not found in this copy of the app: browsers cannot ask for drafts and suggestions.",
+            Some(false) => {
+                "Not found in this copy of the app: browsers cannot ask for drafts and suggestions."
+            }
             None => "Checking…",
         }
     }
@@ -607,7 +660,9 @@ impl AppModel {
 
     /// Reads whether the schedule agent is on. Nothing where this app cannot turn it on.
     pub fn refresh_schedule(&mut self, cx: &mut Context<Self>) -> Completion<()> {
-        let Some(unit) = self.schedule.unit.clone() else { return Completion::ready(()) };
+        let Some(unit) = self.schedule.unit.clone() else {
+            return Completion::ready(());
+        };
         let token = self.schedule.epoch.current();
         run(cx, async move |this, cx| {
             let read = cx.update(|cx| blocking(cx, move || unit.read()));
@@ -633,12 +688,28 @@ impl AppModel {
                 ScheduleToggleRegistration::NotRegistered
             };
             let daemon = PipelineStatusDaemon::new(self.demo_schedule_on);
-            return Some(ScheduleToggle::make(registration, None, Some(&daemon), false, &ScheduleAgentBundleCopy::Ready));
+            return Some(ScheduleToggle::make(
+                registration,
+                None,
+                Some(&daemon),
+                false,
+                &ScheduleAgentBundleCopy::Ready,
+            ));
         }
-        let Schedule { unit, copy, registration, error, is_busy, .. } = &self.schedule;
+        let Schedule {
+            unit,
+            copy,
+            registration,
+            error,
+            is_busy,
+            ..
+        } = &self.schedule;
         unit.as_ref()?;
         let toggle = ScheduleToggle::make(*registration, error.as_deref(), daemon, false, copy);
-        Some(ScheduleToggle { is_enabled: toggle.is_enabled && !is_busy, ..toggle })
+        Some(ScheduleToggle {
+            is_enabled: toggle.is_enabled && !is_busy,
+            ..toggle
+        })
     }
 
     /// Registers the schedule agent, or unregisters it, which ends the daemon first.
@@ -648,7 +719,12 @@ impl AppModel {
             cx.notify();
             return Completion::ready(());
         }
-        let Some(unit) = self.schedule.unit.clone().filter(|_| !self.schedule.is_busy) else {
+        let Some(unit) = self
+            .schedule
+            .unit
+            .clone()
+            .filter(|_| !self.schedule.is_busy)
+        else {
             return Completion::ready(());
         };
         self.schedule.is_busy = true;
@@ -659,7 +735,11 @@ impl AppModel {
         run(cx, async move |this, cx| {
             let change = cx.update(|cx| {
                 blocking(cx, move || {
-                    let changed = if on { unit.register() } else { unit.unregister() };
+                    let changed = if on {
+                        unit.register()
+                    } else {
+                        unit.unregister()
+                    };
                     (changed, unit.read())
                 })
             });
@@ -713,7 +793,8 @@ impl AppModel {
 
     /// The runner for the saved settings; it refuses every launch when the file is unreadable.
     pub fn draft_runner(&self) -> DraftRunner {
-        let keys = DraftRunnerKeySource::AnthropicAccount(drafting::locate(&drafting::candidates()));
+        let keys =
+            DraftRunnerKeySource::AnthropicAccount(drafting::locate(&drafting::candidates()));
         match &self.store {
             Some(store) => DraftSettings::runner_loading_from(&store.directory, &self.vani, keys),
             None => DraftSettings::default().runner(
@@ -728,13 +809,17 @@ impl AppModel {
 
     pub fn save_draft_settings(&mut self, settings: DraftSettings, cx: &mut Context<Self>) {
         let Some(store) = self.store.clone() else {
-            let why = self.store_error().unwrap_or("Vani Apply's folder is unavailable.");
+            let why = self
+                .store_error()
+                .unwrap_or("Vani Apply's folder is unavailable.");
             self.set_action_error(format!("Settings were not saved: {why}"), cx);
             return;
         };
         if let Err(e) = settings.save(&store.directory) {
             let error = mapped(&e.into());
-            let retry = Self::retry(&error, cx, move |m, cx| m.save_draft_settings(settings.clone(), cx));
+            let retry = Self::retry(&error, cx, move |m, cx| {
+                m.save_draft_settings(settings.clone(), cx)
+            });
             self.present_action_error(error, retry, cx);
         }
         self.refresh_draft_settings(cx);
@@ -749,9 +834,14 @@ impl AppModel {
         blocking(cx, || {
             let candidates = drafting::candidates();
             let Some(launcher) = drafting::locate(&candidates) else {
-                let folders: Vec<String> =
-                    candidates.iter().filter_map(|p| Some(p.parent()?.display().to_string())).collect();
-                return Err(format!("anthropic-account is not installed in {}.", folders.join(" or ")));
+                let folders: Vec<String> = candidates
+                    .iter()
+                    .filter_map(|p| Some(p.parent()?.display().to_string()))
+                    .collect();
+                return Err(format!(
+                    "anthropic-account is not installed in {}.",
+                    folders.join(" or ")
+                ));
             };
             drafting::list(&launcher, drafting::LIST_TIMEOUT).map_err(|e| mapped(&e.into()).message)
         })
@@ -766,7 +856,11 @@ impl AppModel {
             let work = cx.update(|cx| blocking(cx, move || runner.run(&request)));
             let reply = work.await;
             if let Some(store) = store {
-                let outcome = if reply.error.is_none() { "drafted" } else { "failed" };
+                let outcome = if reply.error.is_none() {
+                    "drafted"
+                } else {
+                    "failed"
+                };
                 let entry = app_entry(ActivityEntryEvent::Draft, &[(outcome, 1)]);
                 if let Ok(logged) = this.update(cx, |m, cx| m.append_activity(store, entry, cx)) {
                     logged.await;
@@ -776,13 +870,23 @@ impl AppModel {
         })
     }
 
-    pub fn save_draft(&mut self, question: &str, text: &str, cx: &mut Context<Self>) -> Completion<bool> {
+    pub fn save_draft(
+        &mut self,
+        question: &str,
+        text: &str,
+        cx: &mut Context<Self>,
+    ) -> Completion<bool> {
         let (question, text) = (question.to_owned(), text.to_owned());
-        self.change(ActivityEntryEvent::Edit, &[("drafted", 1)], cx, move |bank| {
-            let a = editing::saving_draft(&question, &text, bank, OffsetDateTime::now_utc())?;
-            bank.answers.insert(a.key.clone(), a);
-            Ok(())
-        })
+        self.change(
+            ActivityEntryEvent::Edit,
+            &[("drafted", 1)],
+            cx,
+            move |bank| {
+                let a = editing::saving_draft(&question, &text, bank, OffsetDateTime::now_utc())?;
+                bank.answers.insert(a.key.clone(), a);
+                Ok(())
+            },
+        )
     }
 
     // MARK: - Reading
@@ -790,7 +894,9 @@ impl AppModel {
     /// A read the user asked for (launch, Retry, after moving a corrupt bank aside). It takes the place of a tick's
     /// read that is under way.
     pub fn reload(&mut self, cx: &mut Context<Self>) -> Completion<()> {
-        let Some(store) = self.store.clone() else { return Completion::ready(()) };
+        let Some(store) = self.store.clone() else {
+            return Completion::ready(());
+        };
         self.bank_generation += 1;
         self.reload_generation += 1;
         self.refresh_draft_settings(cx);
@@ -809,7 +915,11 @@ impl AppModel {
             let next = this.update(cx, |m, cx| {
                 if m.bank_generation != generation {
                     // A newer reload shows the store itself; an edit here did not read the backup and the log.
-                    return if m.reload_generation == reload { m.reload(cx) } else { Completion::ready(()) };
+                    return if m.reload_generation == reload {
+                        m.reload(cx)
+                    } else {
+                        Completion::ready(())
+                    };
                 }
                 cx.notify();
                 match snapshot {
@@ -842,7 +952,9 @@ impl AppModel {
     /// applied here. While the store is in error the read is retried every tick, since a lock timeout clears without
     /// the file changing.
     pub fn reload_if_changed(&mut self, cx: &mut Context<Self>) -> Completion<()> {
-        let Some(store) = self.store.clone().filter(|_| !self.tick_reading) else { return Completion::ready(()) };
+        let Some(store) = self.store.clone().filter(|_| !self.tick_reading) else {
+            return Completion::ready(());
+        };
         let stamp = store.bank_stamp();
         if Some(&stamp) == self.bank_stamp_seen.as_ref() && self.store_failure.is_none() {
             return self.refresh_activity(store, cx);
@@ -884,13 +996,21 @@ impl AppModel {
     /// Re-read the log only when its files changed. The stamp is taken before the read, so an append landing in
     /// between is read again next tick rather than missed. A read that fails leaves the previous activity in place.
     fn refresh_activity(&self, store: Arc<BankStore>, cx: &Context<Self>) -> Completion<()> {
-        let (generation, epoch, previous) = (self.bank_generation, self.activity_epoch, self.activity_stamp.clone());
+        let (generation, epoch, previous) = (
+            self.bank_generation,
+            self.activity_epoch,
+            self.activity_stamp.clone(),
+        );
         let read = Arc::clone(&self.seams.read_activity);
         run(cx, async move |this, cx| {
             let work = cx.update(|cx| {
                 blocking(cx, move || {
                     let stamp = store.activity_stamp();
-                    let entries = if Some(&stamp) == previous.as_ref() { None } else { read(&store).ok() };
+                    let entries = if Some(&stamp) == previous.as_ref() {
+                        None
+                    } else {
+                        read(&store).ok()
+                    };
                     (stamp, entries)
                 })
             });
@@ -922,7 +1042,12 @@ impl AppModel {
 
     /// Append one log line and refresh, both in the background. A log that fails is skipped, the same as the edit
     /// path.
-    fn append_activity(&self, store: Arc<BankStore>, entry: ActivityEntry, cx: &Context<Self>) -> Completion<()> {
+    fn append_activity(
+        &self,
+        store: Arc<BankStore>,
+        entry: ActivityEntry,
+        cx: &Context<Self>,
+    ) -> Completion<()> {
         run(cx, async move |this, cx| {
             let to = Arc::clone(&store);
             let work = cx.update(|cx| blocking(cx, move || drop(to.log(&entry))));
@@ -939,8 +1064,16 @@ impl AppModel {
     fn store_failure_for(error: &anyhow::Error) -> UserFacingError {
         let known = mapped(error);
         let raw = format!("{error:#}");
-        let detail = known.technical_detail.clone().or_else(|| (raw != known.message).then_some(raw));
-        UserFacingError::new(&known.message, detail.as_deref(), known.can_retry, known.recovery_hint.as_deref())
+        let detail = known
+            .technical_detail
+            .clone()
+            .or_else(|| (raw != known.message).then_some(raw));
+        UserFacingError::new(
+            &known.message,
+            detail.as_deref(),
+            known.can_retry,
+            known.recovery_hint.as_deref(),
+        )
     }
 
     // MARK: - Editing
@@ -999,7 +1132,13 @@ impl AppModel {
         cx.notify();
     }
 
-    pub fn add(&mut self, question: &str, kind: FieldKind, text: &str, cx: &mut Context<Self>) -> Completion<bool> {
+    pub fn add(
+        &mut self,
+        question: &str,
+        kind: FieldKind,
+        text: &str,
+        cx: &mut Context<Self>,
+    ) -> Completion<bool> {
         let (question, text) = (question.to_owned(), text.to_owned());
         self.change(ActivityEntryEvent::Edit, &[("added", 1)], cx, move |bank| {
             let a = editing::new_answer(&question, kind, &text, bank, OffsetDateTime::now_utc())?;
@@ -1010,22 +1149,40 @@ impl AppModel {
 
     pub fn edit(&mut self, key: &str, text: &str, cx: &mut Context<Self>) -> Completion<bool> {
         let (key, text) = (key.to_owned(), text.to_owned());
-        self.change(ActivityEntryEvent::Edit, &[("edited", 1)], cx, move |bank| {
-            let a = bank.answers.get(&key).ok_or_else(|| refused("that answer was deleted elsewhere"))?;
-            let edited = editing::edited(a, &text, OffsetDateTime::now_utc())?;
-            bank.answers.insert(key, edited);
-            Ok(())
-        })
+        self.change(
+            ActivityEntryEvent::Edit,
+            &[("edited", 1)],
+            cx,
+            move |bank| {
+                let a = bank
+                    .answers
+                    .get(&key)
+                    .ok_or_else(|| refused("that answer was deleted elsewhere"))?;
+                let edited = editing::edited(a, &text, OffsetDateTime::now_utc())?;
+                bank.answers.insert(key, edited);
+                Ok(())
+            },
+        )
     }
 
     /// Add `label` as another wording of the answer `key` (the duplicate an add would have hit).
-    pub fn add_wording(&mut self, label: &str, key: &str, cx: &mut Context<Self>) -> Completion<bool> {
+    pub fn add_wording(
+        &mut self,
+        label: &str,
+        key: &str,
+        cx: &mut Context<Self>,
+    ) -> Completion<bool> {
         let (label, key) = (label.to_owned(), key.to_owned());
-        self.change(ActivityEntryEvent::Edit, &[("wordings", 1)], cx, move |bank| {
-            let a = dedup::adding_wording(&label, &key, bank, OffsetDateTime::now_utc())?;
-            bank.answers.insert(key, a);
-            Ok(())
-        })
+        self.change(
+            ActivityEntryEvent::Edit,
+            &[("wordings", 1)],
+            cx,
+            move |bank| {
+                let a = dedup::adding_wording(&label, &key, bank, OffsetDateTime::now_utc())?;
+                bank.answers.insert(key, a);
+                Ok(())
+            },
+        )
     }
 
     // MARK: - Duplicates
@@ -1045,14 +1202,22 @@ impl AppModel {
         let (config_path, state_dir) = self.draft_settings.jobs_paths();
         let client = SimilarLabels::new(
             self.vani.clone(),
-            SimilarLabelsOptions { config_path, state_dir, ..Default::default() },
+            SimilarLabelsOptions {
+                config_path,
+                state_dir,
+                ..Default::default()
+            },
         );
         let bank = self.snapshot.bank.clone();
         blocking(cx, move || client.find(&bank))
     }
 
     /// Merge the plans in one validated write (one revision). Counts only reach the log.
-    pub fn merge(&mut self, plans: Vec<DedupMergePlan>, cx: &mut Context<Self>) -> Completion<bool> {
+    pub fn merge(
+        &mut self,
+        plans: Vec<DedupMergePlan>,
+        cx: &mut Context<Self>,
+    ) -> Completion<bool> {
         let removed = plans.iter().map(|p| p.merged.len()).sum();
         self.change(
             ActivityEntryEvent::Edit,
@@ -1063,10 +1228,15 @@ impl AppModel {
     }
 
     pub fn delete(&mut self, keys: HashSet<String>, cx: &mut Context<Self>) -> Completion<bool> {
-        self.change(ActivityEntryEvent::Delete, &[("deleted", count(keys.len()))], cx, move |bank| {
-            bank.answers.retain(|key, _| !keys.contains(key));
-            Ok(())
-        })
+        self.change(
+            ActivityEntryEvent::Delete,
+            &[("deleted", count(keys.len()))],
+            cx,
+            move |bank| {
+                bank.answers.retain(|key, _| !keys.contains(key));
+                Ok(())
+            },
+        )
     }
 
     pub fn set_capture_self_id(&mut self, on: bool, cx: &mut Context<Self>) -> Completion<bool> {
@@ -1079,7 +1249,10 @@ impl AppModel {
     /// Stops filling and learning on a site.
     pub fn disable(&mut self, input: &str, cx: &mut Context<Self>) -> Completion<bool> {
         let Some(host) = editing::hostname(input) else {
-            self.set_action_error(format!("“{input}” is not a hostname (for example jobs.lever.co)."), cx);
+            self.set_action_error(
+                format!("“{input}” is not a hostname (for example jobs.lever.co)."),
+                cx,
+            );
             return Completion::ready(false);
         };
         self.change(ActivityEntryEvent::Settings, &[], cx, move |bank| {
@@ -1102,7 +1275,11 @@ impl AppModel {
 
     /// Reads and checks an import file in the background without changing the store. Nothing, with `action_error` set,
     /// when the file is unreadable, oversized, or invalid.
-    pub fn prepare_import(&self, path: PathBuf, cx: &Context<Self>) -> Completion<Option<PendingImport>> {
+    pub fn prepare_import(
+        &self,
+        path: PathBuf,
+        cx: &Context<Self>,
+    ) -> Completion<Option<PendingImport>> {
         let current_answer_count = self.snapshot.bank.answers.len();
         let base_rev = self.snapshot.rev;
         let file_name = file_name(&path);
@@ -1118,7 +1295,13 @@ impl AppModel {
                     bank: checked.bank,
                 }),
                 Err(e) => {
-                    let error = prefixed("Import refused", &UserFacingError { can_retry: false, ..mapped(&e) });
+                    let error = prefixed(
+                        "Import refused",
+                        &UserFacingError {
+                            can_retry: false,
+                            ..mapped(&e)
+                        },
+                    );
                     let _ = this.update(cx, |m, cx| m.present_action_error(error, None, cx));
                     None
                 }
@@ -1128,14 +1311,21 @@ impl AppModel {
 
     /// Commits an import that was checked: saves a pre-import copy in the store folder, replaces `bank.json` under
     /// the store lock with revision checking, and logs the import.
-    pub fn commit_import(&mut self, pending: PendingImport, cx: &mut Context<Self>) -> Completion<bool> {
-        let Some(store) = self.usable_store(cx) else { return Completion::ready(false) };
+    pub fn commit_import(
+        &mut self,
+        pending: PendingImport,
+        cx: &mut Context<Self>,
+    ) -> Completion<bool> {
+        let Some(store) = self.usable_store(cx) else {
+            return Completion::ready(false);
+        };
         let (previous, epoch) = (self.activity_stamp.clone(), self.activity_epoch);
         run(cx, async move |this, cx| {
             let incoming = pending.clone();
             let work = cx.update(|cx| {
                 blocking(cx, move || {
-                    let replaced = store.replace_with_backup(&incoming.bank, Some(incoming.base_rev))?;
+                    let replaced =
+                        store.replace_with_backup(&incoming.bank, Some(incoming.base_rev))?;
                     let (snapshot, stored) = match replaced {
                         ReplaceResult::Stored { snapshot, .. } => {
                             let _ = store.log(&app_entry(
@@ -1190,7 +1380,9 @@ impl AppModel {
 
     /// Restores the answer bank saved immediately before the last import.
     pub fn restore_pre_import_backup(&mut self, cx: &mut Context<Self>) -> Completion<bool> {
-        let Some(store) = self.usable_store(cx) else { return Completion::ready(false) };
+        let Some(store) = self.usable_store(cx) else {
+            return Completion::ready(false);
+        };
         let (previous, epoch) = (self.activity_stamp.clone(), self.activity_epoch);
         run(cx, async move |this, cx| {
             let work = cx.update(|cx| {
@@ -1199,10 +1391,16 @@ impl AppModel {
                     // the backup is still offered (restoring it again is harmless).
                     let (snapshot, leftover) = with_leftover(store.restore_pre_import_backup())?;
                     let answers = count(snapshot.bank.answers.len());
-                    let _ = store
-                        .log(&app_entry(ActivityEntryEvent::Import, &[("answers", answers), ("restored", 1)]));
+                    let _ = store.log(&app_entry(
+                        ActivityEntryEvent::Import,
+                        &[("answers", answers), ("restored", 1)],
+                    ));
                     let backup = store.has_pre_import_backup();
-                    anyhow::Ok((Written::after(&store, snapshot, previous.as_ref()), leftover, backup))
+                    anyhow::Ok((
+                        Written::after(&store, snapshot, previous.as_ref()),
+                        leftover,
+                        backup,
+                    ))
                 })
             });
             let result = work.await;
@@ -1224,7 +1422,8 @@ impl AppModel {
                     }
                     Err(e) => {
                         let error = prefixed("Restore failed", &mapped(&e));
-                        let retry = Self::retry(&error, cx, |m, cx| drop(m.restore_pre_import_backup(cx)));
+                        let retry =
+                            Self::retry(&error, cx, |m, cx| drop(m.restore_pre_import_backup(cx)));
                         m.present_action_error(error, retry, cx);
                         false
                     }
@@ -1249,12 +1448,19 @@ impl AppModel {
     /// The answer bank as an export file and a warning about what it lacks, or nothing, with `action_error` set. When
     /// `include_contacts` is set and the contacts were moved to Jarvis (`contacts::exists`), they are asked for and
     /// merged in.
-    pub fn export_data(&self, include_contacts: bool, cx: &Context<Self>) -> Completion<Option<(Vec<u8>, Option<String>)>> {
+    pub fn export_data(
+        &self,
+        include_contacts: bool,
+        cx: &Context<Self>,
+    ) -> Completion<Option<(Vec<u8>, Option<String>)>> {
         let bank = self.snapshot.bank.clone();
         let store = self.store.clone();
         // Until the first read ends the snapshot is only a stand-in: the bank is read here, never exported as empty.
         let first_read = self.bank_stamp_seen.is_none() && self.store_failure.is_none();
-        let unread = store.clone().filter(|_| first_read).map(|store| (store, Arc::clone(&self.seams.read_bank)));
+        let unread = store
+            .clone()
+            .filter(|_| first_read)
+            .map(|store| (store, Arc::clone(&self.seams.read_bank)));
         // Making the runner reads the settings, so only an export that asks Jarvis has one.
         let runner = include_contacts.then(|| self.draft_runner());
         run(cx, async move |this, cx| {
@@ -1274,7 +1480,13 @@ impl AppModel {
                             match runner {
                                 Some(runner) => {
                                     let (found, warning) = fetch_contacts(runner, &dir);
-                                    (bank.merging_contacts(&found, &iso_now(OffsetDateTime::now_utc())), warning)
+                                    (
+                                        bank.merging_contacts(
+                                            &found,
+                                            &iso_now(OffsetDateTime::now_utc()),
+                                        ),
+                                        warning,
+                                    )
                                 }
                                 None => (bank, None),
                             }
@@ -1287,7 +1499,8 @@ impl AppModel {
             match work.await {
                 Ok((data, warning, answers)) => {
                     if let Some(store) = store {
-                        let entry = app_entry(ActivityEntryEvent::Export, &[("answers", count(answers))]);
+                        let entry =
+                            app_entry(ActivityEntryEvent::Export, &[("answers", count(answers))]);
                         let _ = this.update(cx, |m, cx| drop(m.append_activity(store, entry, cx)));
                     }
                     Some((data, warning))
@@ -1328,7 +1541,9 @@ impl AppModel {
 
     /// Clears all saved answers under the store's lock.
     pub fn clear_bank(&mut self, cx: &mut Context<Self>) -> Completion<()> {
-        let Some(store) = self.store.clone() else { return Completion::ready(()) };
+        let Some(store) = self.store.clone() else {
+            return Completion::ready(());
+        };
         self.bank_generation += 1;
         let (previous, epoch) = (self.activity_stamp.clone(), self.activity_epoch);
         run(cx, async move |this, cx| {
@@ -1339,7 +1554,11 @@ impl AppModel {
                     let (snapshot, leftover) = with_leftover(store.clear_bank())?;
                     let _ = store.log(&app_entry(ActivityEntryEvent::Delete, &[("cleared", 1)]));
                     let backup = store.has_pre_import_backup();
-                    anyhow::Ok((Written::after(&store, snapshot, previous.as_ref()), leftover, backup))
+                    anyhow::Ok((
+                        Written::after(&store, snapshot, previous.as_ref()),
+                        leftover,
+                        backup,
+                    ))
                 })
             });
             let result = work.await;
@@ -1368,7 +1587,9 @@ impl AppModel {
 
     /// The raw `activity.jsonl` for saving from the Activity toolbar, or nothing, with `action_error` set.
     pub fn export_activity_data(&self, cx: &Context<Self>) -> Completion<Option<Vec<u8>>> {
-        let Some(store) = self.store.clone() else { return Completion::ready(None) };
+        let Some(store) = self.store.clone() else {
+            return Completion::ready(None);
+        };
         run(cx, async move |this, cx| {
             let work = cx.update(|cx| blocking(cx, move || store.export_activity_data()));
             match work.await {
@@ -1384,7 +1605,9 @@ impl AppModel {
 
     /// Clears `activity.jsonl` and the rotated `activity.1.jsonl` under lock.
     pub fn clear_activity(&mut self, cx: &mut Context<Self>) -> Completion<()> {
-        let Some(store) = self.store.clone() else { return Completion::ready(()) };
+        let Some(store) = self.store.clone() else {
+            return Completion::ready(());
+        };
         run(cx, async move |this, cx| {
             // The stamp is taken under the deletion lock: an entry a native host appends after the lock is released
             // changes the files' stamp, so the next refresh reads it instead of skipping it.
@@ -1404,7 +1627,9 @@ impl AppModel {
     }
 
     pub fn quarantine_corrupt_bank(&mut self, cx: &mut Context<Self>) -> Completion<()> {
-        let Some(store) = self.store.clone() else { return Completion::ready(()) };
+        let Some(store) = self.store.clone() else {
+            return Completion::ready(());
+        };
         run(cx, async move |this, cx| {
             let work = cx.update(|cx| blocking(cx, move || store.quarantine_corrupt_bank()));
             let moved = work.await;
@@ -1442,7 +1667,8 @@ impl AppModel {
 
     pub fn set_extension_id(&mut self, id: impl Into<String>, cx: &mut Context<Self>) {
         self.extension_id = id.into();
-        self.settings_writer.set(EXTENSION_ID_KEY, Some(json!(self.extension_id)), cx);
+        self.settings_writer
+            .set(EXTENSION_ID_KEY, Some(json!(self.extension_id)), cx);
         self.refresh_chrome(cx);
     }
 
@@ -1452,44 +1678,65 @@ impl AppModel {
 
     pub fn set_allow_unpacked_chrome_extension(&mut self, on: bool, cx: &mut Context<Self>) {
         self.allow_unpacked_chrome_extension = on;
-        self.settings_writer.set(ALLOW_UNPACKED_KEY, Some(json!(on)), cx);
+        self.settings_writer
+            .set(ALLOW_UNPACKED_KEY, Some(json!(on)), cx);
         self.refresh_chrome(cx);
     }
 
     pub fn allowed_chrome_extension_ids(&self) -> Vec<String> {
-        ChromeConnector::resolved_extension_ids(Some(&self.extension_id), self.allow_unpacked_chrome_extension)
+        ChromeConnector::resolved_extension_ids(
+            Some(&self.extension_id),
+            self.allow_unpacked_chrome_extension,
+        )
     }
 
     /// The unpacked extension that ships with the app, when it is there.
     pub fn chrome_extension_folder(&self) -> Option<PathBuf> {
         let beside = self.vani.parent()?;
         // An application bundle keeps it in Contents/Resources, next to the folder of the programs.
-        [beside.join("chrome-extension"), beside.parent()?.join("Resources").join("chrome-extension")]
-            .into_iter()
-            .find(|folder| folder.is_dir())
+        [
+            beside.join("chrome-extension"),
+            beside.parent()?.join("Resources").join("chrome-extension"),
+        ]
+        .into_iter()
+        .find(|folder| folder.is_dir())
     }
 
     pub fn connector(&self) -> ChromeConnector {
-        ChromeConnector::for_current_user(self.host_binary(), DistributionChannel::current(), demo_mode::root())
+        ChromeConnector::for_current_user(
+            self.host_binary(),
+            DistributionChannel::current(),
+            demo_mode::root(),
+        )
     }
 
     pub fn refresh_chrome(&mut self, cx: &mut Context<Self>) {
         let ids = self.allowed_chrome_extension_ids();
         let connector = self.connector();
-        self.chrome_status =
-            ChromeConnectorBrowser::ALL_CASES.iter().map(|b| (*b, connector.status(*b, &ids))).collect();
+        self.chrome_status = ChromeConnectorBrowser::ALL_CASES
+            .iter()
+            .map(|b| (*b, connector.status(*b, &ids)))
+            .collect();
         cx.notify();
     }
 
     pub fn connect(&mut self, browser: ChromeConnectorBrowser, cx: &mut Context<Self>) {
         let name = browser.raw_value();
-        match self.connector().connect(browser, &self.allowed_chrome_extension_ids()) {
+        match self
+            .connector()
+            .connect(browser, &self.allowed_chrome_extension_ids())
+        {
             Ok(()) => self.set_notice(
-                format!("{name} can now reach Vani Apply. Reload the extension in chrome://extensions."),
+                format!(
+                    "{name} can now reach Vani Apply. Reload the extension in chrome://extensions."
+                ),
                 cx,
             ),
             Err(e) => {
-                let error = UserFacingError { can_retry: true, ..mapped(&e) };
+                let error = UserFacingError {
+                    can_retry: true,
+                    ..mapped(&e)
+                };
                 let error = prefixed(&format!("Could not connect {name}"), &error);
                 let retry = Self::retry(&error, cx, move |m, cx| m.connect(browser, cx));
                 self.present_action_error(error, retry, cx);
@@ -1500,8 +1747,14 @@ impl AppModel {
 
     pub fn disconnect(&mut self, browser: ChromeConnectorBrowser, cx: &mut Context<Self>) {
         if let Err(e) = self.connector().disconnect(browser) {
-            let error = UserFacingError { can_retry: true, ..mapped(&e.into()) };
-            let error = prefixed(&format!("Could not disconnect {}", browser.raw_value()), &error);
+            let error = UserFacingError {
+                can_retry: true,
+                ..mapped(&e.into())
+            };
+            let error = prefixed(
+                &format!("Could not disconnect {}", browser.raw_value()),
+                &error,
+            );
             let retry = Self::retry(&error, cx, move |m, cx| m.disconnect(browser, cx));
             self.present_action_error(error, retry, cx);
         }
@@ -1542,7 +1795,10 @@ fn vani_binary() -> PathBuf {
 }
 
 fn resident() -> DraftSettingsJobsClientOptions {
-    DraftSettingsJobsClientOptions { resident: true, ..Default::default() }
+    DraftSettingsJobsClientOptions {
+        resident: true,
+        ..Default::default()
+    }
 }
 
 fn recent_activity(store: &BankStore) -> anyhow::Result<Vec<ActivityEntry>> {
@@ -1550,9 +1806,18 @@ fn recent_activity(store: &BankStore) -> anyhow::Result<Vec<ActivityEntry>> {
 }
 
 fn app_entry(event: ActivityEntryEvent, counts: &[(&str, i64)]) -> ActivityEntry {
-    let counts: BTreeMap<String, i64> = counts.iter().map(|(name, n)| ((*name).to_owned(), *n)).collect();
+    let counts: BTreeMap<String, i64> = counts
+        .iter()
+        .map(|(name, n)| ((*name).to_owned(), *n))
+        .collect();
     let counts = (!counts.is_empty()).then_some(counts);
-    ActivityEntry::new(iso_now(OffsetDateTime::now_utc()), Source::App, event, None, counts)
+    ActivityEntry::new(
+        iso_now(OffsetDateTime::now_utc()),
+        Source::App,
+        event,
+        None,
+        counts,
+    )
 }
 
 fn count(n: usize) -> i64 {
@@ -1568,11 +1833,16 @@ fn plain(message: &str) -> UserFacingError {
 }
 
 fn prefixed(what: &str, error: &UserFacingError) -> UserFacingError {
-    UserFacingError { message: format!("{what}: {}", error.message), ..error.clone() }
+    UserFacingError {
+        message: format!("{what}: {}", error.message),
+        ..error.clone()
+    }
 }
 
 fn file_name(path: &Path) -> String {
-    path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+    path.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
 }
 
 /// The bank a write left, and what of the old one is still on disk.
@@ -1593,7 +1863,9 @@ fn read_import(path: &Path) -> anyhow::Result<vani_kit::bank_validator::BankVali
     use std::io::Read as _;
     let too_large = || refused(&format!("bank file is larger than {MAX_BANK_BYTES} bytes"));
     match leaf(path) {
-        PathProbeLeaf::Regular(bytes) if usize::try_from(bytes).is_ok_and(|b| b > MAX_BANK_BYTES) => {
+        PathProbeLeaf::Regular(bytes)
+            if usize::try_from(bytes).is_ok_and(|b| b > MAX_BANK_BYTES) =>
+        {
             return Err(too_large());
         }
         // A pipe or a device could block the read for ever.
@@ -1601,8 +1873,12 @@ fn read_import(path: &Path) -> anyhow::Result<vani_kit::bank_validator::BankVali
         _ => {}
     }
     let mut data = Vec::new();
-    let limit = u64::try_from(MAX_BANK_BYTES)?.checked_add(1).ok_or_else(|| anyhow!("no limit"))?;
-    std::fs::File::open(path)?.take(limit).read_to_end(&mut data)?;
+    let limit = u64::try_from(MAX_BANK_BYTES)?
+        .checked_add(1)
+        .ok_or_else(|| anyhow!("no limit"))?;
+    std::fs::File::open(path)?
+        .take(limit)
+        .read_to_end(&mut data)?;
     // It may have grown since it was looked at.
     if data.len() > MAX_BANK_BYTES {
         return Err(too_large());
@@ -1611,9 +1887,16 @@ fn read_import(path: &Path) -> anyhow::Result<vani_kit::bank_validator::BankVali
 }
 
 /// The contacts Jarvis holds, under their answer keys, and what to say when some could not be had.
-fn fetch_contacts(runner: DraftRunner, folder: &Path) -> (BTreeMap<String, String>, Option<String>) {
+fn fetch_contacts(
+    runner: DraftRunner,
+    folder: &Path,
+) -> (BTreeMap<String, String>, Option<String>) {
     let mut found = BTreeMap::new();
-    let location = JarvisLocation::load(folder, &vani_process::process_environment(), demo_mode::root());
+    let location = JarvisLocation::load(
+        folder,
+        &vani_process::process_environment(),
+        demo_mode::root(),
+    );
     let JarvisLocationState::Configured(jarvis) = location else {
         let warning = "Jarvis is not configured or is unusable; migrated contact details could not be included in this export.";
         return (found, Some(warning.to_owned()));
@@ -1621,9 +1904,16 @@ fn fetch_contacts(runner: DraftRunner, folder: &Path) -> (BTreeMap<String, Strin
     let client = ContactsClient::new(runner, jarvis);
     let mut unreachable = false;
     for (answer_key, jarvis_key) in Bank::JARVIS_KEY_BY_ANSWER_KEY {
-        let request = Map::from_iter([("op".to_owned(), json!("get")), ("key".to_owned(), json!(jarvis_key))]);
+        let request = Map::from_iter([
+            ("op".to_owned(), json!("get")),
+            ("key".to_owned(), json!(jarvis_key)),
+        ]);
         let reply = client.run(&request);
-        match reply.get("text").and_then(Value::as_str).filter(|text| !text.is_empty()) {
+        match reply
+            .get("text")
+            .and_then(Value::as_str)
+            .filter(|text| !text.is_empty())
+        {
             Some(text) => {
                 found.insert(answer_key.to_owned(), text.to_owned());
             }

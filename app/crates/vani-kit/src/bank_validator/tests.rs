@@ -261,8 +261,14 @@ fn counts_and_the_mirrors_limit() {
 fn json_text_may_begin_with_one_byte_order_mark() {
     let text = bank(vec![row("city", json!({}))]).to_string();
     let marked = format!("\u{FEFF}{text}");
-    assert_eq!(validate_json(marked.as_bytes()).unwrap().bank, validate_json(text.as_bytes()).unwrap().bank);
+    assert_eq!(
+        validate_json(marked.as_bytes()).unwrap().bank,
+        validate_json(text.as_bytes()).unwrap().bank
+    );
     for bad in [format!("\u{FEFF}{marked}"), "\u{FEFF}".to_owned()] {
-        assert_eq!(validate_json(bad.as_bytes()).unwrap_err().to_string(), "bank is not valid JSON");
+        assert_eq!(
+            validate_json(bad.as_bytes()).unwrap_err().to_string(),
+            "bank is not valid JSON"
+        );
     }
 }

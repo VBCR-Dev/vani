@@ -33,8 +33,8 @@ use unicode_segmentation::UnicodeSegmentation as _;
 
 use crate::bank::iso_now;
 use crate::bank_store::{
-    atomic_write, make_private_directory, os_message, private_file_options, remove_item, set_mode, sorted_json,
-    unique_name, with_file_lock,
+    atomic_write, make_private_directory, os_message, private_file_options, remove_item, set_mode,
+    sorted_json, unique_name, with_file_lock,
 };
 use crate::demo_mode::DemoRoot;
 use crate::editing::trim_spaces;
@@ -61,8 +61,18 @@ pub struct ResumeStoreListed {
 }
 
 impl ResumeStoreListed {
-    pub fn new(key: impl Into<String>, name: impl Into<String>, bytes: i64, picked_at: impl Into<String>) -> Self {
-        Self { key: key.into(), name: name.into(), bytes, picked_at: picked_at.into() }
+    pub fn new(
+        key: impl Into<String>,
+        name: impl Into<String>,
+        bytes: i64,
+        picked_at: impl Into<String>,
+    ) -> Self {
+        Self {
+            key: key.into(),
+            name: name.into(),
+            bytes,
+            picked_at: picked_at.into(),
+        }
     }
 }
 
@@ -81,7 +91,10 @@ pub struct ResumeStoreFailure {
 
 impl ResumeStoreFailure {
     pub(crate) fn new(code: impl Into<String>, message: impl Into<String>) -> Self {
-        Self { code: code.into(), message: message.into() }
+        Self {
+            code: code.into(),
+            message: message.into(),
+        }
     }
 }
 
@@ -114,7 +127,10 @@ impl ResumeStore {
     pub const DEFAULT_LOCK_WAIT: Duration = Duration::from_secs(5);
 
     pub fn new(directory: impl Into<PathBuf>, lock_wait: Duration) -> Self {
-        Self { directory: directory.into(), lock_wait }
+        Self {
+            directory: directory.into(),
+            lock_wait,
+        }
     }
 
     pub(crate) fn index_url(&self) -> PathBuf {
@@ -151,7 +167,10 @@ impl ResumeStore {
     }
 
     pub(crate) fn hex(d: &[u8]) -> String {
-        Sha256::digest(d).iter().map(|b| format!("{b:02x}")).collect()
+        Sha256::digest(d)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
     }
 
     /// The only file names the index may point at, so a tampered index cannot name another file.
@@ -166,7 +185,10 @@ impl ResumeStore {
             return Err(over_the_cap("the resume"));
         }
         if !Self::is_pdf(data) {
-            return Err(ResumeStoreFailure::new("bad_request", "the resume is not a PDF"));
+            return Err(ResumeStoreFailure::new(
+                "bad_request",
+                "the resume is not a PDF",
+            ));
         }
         Ok(())
     }
@@ -174,12 +196,20 @@ impl ResumeStore {
     // Operations
 
     /// Bind data (a checked PDF) to the job page key. Replaces an earlier binding for the same job.
-    pub fn put(&self, key: &str, name: &str, data: &[u8]) -> Result<ResumeStoreEntry, ResumeStoreFailure> {
+    pub fn put(
+        &self,
+        key: &str,
+        name: &str,
+        data: &[u8],
+    ) -> Result<ResumeStoreEntry, ResumeStoreFailure> {
         Self::check_pdf(data)?;
         self.with_lock(true, || {
             let mut index = self.read_index()?;
             if !index.entries.contains_key(key) && index.entries.len() >= Self::MAX_ENTRIES {
-                let why = format!("{} jobs already have a resume; remove one first", Self::MAX_ENTRIES);
+                let why = format!(
+                    "{} jobs already have a resume; remove one first",
+                    Self::MAX_ENTRIES
+                );
                 return Err(ResumeStoreFailure::new("full", why));
             }
             let sha = Self::hex(data);
@@ -209,7 +239,10 @@ impl ResumeStore {
     }
 
     /// The binding and the PDF, read and checked; None when nothing is bound.
-    pub fn get(&self, key: &str) -> Result<Option<(ResumeStoreEntry, Vec<u8>)>, ResumeStoreFailure> {
+    pub fn get(
+        &self,
+        key: &str,
+    ) -> Result<Option<(ResumeStoreEntry, Vec<u8>)>, ResumeStoreFailure> {
         let unreadable = |why: &str| ResumeStoreFailure::new("unreadable", why);
         let missing = |why: &str| ResumeStoreFailure::new("missing", why);
         self.with_lock(false, || {
@@ -242,8 +275,10 @@ impl ResumeStore {
     /// Every binding, newest first. The bytes stay in the store.
     pub fn catalog(&self) -> Result<Vec<ResumeStoreListed>, ResumeStoreFailure> {
         let entries = self.with_lock(false, || Ok(self.read_index()?.entries))?;
-        let mut listed: Vec<ResumeStoreListed> =
-            entries.into_iter().map(|(key, e)| ResumeStoreListed::new(key, e.name, e.bytes, e.picked_at)).collect();
+        let mut listed: Vec<ResumeStoreListed> = entries
+            .into_iter()
+            .map(|(key, e)| ResumeStoreListed::new(key, e.name, e.bytes, e.picked_at))
+            .collect();
         // Stable, so the same moment keeps the order of the keys.
         listed.sort_by(|l, r| r.picked_at.cmp(&l.picked_at));
         Ok(listed)
@@ -255,11 +290,24 @@ impl ResumeStore {
     /// `ambiguous_legacy_matches` to surface them separately for explicit reuse. The first URL that hits wins.
     pub fn match_urls(urls: &[String], listed: &[ResumeStoreListed]) -> Option<ResumeStoreListed> {
         for raw in urls {
-            let Some(post) = resume_page_key::posting_key(raw) else { continue };
-            let old = [resume_page_key::legacy_posting_key(raw), resume_page_key::old_swift_posting_key(raw)];
-            let old = old.into_iter().flatten().filter(|old| resume_page_key::is_unambiguous_legacy_key(old, &post));
-            let keys = std::iter::once(post.clone()).chain(resume_page_key::page_key(raw)).chain(old);
-            if let Some(hit) = keys.into_iter().find_map(|key| listed.iter().find(|l| l.key == key)) {
+            let Some(post) = resume_page_key::posting_key(raw) else {
+                continue;
+            };
+            let old = [
+                resume_page_key::legacy_posting_key(raw),
+                resume_page_key::old_swift_posting_key(raw),
+            ];
+            let old = old
+                .into_iter()
+                .flatten()
+                .filter(|old| resume_page_key::is_unambiguous_legacy_key(old, &post));
+            let keys = std::iter::once(post.clone())
+                .chain(resume_page_key::page_key(raw))
+                .chain(old);
+            if let Some(hit) = keys
+                .into_iter()
+                .find_map(|key| listed.iter().find(|l| l.key == key))
+            {
                 return Some(hit.clone());
             }
         }
@@ -269,13 +317,21 @@ impl ResumeStore {
     /// Bindings saved under an ambiguous legacy Workday key (`legacy_posting_key` or `old_swift_posting_key`
     /// where requisition ID segments or job-naming query parameters were stripped). Never returned by
     /// `match_urls`; surfaced separately so the user can inspect or explicitly copy one onto this job.
-    pub fn ambiguous_legacy_matches(urls: &[String], listed: &[ResumeStoreListed]) -> Vec<ResumeStoreListed> {
+    pub fn ambiguous_legacy_matches(
+        urls: &[String],
+        listed: &[ResumeStoreListed],
+    ) -> Vec<ResumeStoreListed> {
         let mut seen = HashSet::new();
         let mut out = Vec::new();
         for raw in urls {
-            let Some(post) = resume_page_key::posting_key(raw) else { continue };
+            let Some(post) = resume_page_key::posting_key(raw) else {
+                continue;
+            };
             let page = resume_page_key::page_key(raw);
-            let old = [resume_page_key::legacy_posting_key(raw), resume_page_key::old_swift_posting_key(raw)];
+            let old = [
+                resume_page_key::legacy_posting_key(raw),
+                resume_page_key::old_swift_posting_key(raw),
+            ];
             for old in old.into_iter().flatten() {
                 if old == post
                     || Some(&old) == page.as_ref()
@@ -295,7 +351,11 @@ impl ResumeStore {
     /// share it, and the folder of whoever was first is closed to the others.
     pub(crate) fn preview_root_name() -> String {
         if cfg!(all(unix, not(target_os = "macos"))) {
-            format!("{}-{}", Self::PREVIEW_ROOT_NAME, crate::demo_mode::current_uid())
+            format!(
+                "{}-{}",
+                Self::PREVIEW_ROOT_NAME,
+                crate::demo_mode::current_uid()
+            )
         } else {
             Self::PREVIEW_ROOT_NAME.to_owned()
         }
@@ -319,7 +379,9 @@ impl ResumeStore {
             // On Windows a colon in a name opens a stream of another file, and the others are refused.
             .filter(|s| !cfg!(windows) || !s.contains([':', '*', '?', '"', '<', '>', '|']))
             .unwrap_or_else(|| "Resume.pdf".to_owned());
-        let failed = |why: &str, e: std::io::Error| ResumeStoreFailure::new("io", format!("{why}: {}", os_message(&e)));
+        let failed = |why: &str, e: std::io::Error| {
+            ResumeStoreFailure::new("io", format!("{why}: {}", os_message(&e)))
+        };
         let root = temp_root
             .map(Path::to_path_buf)
             .or_else(|| demo.map(DemoRoot::temp))
@@ -331,7 +393,12 @@ impl ResumeStore {
         let dir = root.join(unique_name());
         let file = dir.join(display);
         make_private_directory(&dir)
-            .and_then(|()| private_file_options().write(true).create_new(true).open(&file))
+            .and_then(|()| {
+                private_file_options()
+                    .write(true)
+                    .create_new(true)
+                    .open(&file)
+            })
             .and_then(|mut f| f.write_all(data))
             .map_err(|e| failed("the resume could not be prepared for Preview", e))?;
         prune_previews(&root, &dir);
@@ -344,7 +411,9 @@ impl ResumeStore {
     pub fn delete(&self, key: &str) -> Result<bool, ResumeStoreFailure> {
         self.with_lock(true, || {
             let mut index = self.read_index()?;
-            let Some(old) = index.entries.remove(key) else { return Ok(false) };
+            let Some(old) = index.entries.remove(key) else {
+                return Ok(false);
+            };
             self.remove_if_unused(&old.file, &index)?;
             self.write_index(&index)?;
             Ok(true)
@@ -356,19 +425,27 @@ impl ResumeStore {
     fn read_index(&self) -> Result<ResumeStoreIndex, ResumeStoreFailure> {
         let path = self.index_url();
         if !path.exists() {
-            return Ok(ResumeStoreIndex { version: 1, entries: BTreeMap::new() });
+            return Ok(ResumeStoreIndex {
+                version: 1,
+                entries: BTreeMap::new(),
+            });
         }
-        let data = File::open(&path).and_then(|file| read_past(file, Self::MAX_INDEX_BYTES)).map_err(|e| {
-            let why = format!("the resume index could not be opened: {}", os_message(&e));
-            ResumeStoreFailure::new("unreadable", why)
-        })?;
+        let data = File::open(&path)
+            .and_then(|file| read_past(file, Self::MAX_INDEX_BYTES))
+            .map_err(|e| {
+                let why = format!("the resume index could not be opened: {}", os_message(&e));
+                ResumeStoreFailure::new("unreadable", why)
+            })?;
         Some(data)
             .filter(|data| data.len() <= Self::MAX_INDEX_BYTES)
             .and_then(|data| serde_json::from_slice::<Value>(&data).ok())
             .and_then(|value| ResumeStoreIndex::deserialize(whole_numbers(&value).as_ref()).ok())
             .filter(|index| index.version == 1)
             .ok_or_else(|| {
-                ResumeStoreFailure::new("unreadable", "the resume index is unreadable; it was left untouched")
+                ResumeStoreFailure::new(
+                    "unreadable",
+                    "the resume index is unreadable; it was left untouched",
+                )
             })
     }
 
@@ -382,12 +459,19 @@ impl ResumeStore {
     }
 
     /// Remove `file` unless `index` still references it.
-    fn remove_if_unused(&self, file: &str, index: &ResumeStoreIndex) -> Result<(), ResumeStoreFailure> {
+    fn remove_if_unused(
+        &self,
+        file: &str,
+        index: &ResumeStoreIndex,
+    ) -> Result<(), ResumeStoreFailure> {
         if !Self::is_stored_file_name(file) || index.entries.values().any(|e| e.file == file) {
             return Ok(());
         }
         remove_stored_file(&self.directory.join(file)).map_err(|e| {
-            let why = format!("a stored resume file could not be deleted: {}", os_message(&e));
+            let why = format!(
+                "a stored resume file could not be deleted: {}",
+                os_message(&e)
+            );
             ResumeStoreFailure::new("io", why)
         })
     }
@@ -398,20 +482,33 @@ impl ResumeStore {
         body: impl FnOnce() -> Result<T, ResumeStoreFailure>,
     ) -> Result<T, ResumeStoreFailure> {
         make_private_directory(&self.directory).map_err(|e| {
-            ResumeStoreFailure::new("io", format!("cannot create the resume folder: {}", os_message(&e)))
+            ResumeStoreFailure::new(
+                "io",
+                format!("cannot create the resume folder: {}", os_message(&e)),
+            )
         })?;
-        with_file_lock(&self.lock_url(), exclusive, self.lock_wait, "the resume index", || Ok(body()?))
-            .map_err(as_failure)
+        with_file_lock(
+            &self.lock_url(),
+            exclusive,
+            self.lock_wait,
+            "the resume index",
+            || Ok(body()?),
+        )
+        .map_err(as_failure)
     }
 }
 
 fn over_the_cap(what: &str) -> ResumeStoreFailure {
-    ResumeStoreFailure::new("too_large", format!("{what} is over {} KB", ResumeStore::MAX_BYTES / 1024))
+    ResumeStoreFailure::new(
+        "too_large",
+        format!("{what} is over {} KB", ResumeStore::MAX_BYTES / 1024),
+    )
 }
 
 /// A lock or a write that failed, unless `e` is already this store's own refusal.
 fn as_failure(e: anyhow::Error) -> ResumeStoreFailure {
-    e.downcast::<ResumeStoreFailure>().unwrap_or_else(|e| ResumeStoreFailure::new("io", e.to_string()))
+    e.downcast::<ResumeStoreFailure>()
+        .unwrap_or_else(|e| ResumeStoreFailure::new("io", e.to_string()))
 }
 
 /// At most `max` + 1 bytes: one past a cap is enough to know the file is over it.

@@ -10,8 +10,9 @@ use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{ActiveTheme, Icon, Sizable, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    AnyElement, App, Entity, Hsla, InteractiveElement, IntoElement, ParentElement, RenderOnce, Role, SharedString,
-    StatefulInteractiveElement as _, Styled, Window, div, px, relative, uniform_list,
+    AnyElement, App, Entity, Hsla, InteractiveElement, IntoElement, ParentElement, RenderOnce,
+    Role, SharedString, StatefulInteractiveElement as _, Styled, Window, div, px, relative,
+    uniform_list,
 };
 use time::OffsetDateTime;
 use vani_kit::app_group::home_directory;
@@ -19,15 +20,16 @@ use vani_kit::demo_mode::DemoMode;
 use vani_kit::home_overview;
 use vani_kit::pipeline::PipelineStatusLastRunProgress;
 use vani_kit::pipeline_board::{
-    PipelineBoard, PipelineBoardBoardRow, PipelineBoardCount, PipelineBoardCountValue, PipelineBoardMarkTone,
-    PipelineBoardSegmentKind, PipelineBoardStep, PipelineBoardStepPhase,
+    PipelineBoard, PipelineBoardBoardRow, PipelineBoardCount, PipelineBoardCountValue,
+    PipelineBoardMarkTone, PipelineBoardSegmentKind, PipelineBoardStep, PipelineBoardStepPhase,
 };
 
 use crate::accessibility_controls::AccessibleSelectionChip;
 use crate::pipeline_model::PipelineModel;
 use crate::responsive_layout::{AdaptiveMetricGrid, wrap_layout};
 use crate::vani_chrome::{
-    Chrome, MetricValueStyle, SemanticTone, TextStyles, divider, increased_contrast, metric_value, one_line,
+    Chrome, MetricValueStyle, SemanticTone, TextStyles, divider, increased_contrast, metric_value,
+    one_line,
 };
 use crate::{AppModels, external};
 
@@ -49,7 +51,11 @@ pub struct PipelineBoardView {
 
 impl PipelineBoardView {
     pub fn new(board: PipelineBoard) -> Self {
-        Self { board, compact: false, shows_run_controls: false }
+        Self {
+            board,
+            compact: false,
+            shows_run_controls: false,
+        }
     }
 
     pub fn compact(mut self) -> Self {
@@ -76,7 +82,11 @@ impl PipelineBoardView {
                 h_flex()
                     .flex_wrap()
                     .gap_2()
-                    .child(if self.compact { title.font_callout().font_semibold() } else { title.font_headline() })
+                    .child(if self.compact {
+                        title.font_callout().font_semibold()
+                    } else {
+                        title.font_headline()
+                    })
                     .children(badge.map(|badge| {
                         Label::new(badge)
                             .id("pipeline.board.parallel")
@@ -91,10 +101,17 @@ impl PipelineBoardView {
             )
             .when(!mark.detail.is_empty(), |this| {
                 this.child(
-                    Label::new(mark.detail.clone()).id("pipeline.board.mark.detail").font_callout().text_secondary(cx),
+                    Label::new(mark.detail.clone())
+                        .id("pipeline.board.mark.detail")
+                        .font_callout()
+                        .text_secondary(cx),
                 )
             });
-        let icon = Icon::new(symbol_icon(&mark.symbol)).with_size(px(if self.compact { 16. } else { 20. }));
+        let icon = Icon::new(symbol_icon(&mark.symbol)).with_size(px(if self.compact {
+            16.
+        } else {
+            20.
+        }));
         h_flex()
             .w_full()
             .items_start()
@@ -110,31 +127,54 @@ impl PipelineBoardView {
     fn rail(&self, cx: &App) -> impl IntoElement + use<> {
         let compact = self.compact;
         let size = px(if compact { 14. } else { 18. });
-        h_flex().w_full().items_start().children(self.board.steps.iter().map(|step| {
-            let (icon, tint) = step_look(step.phase, cx);
-            let mark = if step.spinner {
-                Spinner::new().with_size(size).color(cx.theme().muted_foreground).into_any_element()
-            } else {
-                Icon::new(icon).with_size(size).text_color(tint).into_any_element()
-            };
-            let heavy = matches!(step.phase, PipelineBoardStepPhase::Current | PipelineBoardStepPhase::Failed);
-            let title = div().whitespace_nowrap().child(SharedString::from(step.title.clone()));
-            v_flex()
-                .id(SharedString::from(format!("pipeline.board.step.{}", step.kind.raw_value())))
-                .test_support()
-                .role(Role::Label)
-                .aria_label(step_accessibility(step))
-                .flex_1()
-                .min_w_0()
-                .items_center()
-                .gap_1()
-                .child(mark)
-                .child(
-                    if compact { title.font_caption2() } else { title.font_caption() }
+        h_flex()
+            .w_full()
+            .items_start()
+            .children(self.board.steps.iter().map(|step| {
+                let (icon, tint) = step_look(step.phase, cx);
+                let mark = if step.spinner {
+                    Spinner::new()
+                        .with_size(size)
+                        .color(cx.theme().muted_foreground)
+                        .into_any_element()
+                } else {
+                    Icon::new(icon)
+                        .with_size(size)
+                        .text_color(tint)
+                        .into_any_element()
+                };
+                let heavy = matches!(
+                    step.phase,
+                    PipelineBoardStepPhase::Current | PipelineBoardStepPhase::Failed
+                );
+                let title = div()
+                    .whitespace_nowrap()
+                    .child(SharedString::from(step.title.clone()));
+                v_flex()
+                    .id(SharedString::from(format!(
+                        "pipeline.board.step.{}",
+                        step.kind.raw_value()
+                    )))
+                    .test_support()
+                    .role(Role::Label)
+                    .aria_label(step_accessibility(step))
+                    .flex_1()
+                    .min_w_0()
+                    .items_center()
+                    .gap_1()
+                    .child(mark)
+                    .child(
+                        if compact {
+                            title.font_caption2()
+                        } else {
+                            title.font_caption()
+                        }
                         .when(heavy, |this| this.font_semibold())
-                        .when(step.phase == PipelineBoardStepPhase::Later, |this| this.text_secondary(cx)),
-                )
-        }))
+                        .when(step.phase == PipelineBoardStepPhase::Later, |this| {
+                            this.text_secondary(cx)
+                        }),
+                    )
+            }))
     }
 
     fn fraction(&self, cx: &App) -> impl IntoElement + use<> {
@@ -147,13 +187,21 @@ impl PipelineBoardView {
                     .accessibility_label(format!("Progress, {}", fraction.caption))
             }))
             .when(!caption.is_empty(), |this| {
-                this.child(Label::new(caption.clone()).id("pipeline.board.place").font_callout().text_secondary(cx))
+                this.child(
+                    Label::new(caption.clone())
+                        .id("pipeline.board.place")
+                        .font_callout()
+                        .text_secondary(cx),
+                )
             })
     }
 
     fn outcome(&self, cx: &App) -> impl IntoElement + use<> {
         let shown: Vec<_> = self.board.segments.iter().filter(|s| s.count > 0).collect();
-        let sum = shown.iter().fold(0i64, |sum, s| sum.saturating_add(s.count)).max(1);
+        let sum = shown
+            .iter()
+            .fold(0i64, |sum, s| sum.saturating_add(s.count))
+            .max(1);
         let radius = px(if self.compact { 3. } else { 4. });
         let contrast = increased_contrast(cx);
         let bar = h_flex()
@@ -163,7 +211,9 @@ impl PipelineBoardView {
             .gap(px(SEGMENT_DIVIDER_WIDTH))
             .rounded(radius)
             .overflow_hidden()
-            .when(contrast, |this| this.border_1().border_color(cx.theme().border))
+            .when(contrast, |this| {
+                this.border_1().border_color(cx.theme().border)
+            })
             .children(shown.iter().map(|segment| {
                 // The gaps come off every segment in proportion: each may shrink.
                 div()
@@ -172,23 +222,31 @@ impl PipelineBoardView {
                     .h_full()
                     .bg(segment_color(segment.kind, cx))
             }));
-        let legend = wrap_layout(4.).gap_x(px(10.)).children(self.board.segments.iter().map(|segment| {
-            h_flex()
-                .flex_shrink_0()
-                .gap_1()
-                .child(
-                    Icon::new(segment_symbol(segment.kind))
-                        .with_size(px(12.))
-                        .text_color(segment_color(segment.kind, cx)),
-                )
-                .child(
-                    div()
-                        .font_caption2()
-                        .when(!contrast, |this| this.text_secondary(cx))
-                        .child(SharedString::from(segment.caption.clone())),
-                )
-        }));
-        let read = self.board.segments.iter().map(|s| s.caption.as_str()).collect::<Vec<_>>().join(", ");
+        let legend = wrap_layout(4.)
+            .gap_x(px(10.))
+            .children(self.board.segments.iter().map(|segment| {
+                h_flex()
+                    .flex_shrink_0()
+                    .gap_1()
+                    .child(
+                        Icon::new(segment_symbol(segment.kind))
+                            .with_size(px(12.))
+                            .text_color(segment_color(segment.kind, cx)),
+                    )
+                    .child(
+                        div()
+                            .font_caption2()
+                            .when(!contrast, |this| this.text_secondary(cx))
+                            .child(SharedString::from(segment.caption.clone())),
+                    )
+            }));
+        let read = self
+            .board
+            .segments
+            .iter()
+            .map(|s| s.caption.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
         v_flex()
             .id("pipeline.board.outcome")
             .test_support()
@@ -205,13 +263,25 @@ impl PipelineBoardView {
         AdaptiveMetricGrid::new("pipeline.board.tiles")
             .min_item_width(if compact { 105. } else { 135. })
             .spacing(if compact { 6. } else { 8. })
-            .children(self.board.counts.iter().map(|count| tile(count, compact, cx)))
+            .children(
+                self.board
+                    .counts
+                    .iter()
+                    .map(|count| tile(count, compact, cx)),
+            )
     }
 
     fn list(&self, problems_only: &Entity<Option<bool>>, cx: &App) -> impl IntoElement + use<> {
-        let problems = problems_only.read(cx).unwrap_or(self.board.problems_default);
-        let rows: Vec<PipelineBoardBoardRow> =
-            self.board.rows.iter().filter(|row| !problems || row.problem).cloned().collect();
+        let problems = problems_only
+            .read(cx)
+            .unwrap_or(self.board.problems_default);
+        let rows: Vec<PipelineBoardBoardRow> = self
+            .board
+            .rows
+            .iter()
+            .filter(|row| !problems || row.problem)
+            .cloned()
+            .collect();
         let chip = |id: &'static str, title: &'static str, only: bool| {
             let state = problems_only.clone();
             AccessibleSelectionChip::new(id, title, problems == only, move |_, _, cx| {
@@ -228,11 +298,11 @@ impl PipelineBoardView {
             .w_full()
             .gap_2()
             .when(!self.board.rows.is_empty(), |this| {
-                this.child(wrap_layout(8.).child(chip("pipeline.board.all", "All", false)).child(chip(
-                    "pipeline.board.problems_only",
-                    "Problems",
-                    true,
-                )))
+                this.child(
+                    wrap_layout(8.)
+                        .child(chip("pipeline.board.all", "All", false))
+                        .child(chip("pipeline.board.problems_only", "Problems", true)),
+                )
                 .child(if rows.is_empty() {
                     Label::new("No boards in this filter.")
                         .id("pipeline.board.none")
@@ -250,8 +320,13 @@ impl PipelineBoardView {
 
 impl RenderOnce for PipelineBoardView {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let id = if self.shows_run_controls { "pipeline.running" } else { "pipeline.board" };
-        let problems_only = window.use_keyed_state("pipeline.board.filter", cx, |_, _| None::<bool>);
+        let id = if self.shows_run_controls {
+            "pipeline.running"
+        } else {
+            "pipeline.board"
+        };
+        let problems_only =
+            window.use_keyed_state("pipeline.board.filter", cx, |_, _| None::<bool>);
         let mark = self.mark(cx).into_any_element();
         let board = &self.board;
         let full = !self.compact;
@@ -261,8 +336,17 @@ impl RenderOnce for PipelineBoardView {
                 content.push(self.rail(cx).into_any_element());
             }
             if !board.stage_line.is_empty() {
-                let line = Label::new(board.stage_line.clone()).id("pipeline.board.stage").text_secondary(cx);
-                content.push(if full { line.font_callout() } else { line.font_caption() }.into_any_element());
+                let line = Label::new(board.stage_line.clone())
+                    .id("pipeline.board.stage")
+                    .text_secondary(cx);
+                content.push(
+                    if full {
+                        line.font_callout()
+                    } else {
+                        line.font_caption()
+                    }
+                    .into_any_element(),
+                );
             }
             if full && (board.fraction.is_some() || !board.place_caption.is_empty()) {
                 content.push(self.fraction(cx).into_any_element());
@@ -274,8 +358,14 @@ impl RenderOnce for PipelineBoardView {
                 content.push(self.tiles(cx).into_any_element());
             }
             if full {
-                content.extend(board.current.as_ref().map(|row| board_line("current", row, true, cx)));
-                if !board.rows.is_empty() || !board.list_note.is_empty() || !board.footer.is_empty() {
+                content.extend(
+                    board
+                        .current
+                        .as_ref()
+                        .map(|row| board_line("current", row, true, cx)),
+                );
+                if !board.rows.is_empty() || !board.list_note.is_empty() || !board.footer.is_empty()
+                {
                     content.push(self.list(&problems_only, cx).into_any_element());
                 }
                 content.extend(board.ledger_line.clone().map(|line| {
@@ -304,7 +394,10 @@ impl RenderOnce for PipelineBoardView {
 pub(crate) fn run_controls(cx: &App) -> impl IntoElement + use<> {
     let pipeline = cx.global::<AppModels>().pipeline.clone();
     let model = pipeline.read(cx);
-    let log = model.last_log().filter(|_| model.manual_run().is_some()).map(|p| p.to_owned());
+    let log = model
+        .last_log()
+        .filter(|_| model.manual_run().is_some())
+        .map(|p| p.to_owned());
     let stops = model.manual_run().is_some_and(|job| job.is_running());
     h_flex()
         .flex_shrink_0()
@@ -337,11 +430,19 @@ pub(crate) fn shown(text: &str) -> String {
 
 /// A bar of `done` in `total`. Its caller names it.
 pub(crate) fn progress_bar(id: &'static str, done: i64, total: i64) -> Progress {
-    Progress::new(id).small().value((done as f64 / total.max(1) as f64 * 100.) as f32)
+    Progress::new(id)
+        .small()
+        .value((done as f64 / total.max(1) as f64 * 100.) as f32)
 }
 
 fn tile(count: &PipelineBoardCount, compact: bool, cx: &App) -> impl IntoElement + use<> {
-    let small = |label: Label| if compact { label.font_caption2() } else { label.font_caption() };
+    let small = |label: Label| {
+        if compact {
+            label.font_caption2()
+        } else {
+            label.font_caption()
+        }
+    };
     v_flex()
         .size_full()
         .gap(px(if compact { 2. } else { 4. }))
@@ -362,15 +463,22 @@ fn tile(count: &PipelineBoardCount, compact: bool, cx: &App) -> impl IntoElement
                         .text_color(count_color(&count.id, cx)),
                 )
                 .child(
-                    small(Label::new(count.title.clone()).id(SharedString::from(format!("tile.{}.title", count.id))))
-                        .text_secondary(cx)
-                        .whitespace_nowrap(),
+                    small(
+                        Label::new(count.title.clone())
+                            .id(SharedString::from(format!("tile.{}.title", count.id))),
+                    )
+                    .text_secondary(cx)
+                    .whitespace_nowrap(),
                 ),
         )
         .child(count_value(
             format!("pipeline.board.count.{}", count.id),
             count.value,
-            if compact { MetricValueStyle::Compact } else { MetricValueStyle::Prominent },
+            if compact {
+                MetricValueStyle::Compact
+            } else {
+                MetricValueStyle::Prominent
+            },
             cx,
         ))
 }
@@ -392,7 +500,10 @@ fn board_rows(rows: Vec<PipelineBoardBoardRow>, cx: &App) -> AnyElement {
         range
             .map(|ix| {
                 let line = div().w_full().h(px(ROW_HEIGHT - 1.)).overflow_hidden();
-                v_flex().w_full().child(line.child(board_line("row", &rows[ix], false, cx))).child(divider(cx))
+                v_flex()
+                    .w_full()
+                    .child(line.child(board_line("row", &rows[ix], false, cx)))
+                    .child(divider(cx))
             })
             .collect::<Vec<_>>()
     })
@@ -401,8 +512,17 @@ fn board_rows(rows: Vec<PipelineBoardBoardRow>, cx: &App) -> AnyElement {
     .into_any_element()
 }
 
-fn board_line(kind: &'static str, row: &PipelineBoardBoardRow, prominent: bool, cx: &App) -> AnyElement {
-    let tint = if row.problem { SemanticTone::Problem.foreground(cx) } else { cx.theme().muted_foreground };
+fn board_line(
+    kind: &'static str,
+    row: &PipelineBoardBoardRow,
+    prominent: bool,
+    cx: &App,
+) -> AnyElement {
+    let tint = if row.problem {
+        SemanticTone::Problem.foreground(cx)
+    } else {
+        cx.theme().muted_foreground
+    };
     let id = format!("pipeline.board.{kind}.{}", row.id);
     h_flex()
         .id(SharedString::from(id.clone()))
@@ -411,7 +531,13 @@ fn board_line(kind: &'static str, row: &PipelineBoardBoardRow, prominent: bool, 
         .items_start()
         .gap_2()
         .py_1()
-        .child(Icon::new(symbol_icon(&row.symbol)).with_size(px(15.)).mt(px(3.)).flex_shrink_0().text_color(tint))
+        .child(
+            Icon::new(symbol_icon(&row.symbol))
+                .with_size(px(15.))
+                .mt(px(3.))
+                .flex_shrink_0()
+                .text_color(tint),
+        )
         .child(
             v_flex()
                 .flex_1()
@@ -419,7 +545,13 @@ fn board_line(kind: &'static str, row: &PipelineBoardBoardRow, prominent: bool, 
                 .gap(px(2.))
                 .child(
                     div()
-                        .map(|this| if prominent { this.font_semibold() } else { this.font_medium() })
+                        .map(|this| {
+                            if prominent {
+                                this.font_semibold()
+                            } else {
+                                this.font_medium()
+                            }
+                        })
                         .child(one_line("title", row.title.clone())),
                 )
                 .when(!row.token.is_empty(), |this| {
@@ -432,35 +564,68 @@ fn board_line(kind: &'static str, row: &PipelineBoardBoardRow, prominent: bool, 
                     )
                 })
                 .when(!row.note.is_empty(), |this| {
-                    this.child(Label::new(row.note.clone()).id("note").font_caption().text_secondary(cx))
+                    this.child(
+                        Label::new(row.note.clone())
+                            .id("note")
+                            .font_caption()
+                            .text_secondary(cx),
+                    )
                 }),
         )
         .when(!prominent, |this| {
-            this.children([("listed", row.listed), ("added", row.added)].map(|(label, value)| {
-                v_flex()
-                    .flex_shrink_0()
-                    .items_end()
-                    .min_w(px(44.))
-                    .child(Label::new(label).id(label).font_caption2().text_secondary(cx))
-                    .child(count_value(format!("{id}.{label}"), value, MetricValueStyle::Inline, cx))
-            }))
+            this.children(
+                [("listed", row.listed), ("added", row.added)].map(|(label, value)| {
+                    v_flex()
+                        .flex_shrink_0()
+                        .items_end()
+                        .min_w(px(44.))
+                        .child(
+                            Label::new(label)
+                                .id(label)
+                                .font_caption2()
+                                .text_secondary(cx),
+                        )
+                        .child(count_value(
+                            format!("{id}.{label}"),
+                            value,
+                            MetricValueStyle::Inline,
+                            cx,
+                        ))
+                }),
+            )
         })
         .into_any_element()
 }
 
 /// The number, or that there is none: a count that was not reported never shows as 0.
-fn count_value(id: String, value: PipelineBoardCountValue, style: MetricValueStyle, cx: &App) -> AnyElement {
+fn count_value(
+    id: String,
+    value: PipelineBoardCountValue,
+    style: MetricValueStyle,
+    cx: &App,
+) -> AnyElement {
     match value {
         PipelineBoardCountValue::Number(n) => {
             metric_value(SharedString::from(id), home_overview::count(n), style).into_any_element()
         }
         PipelineBoardCountValue::Unavailable => {
             let tint = SemanticTone::Warning.foreground(cx);
-            let words = Label::new("Not reported").id(SharedString::from(id)).text_color(tint);
+            let words = Label::new("Not reported")
+                .id(SharedString::from(id))
+                .text_color(tint);
             h_flex()
                 .gap_1()
-                .child(Icon::new(IconName::CircleQuestionMark).with_size(px(12.)).flex_shrink_0().text_color(tint))
-                .child(if style == MetricValueStyle::Prominent { words.font_caption() } else { words.font_caption2() })
+                .child(
+                    Icon::new(IconName::CircleQuestionMark)
+                        .with_size(px(12.))
+                        .flex_shrink_0()
+                        .text_color(tint),
+                )
+                .child(if style == MetricValueStyle::Prominent {
+                    words.font_caption()
+                } else {
+                    words.font_caption2()
+                })
                 .into_any_element()
         }
     }
@@ -506,8 +671,12 @@ pub fn symbol_icon(symbol: &str) -> IconName {
 
 fn step_look(phase: PipelineBoardStepPhase, cx: &App) -> (IconName, Hsla) {
     match phase {
-        PipelineBoardStepPhase::Done => (IconName::CircleCheck, SemanticTone::Healthy.foreground(cx)),
-        PipelineBoardStepPhase::Current => (IconName::CircleDot, SemanticTone::Accent.foreground(cx)),
+        PipelineBoardStepPhase::Done => {
+            (IconName::CircleCheck, SemanticTone::Healthy.foreground(cx))
+        }
+        PipelineBoardStepPhase::Current => {
+            (IconName::CircleDot, SemanticTone::Accent.foreground(cx))
+        }
         PipelineBoardStepPhase::Later => (IconName::Circle, cx.theme().muted_foreground),
         PipelineBoardStepPhase::Failed => (IconName::CircleX, SemanticTone::Problem.foreground(cx)),
     }

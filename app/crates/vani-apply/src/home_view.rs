@@ -10,18 +10,24 @@ use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::label::Label;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Context, Div, Entity, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
+    AnyElement, App, Context, Div, Entity, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Window, div, px,
 };
 use time::OffsetDateTime;
 use vani_kit::home_overview::{
-    self, HomeOverviewSetupInputs, HomeOverviewSetupItem, HomeOverviewSetupItemState, HomeTarget, JobCounts, Reading,
+    self, HomeOverviewSetupInputs, HomeOverviewSetupItem, HomeOverviewSetupItemState, HomeTarget,
+    JobCounts, Reading,
 };
 use vani_kit::jobs::{Job, JobMark, JobView};
-use vani_kit::pipeline::{PipelineHealth, PipelineIssueSeverity, PipelineStatus, local_date_time, local_offset};
+use vani_kit::pipeline::{
+    PipelineHealth, PipelineIssueSeverity, PipelineStatus, local_date_time, local_offset,
+};
 use vani_kit::pipeline_board::PipelineBoard;
 
 use crate::AppModels;
@@ -35,10 +41,9 @@ use crate::pipeline_board_view::PipelineBoardView;
 use crate::responsive_layout::AdaptiveMetricGrid;
 use crate::vani_apply_app::{Pane, show_pane};
 use crate::vani_chrome::{
-    Chrome as _, MetricValueStyle, PaneScroll, SemanticTone, TextStyles as _, divider, metric_value, pane_column,
-    status,
+    Chrome as _, MetricValueStyle, PaneScroll, SemanticTone, TextStyles as _, divider,
+    metric_value, pane_column, status,
 };
-
 
 const TOP_ROLE_COUNT: usize = 5;
 const ACTIVITY_COUNT: usize = 6;
@@ -60,7 +65,9 @@ impl HomeView {
             cx.observe(&models.pipeline, |_, _, cx| cx.notify()),
             cx.observe_window_activation(window, |this, window, cx| {
                 if window.is_window_active() {
-                    this.models.jobs.update(cx, |jobs, cx| jobs.reload_after_activation(cx));
+                    this.models
+                        .jobs
+                        .update(cx, |jobs, cx| jobs.reload_after_activation(cx));
                 }
             }),
         ];
@@ -70,7 +77,11 @@ impl HomeView {
             }
         });
         drop(models.app.update(cx, |app, cx| app.refresh_agent(cx)));
-        Self { models, saving: None, _subscriptions: subscriptions }
+        Self {
+            models,
+            saving: None,
+            _subscriptions: subscriptions,
+        }
     }
 
     // MARK: Readings
@@ -93,11 +104,19 @@ impl HomeView {
         }
     }
 
-    fn setup_items(&self, pipeline: &Reading<PipelineStatus>, cx: &App) -> Vec<HomeOverviewSetupItem> {
+    fn setup_items(
+        &self,
+        pipeline: &Reading<PipelineStatus>,
+        cx: &App,
+    ) -> Vec<HomeOverviewSetupItem> {
         let app = self.models.app.read(cx);
         let chrome: Vec<_> = app.chrome_status().values().cloned().collect();
         // Where Safari is not offered it is off, not unread.
-        let safari = if AppModel::SAFARI_IS_OFFERED { app.safari_enabled() } else { Some(false) };
+        let safari = if AppModel::SAFARI_IS_OFFERED {
+            app.safari_enabled()
+        } else {
+            Some(false)
+        };
         let agent = app.agent_answers() == Some(true);
         let mut items = home_overview::setup_items(&HomeOverviewSetupInputs::new(
             app.store_error().map(str::to_owned),
@@ -116,7 +135,11 @@ impl HomeView {
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
         self.models.jobs.update(cx, |jobs, cx| jobs.reload(cx));
-        drop(self.models.pipeline.update(cx, |pipeline, cx| pipeline.refresh(true, cx)));
+        drop(
+            self.models
+                .pipeline
+                .update(cx, |pipeline, cx| pipeline.refresh(true, cx)),
+        );
         drop(self.models.app.update(cx, |app, cx| app.reload(cx)));
     }
 
@@ -126,7 +149,10 @@ impl HomeView {
         }
         self.saving = Some(key.clone());
         cx.notify();
-        let saved = self.models.jobs.update(cx, |jobs, cx| jobs.set_mark(&key, Some(JobMark::Saved), cx));
+        let saved = self
+            .models
+            .jobs
+            .update(cx, |jobs, cx| jobs.set_mark(&key, Some(JobMark::Saved), cx));
         drop(model_work::run(cx, async move |this, cx| {
             saved.await;
             let _ = this.update(cx, |this, cx| {
@@ -157,7 +183,8 @@ impl HomeView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let local = now.to_offset(local_offset(now));
-        let refreshing = self.models.jobs.read(cx).loading() || self.models.pipeline.read(cx).loading();
+        let refreshing =
+            self.models.jobs.read(cx).loading() || self.models.pipeline.read(cx).loading();
         let line = home_overview::status_line(jobs, pipeline, now, &|at| time_text(at, now));
         h_flex()
             .w_full()
@@ -175,18 +202,33 @@ impl HomeView {
                             .text_secondary(cx),
                     )
                     .child(
-                        heading("home.greeting", home_overview::greeting(local.hour().into()), 1)
-                            .font_large_title()
-                            .font_bold(),
+                        heading(
+                            "home.greeting",
+                            home_overview::greeting(local.hour().into()),
+                            1,
+                        )
+                        .font_large_title()
+                        .font_bold(),
                     )
-                    .child(Label::new(line).id("home.status").font_title3().text_secondary(cx)),
+                    .child(
+                        Label::new(line)
+                            .id("home.status")
+                            .font_title3()
+                            .text_secondary(cx),
+                    ),
             )
             .child(
-                accessible_busy_button("home.refresh", "Refresh", "Refreshing", IconName::RefreshCw, refreshing)
-                    .outline()
-                    .disabled(refreshing)
-                    .tooltip("Read roles, pipeline status and answers again")
-                    .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
+                accessible_busy_button(
+                    "home.refresh",
+                    "Refresh",
+                    "Refreshing",
+                    IconName::RefreshCw,
+                    refreshing,
+                )
+                .outline()
+                .disabled(refreshing)
+                .tooltip("Read roles, pipeline status and answers again")
+                .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
             )
     }
 
@@ -226,13 +268,22 @@ impl HomeView {
     }
 
     fn start_guided_setup(&self, cx: &mut App) {
-        self.models.app.update(cx, |app, cx| app.open_onboarding_wizard(None, cx));
+        self.models
+            .app
+            .update(cx, |app, cx| app.open_onboarding_wizard(None, cx));
     }
 
     /// Nothing once every item is done.
-    fn setup_card(&self, items: Vec<HomeOverviewSetupItem>, cx: &mut Context<Self>) -> Option<AccessibleSectionCard> {
+    fn setup_card(
+        &self,
+        items: Vec<HomeOverviewSetupItem>,
+        cx: &mut Context<Self>,
+    ) -> Option<AccessibleSectionCard> {
         let total = items.len();
-        let mut open: Vec<_> = items.into_iter().filter(|i| i.state != HomeOverviewSetupItemState::Done).collect();
+        let mut open: Vec<_> = items
+            .into_iter()
+            .filter(|i| i.state != HomeOverviewSetupItemState::Done)
+            .collect();
         if open.is_empty() {
             return None;
         }
@@ -257,7 +308,10 @@ impl HomeView {
                     .label("Start guided setup")
                     .on_click(cx.listener(|this, _, _, cx| this.start_guided_setup(cx))),
             );
-        let rows = open.into_iter().enumerate().map(|(i, item)| setup_row(i, item, cx).into_any_element());
+        let rows = open
+            .into_iter()
+            .enumerate()
+            .map(|(i, item)| setup_row(i, item, cx).into_any_element());
         let rows: Vec<AnyElement> = rows.collect();
         Some(
             AccessibleSectionCard::new("home.setup", "Needs your attention")
@@ -271,9 +325,24 @@ impl HomeView {
 
     fn job_tile(&self, view: JobView, reading: &Reading<JobCounts>, cx: &App) -> Tile {
         let (id, title, icon, tone) = match view {
-            JobView::Saved => ("home.tiles.saved", "Saved", IconName::Bookmark, status::SAVED),
-            JobView::Applied => ("home.tiles.applied", "Applied", IconName::Send, status::APPLIED),
-            _ => ("home.tiles.new", "New roles", IconName::Sparkles, SemanticTone::Info),
+            JobView::Saved => (
+                "home.tiles.saved",
+                "Saved",
+                IconName::Bookmark,
+                status::SAVED,
+            ),
+            JobView::Applied => (
+                "home.tiles.applied",
+                "Applied",
+                IconName::Send,
+                status::APPLIED,
+            ),
+            _ => (
+                "home.tiles.new",
+                "New roles",
+                IconName::Sparkles,
+                SemanticTone::Info,
+            ),
         };
         let (value, note) = match reading {
             Reading::Pending => (TileValue::Loading, None),
@@ -284,7 +353,10 @@ impl HomeView {
                     JobView::Applied => c.applied,
                     _ => c.new,
                 };
-                (TileValue::Number(home_overview::count(n)), c.torn.then_some("Ledger was mid-write"))
+                (
+                    TileValue::Number(home_overview::count(n)),
+                    c.torn.then_some("Ledger was mid-write"),
+                )
             }
         };
         let jobs = self.models.jobs.clone();
@@ -292,7 +364,15 @@ impl HomeView {
             show_view(&jobs, view, cx);
             show_pane(Pane::Jobs, cx);
         });
-        Tile { id, title, icon, color: tone.foreground(cx), value, note, open }
+        Tile {
+            id,
+            title,
+            icon,
+            color: tone.foreground(cx),
+            value,
+            note,
+            open,
+        }
     }
 
     fn answers_tile(&self, cx: &App) -> Tile {
@@ -302,7 +382,10 @@ impl HomeView {
             (TileValue::Unavailable("Bank unreadable"), None)
         } else {
             let n = home_overview::count(i64::try_from(count).unwrap_or(i64::MAX));
-            (TileValue::Number(n), (count == 0).then_some("Nothing saved yet"))
+            (
+                TileValue::Number(n),
+                (count == 0).then_some("Nothing saved yet"),
+            )
         };
         Tile {
             id: "home.tiles.answers",
@@ -332,13 +415,26 @@ impl HomeView {
             let text = format!("Could not load roles: {}", home_overview::one_line(e, 160));
             let again = small_button("home.top_roles.retry", "Try again")
                 .on_click(move |_, _, cx| model.update(cx, |jobs, cx| jobs.reload(cx)));
-            return with_button(placeholder(ID, IconName::TriangleAlert, text, Some(SemanticTone::Warning), cx), again);
+            return with_button(
+                placeholder(
+                    ID,
+                    IconName::TriangleAlert,
+                    text,
+                    Some(SemanticTone::Warning),
+                    cx,
+                ),
+                again,
+            );
         }
         let Some(page) = jobs.page() else {
-            return InlineLoadingStatus::new("home.top_roles.loading", "Loading roles…").into_any_element();
+            return InlineLoadingStatus::new("home.top_roles.loading", "Loading roles…")
+                .into_any_element();
         };
         if jobs.view() != JobView::New {
-            let text = format!("Jobs is showing “{}”, so the new roles are not loaded.", jobs.view().title());
+            let text = format!(
+                "Jobs is showing “{}”, so the new roles are not loaded.",
+                jobs.view().title()
+            );
             let show = small_button("home.top_roles.show_new", "Show new roles")
                 .on_click(move |_, _, cx| show_view(&model, JobView::New, cx));
             return with_button(placeholder(ID, IconName::ListFilter, text, None, cx), show);
@@ -346,7 +442,11 @@ impl HomeView {
         let narrowed = !jobs.filter().is_empty() || !jobs.query().is_empty();
         let top = home_overview::top_roles(jobs.jobs(), TOP_ROLE_COUNT);
         if !top.is_empty() {
-            let rows: Vec<_> = top.into_iter().enumerate().map(|(i, job)| self.role_row(i, &job, cx)).collect();
+            let rows: Vec<_> = top
+                .into_iter()
+                .enumerate()
+                .map(|(i, job)| self.role_row(i, &job, cx))
+                .collect();
             return v_flex()
                 .w_full()
                 .children(rows)
@@ -363,45 +463,62 @@ impl HomeView {
         let has_new = page.count(JobView::New) > 0;
         if has_new && narrowed {
             let text = "New roles exist, but the search or filters set in Jobs hide them.";
-            let open =
-                small_button("home.top_roles.open_jobs", "Open Jobs").on_click(|_, _, cx| show_pane(Pane::Jobs, cx));
+            let open = small_button("home.top_roles.open_jobs", "Open Jobs")
+                .on_click(|_, _, cx| show_pane(Pane::Jobs, cx));
             return with_button(placeholder(ID, IconName::ListFilter, text, None, cx), open);
         }
         if has_new {
             let text = "None of the new roles is open and unmarked.";
             return placeholder(ID, IconName::Briefcase, text, None, cx);
         }
-        let note = page.pending.as_ref().and_then(|p| p.footer_note()).map(|n| format!(" {n}."));
+        let note = page
+            .pending
+            .as_ref()
+            .and_then(|p| p.footer_note())
+            .map(|n| format!(" {n}."));
         let text = format!("No new roles right now.{}", note.unwrap_or_default());
         placeholder(ID, IconName::Inbox, text, None, cx)
     }
 
     fn role_row(&self, i: usize, job: &Job, cx: &mut Context<Self>) -> AnyElement {
-        let place = [Some(job.company.clone()), job.where_label(), job.age_label()];
-        let place = place.into_iter().flatten().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" · ");
+        let place = [
+            Some(job.company.clone()),
+            job.where_label(),
+            job.age_label(),
+        ];
+        let place = place
+            .into_iter()
+            .flatten()
+            .filter(|p| !p.is_empty())
+            .collect::<Vec<_>>()
+            .join(" · ");
         let title = home_overview::one_line(&job.title, 200);
-        let score = job.priority.or(job.relevance).filter(|s| s.is_finite()).map(|s| {
-            let score = s.clamp(0., 100.).round() as i64;
-            let (name, help) = if job.priority.is_some() {
-                ("Priority", "Priority: relevance discounted by age")
-            } else {
-                ("Relevance", "Relevance to your target summary")
-            };
-            div()
-                .id("score")
-                .test_support()
-                .flex_shrink_0()
-                .role(Role::Label)
-                .aria_label(format!("{name} {score} out of 100"))
-                .tooltip(move |window, cx| Tooltip::new(help).build(window, cx))
-                .px(px(7.))
-                .py(px(2.))
-                .rounded_full()
-                .bg(SemanticTone::Accent.surface_fill(cx))
-                .font_caption()
-                .font_semibold()
-                .child(score.to_string())
-        });
+        let score = job
+            .priority
+            .or(job.relevance)
+            .filter(|s| s.is_finite())
+            .map(|s| {
+                let score = s.clamp(0., 100.).round() as i64;
+                let (name, help) = if job.priority.is_some() {
+                    ("Priority", "Priority: relevance discounted by age")
+                } else {
+                    ("Relevance", "Relevance to your target summary")
+                };
+                div()
+                    .id("score")
+                    .test_support()
+                    .flex_shrink_0()
+                    .role(Role::Label)
+                    .aria_label(format!("{name} {score} out of 100"))
+                    .tooltip(move |window, cx| Tooltip::new(help).build(window, cx))
+                    .px(px(7.))
+                    .py(px(2.))
+                    .rounded_full()
+                    .bg(SemanticTone::Accent.surface_fill(cx))
+                    .font_caption()
+                    .font_semibold()
+                    .child(score.to_string())
+            });
         let (saved, opened) = (job.key.clone(), job.key.clone());
         let is_saving = self.saving.as_deref() == Some(job.key.as_str());
         let id = SharedString::from(format!("home.top_roles.{i}"));
@@ -421,7 +538,12 @@ impl HomeView {
                             .flex_1()
                             .min_w_0()
                             .gap(px(3.))
-                            .child(Label::new(title.clone()).id("title").font_semibold().line_clamp(2))
+                            .child(
+                                Label::new(title.clone())
+                                    .id("title")
+                                    .font_semibold()
+                                    .line_clamp(2),
+                            )
                             .child(
                                 Label::new(home_overview::one_line(&place, 200))
                                     .id("place")
@@ -430,19 +552,32 @@ impl HomeView {
                                     .line_clamp(1),
                             )
                             .children(home_overview::fit_note(job, FIT_NOTE_LENGTH).map(|note| {
-                                Label::new(note).id("fit").font_caption().text_secondary(cx).line_clamp(2)
+                                Label::new(note)
+                                    .id("fit")
+                                    .font_caption()
+                                    .text_secondary(cx)
+                                    .line_clamp(2)
                             })),
                     )
                     .children(score)
                     .child(
-                        accessible_busy_button("save", "Save", "Saving", IconName::Bookmark, is_saving)
-                            .outline()
-                            .small()
-                            // Every row has a Save: the name says whose this one is.
-                            .accessibility_label(format!("{} {title}", if is_saving { "Saving" } else { "Save" }))
-                            .tooltip("Save this role")
-                            .disabled(self.saving.is_some())
-                            .on_click(cx.listener(move |this, _, _, cx| this.save(saved.clone(), cx))),
+                        accessible_busy_button(
+                            "save",
+                            "Save",
+                            "Saving",
+                            IconName::Bookmark,
+                            is_saving,
+                        )
+                        .outline()
+                        .small()
+                        // Every row has a Save: the name says whose this one is.
+                        .accessibility_label(format!(
+                            "{} {title}",
+                            if is_saving { "Saving" } else { "Save" }
+                        ))
+                        .tooltip("Save this role")
+                        .disabled(self.saving.is_some())
+                        .on_click(cx.listener(move |this, _, _, cx| this.save(saved.clone(), cx))),
                     )
                     .child(
                         Button::new("open")
@@ -452,7 +587,9 @@ impl HomeView {
                             .label("Open")
                             .accessibility_label(format!("Open {title}"))
                             .tooltip("Open in Jobs")
-                            .on_click(cx.listener(move |this, _, _, cx| this.open(opened.clone(), cx))),
+                            .on_click(
+                                cx.listener(move |this, _, _, cx| this.open(opened.clone(), cx)),
+                            ),
                     ),
             )
             .into_any_element()
@@ -466,28 +603,43 @@ impl HomeView {
         now: OffsetDateTime,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let card = AccessibleSectionCard::new("home.pipeline", "Pipeline").icon(IconName::Activity).trailing(link(
-            "home.pipeline.open",
-            "Open Pipeline",
-            Pane::Pipeline,
-        ));
+        let card = AccessibleSectionCard::new("home.pipeline", "Pipeline")
+            .icon(IconName::Activity)
+            .trailing(link("home.pipeline.open", "Open Pipeline", Pane::Pipeline));
         let model = self.models.pipeline.clone();
         match reading {
-            Reading::Pending => card.child(InlineLoadingStatus::new("home.pipeline.loading", "Reading status…")),
+            Reading::Pending => card.child(InlineLoadingStatus::new(
+                "home.pipeline.loading",
+                "Reading status…",
+            )),
             Reading::Failed(why) => {
-                let text = format!("vani could not report its status: {}", home_overview::one_line(why, 200));
-                let again = small_button("home.pipeline.retry", "Try again")
-                    .on_click(move |_, _, cx| drop(model.update(cx, |pipeline, cx| pipeline.refresh(true, cx))));
+                let text = format!(
+                    "vani could not report its status: {}",
+                    home_overview::one_line(why, 200)
+                );
+                let again =
+                    small_button("home.pipeline.retry", "Try again").on_click(move |_, _, cx| {
+                        drop(model.update(cx, |pipeline, cx| pipeline.refresh(true, cx)))
+                    });
                 let tone = Some(SemanticTone::Problem);
                 card.child(with_button(
-                    placeholder("home.pipeline.placeholder", IconName::OctagonX, text, tone, cx),
+                    placeholder(
+                        "home.pipeline.placeholder",
+                        IconName::OctagonX,
+                        text,
+                        tone,
+                        cx,
+                    ),
                     again,
                 ))
             }
             Reading::Ready(status) => {
                 let checked_at = model.read(cx).checked_at();
                 card.child(health_line(status, now, cx))
-                    .children(PipelineBoard::present(&status.last_run).map(|b| PipelineBoardView::new(b).compact()))
+                    .children(
+                        PipelineBoard::present(&status.last_run)
+                            .map(|b| PipelineBoardView::new(b).compact()),
+                    )
                     .children(issue_lines(status, now, cx))
                     .children(schedule_line(status, cx))
                     .children(checked_at.map(|at| {
@@ -504,11 +656,9 @@ impl HomeView {
 
     fn activity_card(&self, now: OffsetDateTime, cx: &App) -> impl IntoElement + use<> {
         let app = self.models.app.read(cx);
-        let card = AccessibleSectionCard::new("home.activity", "Recent activity").icon(IconName::Clock).trailing(link(
-            "home.activity.all",
-            "See all",
-            Pane::Activity,
-        ));
+        let card = AccessibleSectionCard::new("home.activity", "Recent activity")
+            .icon(IconName::Clock)
+            .trailing(link("home.activity.all", "See all", Pane::Activity));
         const ID: &str = "home.activity.placeholder";
         let rows = home_overview::recent_activity(app.activity(), ACTIVITY_COUNT);
         if rows.is_empty() {
@@ -548,10 +698,20 @@ impl HomeView {
                                 .gap(px(2.))
                                 .child(Label::new(row.title).id("title").line_clamp(1))
                                 .child(
-                                    Label::new(row.detail).id("detail").font_caption().text_secondary(cx).line_clamp(1),
+                                    Label::new(row.detail)
+                                        .id("detail")
+                                        .font_caption()
+                                        .text_secondary(cx)
+                                        .line_clamp(1),
                                 ),
                         )
-                        .child(Label::new(when).id("when").flex_shrink_0().font_caption().text_secondary(cx)),
+                        .child(
+                            Label::new(when)
+                                .id("when")
+                                .flex_shrink_0()
+                                .font_caption()
+                                .text_secondary(cx),
+                        ),
                 )
         })))
     }
@@ -612,13 +772,19 @@ fn date_line(local: OffsetDateTime) -> String {
 /// "6:02 AM", in the machine's zone.
 fn clock_text(at: OffsetDateTime) -> String {
     let whole = local_date_time(at);
-    whole.split_once(" at ").map_or(whole.clone(), |(_, clock)| clock.to_owned())
+    whole
+        .split_once(" at ")
+        .map_or(whole.clone(), |(_, clock)| clock.to_owned())
 }
 
 /// Today's times as "6:02 AM"; earlier ones with their date.
 fn time_text(at: OffsetDateTime, now: OffsetDateTime) -> String {
     let day = |t: OffsetDateTime| t.to_offset(local_offset(t)).date();
-    if day(at) == day(now) { clock_text(at) } else { local_date_time(at) }
+    if day(at) == day(now) {
+        clock_text(at)
+    } else {
+        local_date_time(at)
+    }
 }
 
 // MARK: - Pieces
@@ -644,7 +810,11 @@ pub(crate) fn symbol_icon(name: &str) -> IconName {
 }
 
 fn link(id: &'static str, title: &'static str, pane: Pane) -> Button {
-    Button::new(id).link().small().label(title).on_click(move |_, _, cx| show_pane(pane, cx))
+    Button::new(id)
+        .link()
+        .small()
+        .label(title)
+        .on_click(move |_, _, cx| show_pane(pane, cx))
 }
 
 fn small_button(id: &'static str, title: &'static str) -> Button {
@@ -660,7 +830,10 @@ fn placeholder(
     cx: &App,
 ) -> AnyElement {
     let color = tone.map_or(cx.theme().muted_foreground, |tone| tone.foreground(cx));
-    icon_line(id, icon, text, color).font_callout().py(px(6.)).into_any_element()
+    icon_line(id, icon, text, color)
+        .font_callout()
+        .py(px(6.))
+        .into_any_element()
 }
 
 fn icon_line(id: &'static str, icon: IconName, text: impl Into<SharedString>, color: Hsla) -> Div {
@@ -668,18 +841,31 @@ fn icon_line(id: &'static str, icon: IconName, text: impl Into<SharedString>, co
         .w_full()
         .items_start()
         .gap_2()
-        .child(Icon::new(icon).with_size(px(15.)).flex_shrink_0().mt(px(2.5)).text_color(color))
+        .child(
+            Icon::new(icon)
+                .with_size(px(15.))
+                .flex_shrink_0()
+                .mt(px(2.5))
+                .text_color(color),
+        )
         .child(Label::new(text).id(id).flex_1().min_w_0().text_color(color))
 }
 
 fn with_button(line: AnyElement, button: Button) -> AnyElement {
-    v_flex().w_full().gap(px(6.)).child(line).child(h_flex().child(button)).into_any_element()
+    v_flex()
+        .w_full()
+        .gap(px(6.))
+        .child(line)
+        .child(h_flex().child(button))
+        .into_any_element()
 }
 
 fn setup_row(i: usize, item: HomeOverviewSetupItem, cx: &App) -> AnyElement {
     let (icon, tone, action) = match item.state {
         HomeOverviewSetupItemState::Problem => (IconName::OctagonX, SemanticTone::Problem, "Fix"),
-        HomeOverviewSetupItemState::Unknown => (IconName::CircleQuestionMark, SemanticTone::Warning, "Check"),
+        HomeOverviewSetupItemState::Unknown => {
+            (IconName::CircleQuestionMark, SemanticTone::Warning, "Check")
+        }
         HomeOverviewSetupItemState::Todo | HomeOverviewSetupItemState::Done => {
             (IconName::CircleDashed, SemanticTone::Info, "Set up")
         }
@@ -710,17 +896,39 @@ fn setup_row(i: usize, item: HomeOverviewSetupItem, cx: &App) -> AnyElement {
                         .gap(px(10.))
                         .py_2()
                         .whitespace_normal()
-                        .child(Icon::new(icon).with_size(px(16.)).flex_shrink_0().text_color(tone.foreground(cx)))
+                        .child(
+                            Icon::new(icon)
+                                .with_size(px(16.))
+                                .flex_shrink_0()
+                                .text_color(tone.foreground(cx)),
+                        )
                         .child(
                             v_flex()
                                 .flex_1()
                                 .min_w_0()
                                 .gap(px(2.))
                                 .child(div().font_body().font_medium().child(item.title))
-                                .child(div().font_caption().text_secondary(cx).line_clamp(2).child(item.detail)),
+                                .child(
+                                    div()
+                                        .font_caption()
+                                        .text_secondary(cx)
+                                        .line_clamp(2)
+                                        .child(item.detail),
+                                ),
                         )
-                        .child(div().flex_shrink_0().font_callout().text_color(cx.theme().link).child(action))
-                        .child(Icon::new(IconName::ChevronRight).with_size(px(12.)).flex_shrink_0().text_color(muted)),
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .font_callout()
+                                .text_color(cx.theme().link)
+                                .child(action),
+                        )
+                        .child(
+                            Icon::new(IconName::ChevronRight)
+                                .with_size(px(12.))
+                                .flex_shrink_0()
+                                .text_color(muted),
+                        ),
                 ),
         )
         .into_any_element()
@@ -737,16 +945,25 @@ fn health_line(status: &PipelineStatus, now: OffsetDateTime, cx: &App) -> impl I
     h_flex()
         .w_full()
         .gap_2()
-        .child(Icon::new(icon).with_size(px(20.)).flex_shrink_0().text_color(tone.foreground(cx)))
+        .child(
+            Icon::new(icon)
+                .with_size(px(20.))
+                .flex_shrink_0()
+                .text_color(tone.foreground(cx)),
+        )
         .child(
             v_flex()
                 .flex_1()
                 .min_w_0()
                 .gap(px(2.))
                 .child(
-                    heading("home.pipeline.health", home_overview::health_title(health), 3)
-                        .font_title3()
-                        .font_semibold(),
+                    heading(
+                        "home.pipeline.health",
+                        home_overview::health_title(health),
+                        3,
+                    )
+                    .font_title3()
+                    .font_semibold(),
                 )
                 .child(
                     Label::new(home_overview::run_headline(&status.last_run, now))
@@ -774,7 +991,13 @@ fn issue_lines(status: &PipelineStatus, now: OffsetDateTime, cx: &App) -> Vec<An
                 .w_full()
                 .items_start()
                 .gap(px(6.))
-                .child(Icon::new(icon).with_size(px(15.)).flex_shrink_0().mt(px(2.5)).text_color(tone.foreground(cx)))
+                .child(
+                    Icon::new(icon)
+                        .with_size(px(15.))
+                        .flex_shrink_0()
+                        .mt(px(2.5))
+                        .text_color(tone.foreground(cx)),
+                )
                 .child(
                     Label::new(issue.title)
                         .id(SharedString::from(format!("home.pipeline.issue.{i}")))
@@ -786,7 +1009,10 @@ fn issue_lines(status: &PipelineStatus, now: OffsetDateTime, cx: &App) -> Vec<An
         })
         .collect();
     if more > 0 {
-        let more = Label::new(format!("and {more} more")).id("home.pipeline.more").font_caption().text_secondary(cx);
+        let more = Label::new(format!("and {more} more"))
+            .id("home.pipeline.more")
+            .font_caption()
+            .text_secondary(cx);
         lines.push(more.into_any_element());
     }
     lines
@@ -798,7 +1024,11 @@ fn schedule_line(status: &PipelineStatus, cx: &App) -> Option<impl IntoElement +
         let text = "Schedule not kept: no daemon is running".to_owned();
         (IconName::CalendarX, text, Some(SemanticTone::Warning))
     } else if let Some(next) = schedule.next_run {
-        (IconName::Calendar, format!("Next run {}", local_date_time(next)), None)
+        (
+            IconName::Calendar,
+            format!("Next run {}", local_date_time(next)),
+            None,
+        )
     } else if !schedule.ok {
         let text = "Next run unknown: the schedule could not be read".to_owned();
         (IconName::CalendarX, text, Some(SemanticTone::Warning))
@@ -837,10 +1067,13 @@ impl RenderOnce for Tile {
             TileValue::Unavailable(why) => format!("{}, {why}", self.title),
             TileValue::Number(n) => format!("{}, {n}", self.title),
         };
-        let said = self.note.map_or(said.clone(), |note| format!("{said}, {note}"));
+        let said = self
+            .note
+            .map_or(said.clone(), |note| format!("{said}, {note}"));
         let value = match self.value {
             TileValue::Loading => {
-                AccessibleSpinner::new("loading", &format!("Loading {}", self.title)).into_any_element()
+                AccessibleSpinner::new("loading", &format!("Loading {}", self.title))
+                    .into_any_element()
             }
             TileValue::Unavailable(why) => {
                 let color = SemanticTone::Warning.foreground(cx);
@@ -848,11 +1081,17 @@ impl RenderOnce for Tile {
                     .gap(px(6.))
                     .font_headline()
                     .text_color(color)
-                    .child(Icon::new(IconName::TriangleAlert).with_size(px(15.)).flex_shrink_0())
+                    .child(
+                        Icon::new(IconName::TriangleAlert)
+                            .with_size(px(15.))
+                            .flex_shrink_0(),
+                    )
                     .child(div().flex_1().min_w_0().child(why))
                     .into_any_element()
             }
-            TileValue::Number(n) => metric_value("value", n, MetricValueStyle::Hero).into_any_element(),
+            TileValue::Number(n) => {
+                metric_value("value", n, MetricValueStyle::Hero).into_any_element()
+            }
         };
         let open = self.open;
         Button::new(self.id)
@@ -877,7 +1116,12 @@ impl RenderOnce for Tile {
                         h_flex()
                             .w_full()
                             .gap(px(6.))
-                            .child(Icon::new(self.icon).with_size(px(18.)).flex_shrink_0().text_color(self.color))
+                            .child(
+                                Icon::new(self.icon)
+                                    .with_size(px(18.))
+                                    .flex_shrink_0()
+                                    .text_color(self.color),
+                            )
                             .child(
                                 div()
                                     .flex_1()
@@ -891,11 +1135,17 @@ impl RenderOnce for Tile {
                                     .child(self.title),
                             )
                             .child(
-                                Icon::new(IconName::ChevronRight).with_size(px(12.)).flex_shrink_0().text_color(muted),
+                                Icon::new(IconName::ChevronRight)
+                                    .with_size(px(12.))
+                                    .flex_shrink_0()
+                                    .text_color(muted),
                             ),
                     )
                     .child(h_flex().w_full().min_h(px(34.)).child(value))
-                    .children(self.note.map(|note| div().font_caption().text_secondary(cx).child(note))),
+                    .children(
+                        self.note
+                            .map(|note| div().font_caption().text_secondary(cx).child(note)),
+                    ),
             )
     }
 }

@@ -7,7 +7,8 @@ use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, Selectable as _, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    App, Context, FontWeight, Hsla, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window, px,
+    App, Context, FontWeight, Hsla, IntoElement, ParentElement, RenderOnce, SharedString, Styled,
+    Window, px,
 };
 use vani_kit::jobs::{Job, JobStage};
 
@@ -27,7 +28,11 @@ pub struct JobStageRow {
 
 impl JobStageRow {
     pub fn new(job: &Job) -> Self {
-        Self { key: job.key.clone(), stage: job.stage(), furthest: job.furthest_stage() }
+        Self {
+            key: job.key.clone(),
+            stage: job.stage(),
+            furthest: job.furthest_stage(),
+        }
     }
 }
 
@@ -38,9 +43,18 @@ fn set_stage(key: &str, stage: Option<JobStage>, cx: &mut App) {
 
 impl RenderOnce for JobStageRow {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let Self { key, stage, furthest } = self;
+        let Self {
+            key,
+            stage,
+            furthest,
+        } = self;
         wrap_layout(6.)
-            .child(Label::new("Stage").id("jobs.stage.title").font_callout().text_secondary(cx))
+            .child(
+                Label::new("Stage")
+                    .id("jobs.stage.title")
+                    .font_callout()
+                    .text_secondary(cx),
+            )
             .children(JobStage::ALL_CASES.map(|s| {
                 let is_active = stage == Some(s);
                 let is_blocked = blocked(s, stage);
@@ -80,37 +94,60 @@ impl RenderOnce for JobStageRow {
                         .on_click(move |_, _, cx| set_stage(&key, None, cx)),
                 )
             })
-            .when_some(furthest.filter(|_| stage.is_some_and(JobStage::is_terminal)), |this, reached| {
-                let text = format!("Reached {}", reached.raw_value());
-                this.child(Label::new(text).id("jobs.stage.reached").font_callout().text_secondary(cx))
-            })
+            .when_some(
+                furthest.filter(|_| stage.is_some_and(JobStage::is_terminal)),
+                |this, reached| {
+                    let text = format!("Reached {}", reached.raw_value());
+                    this.child(
+                        Label::new(text)
+                            .id("jobs.stage.reached")
+                            .font_callout()
+                            .text_secondary(cx),
+                    )
+                },
+            )
     }
 }
 
 /// The same actions as a submenu, for the menu of the job's row.
-pub fn job_stage_menu(menu: PopupMenu, job: &Job, window: &mut Window, cx: &mut Context<PopupMenu>) -> PopupMenu {
+pub fn job_stage_menu(
+    menu: PopupMenu,
+    job: &Job,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
     let (key, stage) = (job.key.clone(), job.stage());
-    menu.submenu_with_icon(Some(Icon::new(IconName::Flag)), "Stage", window, cx, move |menu, _, _| {
-        let menu = JobStage::ALL_CASES.into_iter().fold(menu, |menu, s| {
+    menu.submenu_with_icon(
+        Some(Icon::new(IconName::Flag)),
+        "Stage",
+        window,
+        cx,
+        move |menu, _, _| {
+            let menu = JobStage::ALL_CASES.into_iter().fold(menu, |menu, s| {
+                let key = key.clone();
+                let icon = if stage == Some(s) {
+                    IconName::Check
+                } else {
+                    IconName::Circle
+                };
+                menu.item(
+                    PopupMenuItem::new(s.title())
+                        .icon(icon)
+                        .disabled(blocked(s, stage))
+                        .on_click(move |_, _, cx| set_stage(&key, Some(s), cx)),
+                )
+            });
+            if stage.is_none() {
+                return menu;
+            }
             let key = key.clone();
-            let icon = if stage == Some(s) { IconName::Check } else { IconName::Circle };
-            menu.item(
-                PopupMenuItem::new(s.title())
-                    .icon(icon)
-                    .disabled(blocked(s, stage))
-                    .on_click(move |_, _, cx| set_stage(&key, Some(s), cx)),
+            menu.separator().item(
+                PopupMenuItem::new("Set Back to Applied")
+                    .icon(IconName::Undo2)
+                    .on_click(move |_, _, cx| set_stage(&key, None, cx)),
             )
-        });
-        if stage.is_none() {
-            return menu;
-        }
-        let key = key.clone();
-        menu.separator().item(
-            PopupMenuItem::new("Set Back to Applied")
-                .icon(IconName::Undo2)
-                .on_click(move |_, _, cx| set_stage(&key, None, cx)),
-        )
-    })
+        },
+    )
 }
 
 /// vani refuses to swap rejected and withdrawn (marks.CheckTransition); the buttons say so up front.

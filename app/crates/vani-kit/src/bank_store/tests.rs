@@ -44,13 +44,20 @@ pub(crate) fn answer_json(key: &str, extra: Value) -> Value {
 }
 
 pub(crate) fn bank_json(answers: &[Value]) -> Value {
-    let rows: serde_json::Map<String, Value> =
-        answers.iter().map(|a| (a["key"].as_str().unwrap().to_owned(), a.clone())).collect();
+    let rows: serde_json::Map<String, Value> = answers
+        .iter()
+        .map(|a| (a["key"].as_str().unwrap().to_owned(), a.clone()))
+        .collect();
     json!({ "version": 1, "answers": rows })
 }
 
 fn plain(keys: &[&str]) -> Value {
-    bank_json(&keys.iter().map(|k| answer_json(k, json!({}))).collect::<Vec<_>>())
+    bank_json(
+        &keys
+            .iter()
+            .map(|k| answer_json(k, json!({})))
+            .collect::<Vec<_>>(),
+    )
 }
 
 pub(crate) fn answer(key: &str, value: &str) -> Answer {
@@ -70,11 +77,18 @@ pub(crate) fn answer(key: &str, value: &str) -> Answer {
 }
 
 pub(crate) fn bank_of(answers: impl IntoIterator<Item = Answer>) -> Bank {
-    Bank::new(answers.into_iter().map(|a| (a.key.clone(), a)).collect(), Settings::default())
+    Bank::new(
+        answers.into_iter().map(|a| (a.key.clone(), a)).collect(),
+        Settings::default(),
+    )
 }
 
 pub(crate) fn store_at(dir: &Path) -> BankStore {
-    BankStore::new(dir, BankStore::DEFAULT_MAX_ACTIVITY_BYTES, BankStore::DEFAULT_LOCK_WAIT)
+    BankStore::new(
+        dir,
+        BankStore::DEFAULT_MAX_ACTIVITY_BYTES,
+        BankStore::DEFAULT_LOCK_WAIT,
+    )
 }
 
 pub(crate) fn temp_store() -> (TempDir, BankStore) {
@@ -84,15 +98,26 @@ pub(crate) fn temp_store() -> (TempDir, BankStore) {
 }
 
 pub(crate) fn entry(source: Source, event: ActivityEntryEvent) -> ActivityEntry {
-    ActivityEntry::new(iso_now(OffsetDateTime::now_utc()), source, event, None, None)
+    ActivityEntry::new(
+        iso_now(OffsetDateTime::now_utc()),
+        source,
+        event,
+        None,
+        None,
+    )
 }
 
 fn from_host(source: Source, event: ActivityEntryEvent, host: &str) -> ActivityEntry {
-    ActivityEntry { host: Some(host.to_owned()), ..entry(source, event) }
+    ActivityEntry {
+        host: Some(host.to_owned()),
+        ..entry(source, event)
+    }
 }
 
 pub(crate) fn events(store: &BankStore, event: ActivityEntryEvent) -> Vec<ActivityEntry> {
-    let all = store.recent_activity(BankStore::DEFAULT_ACTIVITY_LIMIT).unwrap();
+    let all = store
+        .recent_activity(BankStore::DEFAULT_ACTIVITY_LIMIT)
+        .unwrap();
     all.into_iter().filter(|e| e.event == event).collect()
 }
 
@@ -101,7 +126,12 @@ fn keys(bank: &Bank) -> Vec<&str> {
 }
 
 fn mirror(store: &BankStore) -> Snapshot {
-    store.sqlite.as_ref().expect("the mirror did not open").read().unwrap()
+    store
+        .sqlite
+        .as_ref()
+        .expect("the mirror did not open")
+        .read()
+        .unwrap()
 }
 
 fn on_disk(dir: &Path) -> String {
@@ -109,7 +139,10 @@ fn on_disk(dir: &Path) -> String {
 }
 
 fn stored(rev: i64, dropped_secret: usize) -> PutResult {
-    PutResult::Stored { rev, dropped_secret }
+    PutResult::Stored {
+        rev,
+        dropped_secret,
+    }
 }
 
 #[cfg(unix)]
@@ -120,7 +153,8 @@ pub(crate) fn mode(path: &Path) -> u32 {
 
 pub(crate) fn answer_rows(dir: &Path) -> i64 {
     let db = rusqlite::Connection::open(dir.join("bank.sqlite")).unwrap();
-    db.query_row("SELECT COUNT(*) FROM answers;", [], |row| row.get(0)).unwrap()
+    db.query_row("SELECT COUNT(*) FROM answers;", [], |row| row.get(0))
+        .unwrap()
 }
 
 /// A file that cannot be removed, until this is dropped.
@@ -132,7 +166,10 @@ impl Immutable {
     /// None, said loudly, where this user or file system cannot make a file immutable: the test did not run.
     pub(crate) fn new(path: &Path) -> Option<Self> {
         if let Err(e) = set_immutable(path, true) {
-            eprintln!("SKIPPED, not passed: {} cannot be made immutable here ({e})", path.display());
+            eprintln!(
+                "SKIPPED, not passed: {} cannot be made immutable here ({e})",
+                path.display()
+            );
             return None;
         }
         Some(Self(path.to_owned()))
@@ -167,18 +204,27 @@ fn set_immutable(path: &Path, on: bool) -> std::io::Result<()> {
     // SAFETY: both requests take a pointer to an int, which lives through each call.
     let done = unsafe {
         libc::ioctl(file.as_raw_fd(), libc::FS_IOC_GETFLAGS, &mut flags) == 0 && {
-            flags = if on { flags | FS_IMMUTABLE_FL } else { flags & !FS_IMMUTABLE_FL };
+            flags = if on {
+                flags | FS_IMMUTABLE_FL
+            } else {
+                flags & !FS_IMMUTABLE_FL
+            };
             libc::ioctl(file.as_raw_fd(), libc::FS_IOC_SETFLAGS, &flags) == 0
         }
     };
-    if done { Ok(()) } else { Err(std::io::Error::last_os_error()) }
+    if done {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
 }
 
 /// What `body` returns, or a failure when it blocks.
 fn within<T: Send + 'static>(limit: Duration, body: impl FnOnce() -> T + Send + 'static) -> T {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || tx.send(body()));
-    rx.recv_timeout(limit).expect("blocked, or failed on its own thread")
+    rx.recv_timeout(limit)
+        .expect("blocked, or failed on its own thread")
 }
 
 fn read_error(store: &BankStore) -> String {
@@ -201,7 +247,9 @@ fn compare_and_swap() {
     let (_dir, store) = temp_store();
     assert_eq!(store.put(0, &plain(&["aa"])).unwrap(), stored(1, 0));
     // A writer that read revision 0 loses and gets what is there now.
-    let PutResult::Conflict(snap) = store.put(0, &plain(&["bb"])).unwrap() else { panic!("a stale put must conflict") };
+    let PutResult::Conflict(snap) = store.put(0, &plain(&["bb"])).unwrap() else {
+        panic!("a stale put must conflict")
+    };
     assert_eq!(snap.rev, 1);
     assert_eq!(keys(&snap.bank), ["aa"]);
     assert_eq!(store.put(1, &plain(&["aa", "bb"])).unwrap(), stored(2, 0));
@@ -212,14 +260,24 @@ fn compare_and_swap() {
 fn invalid_put_changes_nothing() {
     let (_dir, store) = temp_store();
     store.put(0, &plain(&["aa"])).unwrap();
-    assert!(store.put(1, &bank_json(&[answer_json("aa", json!({ "kind": "nope" }))])).is_err());
+    assert!(
+        store
+            .put(
+                1,
+                &bank_json(&[answer_json("aa", json!({ "kind": "nope" }))])
+            )
+            .is_err()
+    );
     assert_eq!(store.read().unwrap().rev, 1);
 }
 
 #[test]
 fn secret_answers_never_reach_disk() {
     let (dir, store) = temp_store();
-    let bank = bank_json(&[answer_json("passport number", json!({ "value": ["X1234567"] }))]);
+    let bank = bank_json(&[answer_json(
+        "passport number",
+        json!({ "value": ["X1234567"] }),
+    )]);
     assert_eq!(store.put(0, &bank).unwrap(), stored(1, 1));
     assert!(!on_disk(dir.path()).contains("X1234567"));
 }
@@ -231,7 +289,9 @@ fn files_are_private() {
     let dir = temp.path().join("apply");
     let store = store_at(&dir);
     store.put(0, &plain(&["aa"])).unwrap();
-    store.log(&entry(Source::App, ActivityEntryEvent::Edit)).unwrap();
+    store
+        .log(&entry(Source::App, ActivityEntryEvent::Edit))
+        .unwrap();
     assert_eq!(mode(&dir), 0o700);
     for file in ["bank.json", "bank.lock", "activity.jsonl"] {
         assert_eq!(mode(&dir.join(file)), 0o600, "{file}");
@@ -243,7 +303,9 @@ fn files_are_private() {
 fn the_log_the_lock_and_the_folder_are_private() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path().join("apply");
-    store_at(&dir).log(&entry(Source::App, ActivityEntryEvent::Edit)).unwrap();
+    store_at(&dir)
+        .log(&entry(Source::App, ActivityEntryEvent::Edit))
+        .unwrap();
     assert_eq!(mode(&dir), 0o700);
     assert_eq!(mode(&dir.join("bank.lock")), 0o600);
     assert_eq!(mode(&dir.join("activity.jsonl")), 0o600);
@@ -263,7 +325,10 @@ fn corrupt_bank_is_reported_and_left_alone() {
     let moved = store.quarantine_corrupt_bank().unwrap().unwrap();
     assert_eq!(fs::read_to_string(&moved).unwrap(), text);
     let name = moved.file_name().unwrap().to_str().unwrap();
-    assert!(name.starts_with("bank.corrupt-") && name.ends_with("Z.json") && !name.contains(':'), "{name}");
+    assert!(
+        name.starts_with("bank.corrupt-") && name.ends_with("Z.json") && !name.contains(':'),
+        "{name}"
+    );
     assert_eq!(store.read().unwrap().rev, 0);
 }
 
@@ -322,12 +387,19 @@ fn concurrent_writers_lose_nothing() {
         for i in 0..WRITERS {
             let dir = dir.path();
             s.spawn(move || {
-                let store = BankStore::new(dir, BankStore::DEFAULT_MAX_ACTIVITY_BYTES, Duration::from_secs(120));
+                let store = BankStore::new(
+                    dir,
+                    BankStore::DEFAULT_MAX_ACTIVITY_BYTES,
+                    Duration::from_secs(120),
+                );
                 let stored = (0..200).any(|_| {
                     let Snapshot { rev, mut bank } = store.read().unwrap();
                     let key = format!("writer {i}");
                     bank.answers.insert(key.clone(), answer(&key, "v"));
-                    matches!(store.put_bank(rev, &bank).unwrap(), PutResult::Stored { .. })
+                    matches!(
+                        store.put_bank(rev, &bank).unwrap(),
+                        PutResult::Stored { .. }
+                    )
                 });
                 assert!(stored, "{i}: never stored");
             });
@@ -344,7 +416,11 @@ fn activity_log_rotates_and_reads_newest_first() {
     let dir = tempfile::tempdir().unwrap();
     let store = BankStore::new(dir.path(), CAP, BankStore::DEFAULT_LOCK_WAIT);
     for i in 0..3 {
-        let mut e = from_host(Source::Chrome, ActivityEntryEvent::Capture, &format!("h{i}.example"));
+        let mut e = from_host(
+            Source::Chrome,
+            ActivityEntryEvent::Capture,
+            &format!("h{i}.example"),
+        );
         e.counts = Some(BTreeMap::from([("added".to_owned(), i)]));
         store.log(&e).unwrap();
     }
@@ -366,7 +442,12 @@ fn activity_log_rotates_and_reads_newest_first() {
     for _ in 0..2 * CAP / 40 {
         store.log(&line).unwrap();
     }
-    assert!(fs::metadata(dir.path().join("activity.jsonl")).unwrap().len() <= CAP as u64);
+    assert!(
+        fs::metadata(dir.path().join("activity.jsonl"))
+            .unwrap()
+            .len()
+            <= CAP as u64
+    );
     assert!(!dir.path().join("activity.2.jsonl").exists());
     assert!(store.recent_activity(10_000).unwrap().len() <= 2 * CAP / 40);
 }
@@ -380,7 +461,13 @@ fn activity_stamp_changes_only_with_the_log() {
     let empty = store.activity_stamp();
     assert_eq!(store.activity_stamp(), empty, "no log yet: stable");
 
-    store.log(&from_host(Source::Chrome, ActivityEntryEvent::Capture, "a.example")).unwrap();
+    store
+        .log(&from_host(
+            Source::Chrome,
+            ActivityEntryEvent::Capture,
+            "a.example",
+        ))
+        .unwrap();
     let one = store.activity_stamp();
     assert_ne!(one, empty);
     assert_eq!(store.activity_stamp(), one, "unchanged log: same stamp");
@@ -388,12 +475,22 @@ fn activity_stamp_changes_only_with_the_log() {
     store.read().unwrap();
     assert_eq!(store.activity_stamp(), one, "a read is not a change");
     fs::write(dir.path().join("bank.json"), "{}").unwrap();
-    assert_eq!(store.activity_stamp(), one, "a bank write is not a log change");
+    assert_eq!(
+        store.activity_stamp(),
+        one,
+        "a bank write is not a log change"
+    );
 
     // Rotation moves the live file aside; the stamp follows both files.
     let mut last = one;
     while !dir.path().join("activity.1.jsonl").exists() {
-        store.log(&from_host(Source::Safari, ActivityEntryEvent::Fill, "jobs.example")).unwrap();
+        store
+            .log(&from_host(
+                Source::Safari,
+                ActivityEntryEvent::Fill,
+                "jobs.example",
+            ))
+            .unwrap();
         let now = store.activity_stamp();
         assert_ne!(now, last);
         last = now;
@@ -408,16 +505,30 @@ fn lock_wait_is_bounded_and_takes_a_released_lock() {
     let wait = Duration::from_millis(300);
     let store = BankStore::new(dir.path(), BankStore::DEFAULT_MAX_ACTIVITY_BYTES, wait);
     store.read().unwrap(); // creates the directory and the lock file
-    let held = File::options().read(true).write(true).open(dir.path().join("bank.lock")).unwrap();
+    let held = File::options()
+        .read(true)
+        .write(true)
+        .open(dir.path().join("bank.lock"))
+        .unwrap();
     held.lock().unwrap();
     let start = Instant::now();
-    assert_eq!(read_error(&store), "the answer bank is locked by another process");
+    assert_eq!(
+        read_error(&store),
+        "the answer bank is locked by another process"
+    );
     let waited = start.elapsed();
     assert!(waited >= wait, "{waited:?}");
-    assert!(waited < wait + Duration::from_millis(200), "no sleep may run past the deadline: {waited:?}");
+    assert!(
+        waited < wait + Duration::from_millis(200),
+        "no sleep may run past the deadline: {waited:?}"
+    );
 
     // Held 50 ms, then released: the reader gets it well before its 2 s limit.
-    let patient = BankStore::new(dir.path(), BankStore::DEFAULT_MAX_ACTIVITY_BYTES, Duration::from_secs(2));
+    let patient = BankStore::new(
+        dir.path(),
+        BankStore::DEFAULT_MAX_ACTIVITY_BYTES,
+        Duration::from_secs(2),
+    );
     let release = std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(50));
         held.unlock().unwrap();
@@ -431,12 +542,21 @@ fn lock_wait_is_bounded_and_takes_a_released_lock() {
 #[test]
 fn readers_share_the_lock() {
     let dir = tempfile::tempdir().unwrap();
-    let store = BankStore::new(dir.path(), BankStore::DEFAULT_MAX_ACTIVITY_BYTES, Duration::from_millis(50));
+    let store = BankStore::new(
+        dir.path(),
+        BankStore::DEFAULT_MAX_ACTIVITY_BYTES,
+        Duration::from_millis(50),
+    );
     store.read().unwrap();
     let held = File::open(dir.path().join("bank.lock")).unwrap();
     held.lock_shared().unwrap();
     assert_eq!(store.read().unwrap().rev, 0);
-    assert!(store.log(&entry(Source::App, ActivityEntryEvent::Edit)).is_err(), "a writer waits for readers");
+    assert!(
+        store
+            .log(&entry(Source::App, ActivityEntryEvent::Edit))
+            .is_err(),
+        "a writer waits for readers"
+    );
 }
 
 #[test]
@@ -449,7 +569,10 @@ fn durable_bank_writing_preserves_mode_and_leaves_no_temp_file() {
     assert_eq!(snap.bank.answers["test_key"].value, ["val"]);
     #[cfg(unix)]
     assert_eq!(mode(&dir.path().join("bank.json")), 0o600);
-    let left = fs::read_dir(dir.path()).unwrap().flatten().filter(|f| f.file_name().to_string_lossy().ends_with(".tmp"));
+    let left = fs::read_dir(dir.path())
+        .unwrap()
+        .flatten()
+        .filter(|f| f.file_name().to_string_lossy().ends_with(".tmp"));
     assert_eq!(left.count(), 0);
 }
 
@@ -460,7 +583,10 @@ fn patch_after_missed_mirror_keeps_earlier_puts() {
     let (dir, store) = temp_store();
     assert_eq!(store.put(0, &plain(&["aa"])).unwrap(), stored(1, 0));
     // Another writer moves the mirror's revision.
-    SQLiteBankStore::new(dir.path()).unwrap().patch(&[answer("zz", "v")], &[], None).unwrap();
+    SQLiteBankStore::new(dir.path())
+        .unwrap()
+        .patch(&[answer("zz", "v")], &[], None)
+        .unwrap();
     assert_eq!(store.put(1, &plain(&["aa", "bb"])).unwrap(), stored(2, 0));
 
     assert_eq!(store.patch(&[answer("cc", "v")], &[], None).unwrap().rev, 3);
@@ -484,7 +610,9 @@ fn patch_works_without_sqlite() {
     store.put(0, &plain(&["aa"])).unwrap();
 
     let secret = answer("passport number", "X1234567");
-    let res = store.patch(&[answer("cc", "v"), secret], &["aa".to_owned()], Some(1)).unwrap();
+    let res = store
+        .patch(&[answer("cc", "v"), secret], &["aa".to_owned()], Some(1))
+        .unwrap();
     assert_eq!((res.rev, res.dropped_secret), (2, 1));
     let snap = store.read().unwrap();
     assert_eq!(snap.rev, 2);
@@ -492,7 +620,13 @@ fn patch_works_without_sqlite() {
     assert!(!on_disk(dir.path()).contains("X1234567"));
 
     let e = store.patch(&[answer("dd", "v")], &[], Some(1)).unwrap_err();
-    assert!(matches!(e.downcast_ref(), Some(SQLiteBankStoreStoreError::Conflict(2))), "{e:?}");
+    assert!(
+        matches!(
+            e.downcast_ref(),
+            Some(SQLiteBankStoreStoreError::Conflict(2))
+        ),
+        "{e:?}"
+    );
     assert_eq!(store.read().unwrap().rev, 2);
 }
 
@@ -501,7 +635,13 @@ fn patch_conflict_on_stale_base_rev_with_sqlite() {
     let (_dir, store) = temp_store();
     store.put(0, &plain(&["aa"])).unwrap();
     let e = store.patch(&[answer("bb", "v")], &[], Some(0)).unwrap_err();
-    assert!(matches!(e.downcast_ref(), Some(SQLiteBankStoreStoreError::Conflict(1))), "{e:?}");
+    assert!(
+        matches!(
+            e.downcast_ref(),
+            Some(SQLiteBankStoreStoreError::Conflict(1))
+        ),
+        "{e:?}"
+    );
     assert_eq!(keys(&store.read().unwrap().bank), ["aa"]);
 }
 
@@ -510,7 +650,10 @@ fn patch_conflict_on_stale_base_rev_with_sqlite() {
 fn patch_refuses_rows_the_bank_cannot_hold() {
     let (_dir, store) = temp_store();
     store.put(0, &plain(&["aa"])).unwrap();
-    assert!(store.patch(&[answer("k", "v")], &[], None).is_err(), "the key is too short");
+    assert!(
+        store.patch(&[answer("k", "v")], &[], None).is_err(),
+        "the key is too short"
+    );
     assert_eq!(store.read().unwrap().rev, 1);
 }
 
@@ -534,11 +677,24 @@ fn hand_edited_counter_is_read_and_the_mirror_skips_it() {
     let huge = "2147483648";
     let huge_n = 2_147_483_648_i64;
     let bank = bank_json(&[
-        answer_json("city name", json!({ "value": ["Paris"], "uses": 1, "fills": huge_n })),
-        answer_json("role title", json!({ "value": ["engineer"], "uses": 2, "fills": 1 })),
-        answer_json("note text", json!({ "value": ["hello"], "uses": 3, "fills": huge_n })),
+        answer_json(
+            "city name",
+            json!({ "value": ["Paris"], "uses": 1, "fills": huge_n }),
+        ),
+        answer_json(
+            "role title",
+            json!({ "value": ["engineer"], "uses": 2, "fills": 1 }),
+        ),
+        answer_json(
+            "note text",
+            json!({ "value": ["hello"], "uses": 3, "fills": huge_n }),
+        ),
     ]);
-    fs::write(dir.path().join("bank.json"), json!({ "rev": 3, "bank": bank }).to_string()).unwrap();
+    fs::write(
+        dir.path().join("bank.json"),
+        json!({ "rev": 3, "bank": bank }).to_string(),
+    )
+    .unwrap();
     let notes = noted(|| {
         let store = store_at(dir.path());
         let snap = store.read().unwrap();
@@ -548,7 +704,10 @@ fn hand_edited_counter_is_read_and_the_mirror_skips_it() {
         assert_eq!(snap.bank.answers["city name"].value, ["Paris"]);
         assert_eq!(counters(&snap.bank, "role title"), (2, 1));
         assert_eq!(counters(&snap.bank, "note text"), (3, 0));
-        assert!(on_disk(dir.path()).contains(huge), "reading does not rewrite the file");
+        assert!(
+            on_disk(dir.path()).contains(huge),
+            "reading does not rewrite the file"
+        );
         assert_eq!(keys(&mirror(&store).bank), ["role title"]);
 
         let next = store
@@ -563,17 +722,27 @@ fn hand_edited_counter_is_read_and_the_mirror_skips_it() {
         assert_eq!(sql, next);
         assert!(!on_disk(dir.path()).contains(huge));
     });
-    assert_eq!(notes, SKIPPED.repeat(2), "and nothing of the bank is in them");
+    assert_eq!(
+        notes,
+        SKIPPED.repeat(2),
+        "and nothing of the bank is in them"
+    );
 }
 
 #[test]
 fn replace_with_backup_saves_single_backup_and_restores() {
     let (dir, store) = temp_store();
-    store.put_bank(0, &bank_of([answer("first name", "Ada")])).unwrap();
+    store
+        .put_bank(0, &bank_of([answer("first name", "Ada")]))
+        .unwrap();
     assert!(!store.has_pre_import_backup());
 
-    let ReplaceResult::Stored { snapshot, dropped_secret } =
-        store.replace_with_backup(&bank_of([answer("city", "London")]), Some(1)).unwrap()
+    let ReplaceResult::Stored {
+        snapshot,
+        dropped_secret,
+    } = store
+        .replace_with_backup(&bank_of([answer("city", "London")]), Some(1))
+        .unwrap()
     else {
         panic!("expected Stored")
     };
@@ -586,8 +755,19 @@ fn replace_with_backup_saves_single_backup_and_restores() {
     assert_eq!(mode(&store.pre_import_backup_url()), 0o600);
 
     // A second import overwrites the single backup slot so only one backup file exists.
-    let second = store.replace_with_backup(&bank_of([answer("role", "Engineer")]), Some(2)).unwrap();
-    assert!(matches!(second, ReplaceResult::Stored { snapshot: Snapshot { rev: 3, .. }, .. }), "{second:?}");
+    let second = store
+        .replace_with_backup(&bank_of([answer("role", "Engineer")]), Some(2))
+        .unwrap();
+    assert!(
+        matches!(
+            second,
+            ReplaceResult::Stored {
+                snapshot: Snapshot { rev: 3, .. },
+                ..
+            }
+        ),
+        "{second:?}"
+    );
     let backups = fs::read_dir(dir.path())
         .unwrap()
         .flatten()
@@ -605,8 +785,9 @@ fn replace_with_backup_detects_revision_conflict() {
     let (_dir, store) = temp_store();
     store.put(0, &plain(&["first name"])).unwrap();
     store.put(1, &plain(&["first name", "last name"])).unwrap();
-    let ReplaceResult::Conflict(current) =
-        store.replace_with_backup(&bank_of([answer("city", "London")]), Some(1)).unwrap()
+    let ReplaceResult::Conflict(current) = store
+        .replace_with_backup(&bank_of([answer("city", "London")]), Some(1))
+        .unwrap()
     else {
         panic!("expected Conflict for a stale base")
     };
@@ -625,10 +806,12 @@ fn restore_pre_import_backup_refuses_missing_backup() {
 
 // BankStoreReadCapTests: oversized regular files are refused from their size, before the body is read.
 
-const TOO_LARGE: &str = "the stored answer bank is larger than 50000000 bytes; it was left untouched";
+const TOO_LARGE: &str =
+    "the stored answer bank is larger than 50000000 bytes; it was left untouched";
 const UNREADABLE: &str = "the stored answer bank is unreadable; it was left untouched";
 #[cfg(unix)]
-const DANGLING: &str = "the stored answer bank is unreadable (a link to a missing file); it was left untouched";
+const DANGLING: &str =
+    "the stored answer bank is unreadable (a link to a missing file); it was left untouched";
 
 fn sparse(path: &Path, bytes: usize) {
     File::create(path).unwrap().set_len(bytes as u64).unwrap();
@@ -644,13 +827,17 @@ fn unicode_dir(temp: &TempDir) -> PathBuf {
 fn quickly<T>(body: impl FnOnce() -> T) -> T {
     let start = Instant::now();
     let out = body();
-    assert!(start.elapsed() < Duration::from_secs(2), "refused only after the body was loaded");
+    assert!(
+        start.elapsed() < Duration::from_secs(2),
+        "refused only after the body was loaded"
+    );
     out
 }
 
 fn activity_line(event: ActivityEntryEvent) -> Vec<u8> {
     let at = "2026-10-18T00:00:00.000Z".to_owned();
-    let mut line = serde_json::to_vec(&ActivityEntry::new(at, Source::App, event, None, None)).unwrap();
+    let mut line =
+        serde_json::to_vec(&ActivityEntry::new(at, Source::App, event, None, None)).unwrap();
     line.push(b'\n');
     line
 }
@@ -661,7 +848,12 @@ fn padded(mut data: Vec<u8>, count: usize, byte: u8) -> Vec<u8> {
 }
 
 fn activity_events(store: &BankStore) -> Vec<ActivityEntryEvent> {
-    store.recent_activity(500).unwrap().iter().map(|e| e.event).collect()
+    store
+        .recent_activity(500)
+        .unwrap()
+        .iter()
+        .map(|e| e.event)
+        .collect()
 }
 
 #[test]
@@ -671,7 +863,10 @@ fn an_oversized_bank_is_refused_and_left() {
     sparse(&dir.join("bank.json"), MAX_BANK_BYTES + 1);
     let store = store_at(&dir);
     assert_eq!(quickly(|| read_error(&store)), TOO_LARGE);
-    assert_eq!(leaf(&dir.join("bank.json")), PathProbeLeaf::Regular(MAX_BANK_BYTES as i64 + 1));
+    assert_eq!(
+        leaf(&dir.join("bank.json")),
+        PathProbeLeaf::Regular(MAX_BANK_BYTES as i64 + 1)
+    );
 }
 
 #[test]
@@ -679,9 +874,18 @@ fn an_oversized_bank_fails_the_migration_and_inserts_nothing() {
     let dir = tempfile::tempdir().unwrap();
     sparse(&dir.path().join("bank.json"), MAX_BANK_BYTES + 1);
     let e = quickly(|| SQLiteBankStore::new(dir.path())).unwrap_err();
-    assert_eq!(e.downcast_ref(), Some(&BankError::new("bank file is larger than 50000000 bytes", None)));
+    assert_eq!(
+        e.downcast_ref(),
+        Some(&BankError::new(
+            "bank file is larger than 50000000 bytes",
+            None
+        ))
+    );
     assert_eq!(answer_rows(dir.path()), 0);
-    assert_eq!(fs::metadata(dir.path().join("bank.json")).unwrap().len(), MAX_BANK_BYTES as u64 + 1);
+    assert_eq!(
+        fs::metadata(dir.path().join("bank.json")).unwrap().len(),
+        MAX_BANK_BYTES as u64 + 1
+    );
 }
 
 #[test]
@@ -697,7 +901,10 @@ fn migration_skips_a_small_corrupt_file() {
 fn a_directory_at_bank_json_is_unreadable() {
     let (dir, store) = temp_store();
     fs::create_dir(dir.path().join("bank.json")).unwrap();
-    assert_eq!(leaf(&dir.path().join("bank.json")), PathProbeLeaf::NotRegular);
+    assert_eq!(
+        leaf(&dir.path().join("bank.json")),
+        PathProbeLeaf::NotRegular
+    );
     assert_eq!(read_error(&store), UNREADABLE);
 }
 
@@ -706,7 +913,10 @@ fn a_missing_bank_in_a_unicode_directory_is_an_empty_snapshot() {
     let temp = tempfile::tempdir().unwrap();
     let dir = unicode_dir(&temp);
     assert_eq!(leaf(&dir.join("bank.json")), PathProbeLeaf::Absent);
-    assert_eq!(store_at(&dir).read().unwrap(), Snapshot::new(0, Bank::empty()));
+    assert_eq!(
+        store_at(&dir).read().unwrap(),
+        Snapshot::new(0, Bank::empty())
+    );
 }
 
 #[test]
@@ -718,7 +928,13 @@ fn recent_activity_refuses_a_log_over_the_cap_and_reads_one_at_it() {
     let store = BankStore::new(&dir, CAP, BankStore::DEFAULT_LOCK_WAIT);
     let refused = || {
         let e = store.recent_activity(500).unwrap_err();
-        assert_eq!(e.downcast_ref(), Some(&BankError::new("activity log is larger than 128 bytes", None)));
+        assert_eq!(
+            e.downcast_ref(),
+            Some(&BankError::new(
+                "activity log is larger than 128 bytes",
+                None
+            ))
+        );
     };
     let exact = padded(activity_line(ActivityEntryEvent::Edit), CAP, b'\n');
     let over = padded(activity_line(ActivityEntryEvent::Delete), CAP + 1, b' ');
@@ -727,10 +943,17 @@ fn recent_activity_refuses_a_log_over_the_cap_and_reads_one_at_it() {
 
     // Over the cap by one byte: the file after it is not returned as if it were the whole log.
     fs::write(&live, &over).unwrap();
-    fs::write(&rotated, padded(activity_line(ActivityEntryEvent::Capture), CAP, b'\n')).unwrap();
+    fs::write(
+        &rotated,
+        padded(activity_line(ActivityEntryEvent::Capture), CAP, b'\n'),
+    )
+    .unwrap();
     refused();
     fs::write(&live, &exact).unwrap();
-    assert_eq!(activity_events(&store), [ActivityEntryEvent::Edit, ActivityEntryEvent::Capture]);
+    assert_eq!(
+        activity_events(&store),
+        [ActivityEntryEvent::Edit, ActivityEntryEvent::Capture]
+    );
     fs::write(&rotated, &over).unwrap();
     refused();
 }
@@ -745,7 +968,10 @@ fn recent_activity_skips_lines_it_cannot_read() {
     log.extend(br#"{"at":"x","counts":{"added":2.0},"event":"capture","source":"chrome","new":1}"#);
     fs::write(dir.path().join("activity.jsonl"), log).unwrap();
     let got = store.recent_activity(500).unwrap();
-    assert_eq!(got.iter().map(|e| e.event).collect::<Vec<_>>(), [ActivityEntryEvent::Capture, ActivityEntryEvent::Edit]);
+    assert_eq!(
+        got.iter().map(|e| e.event).collect::<Vec<_>>(),
+        [ActivityEntryEvent::Capture, ActivityEntryEvent::Edit]
+    );
     assert_eq!(got[0].counts.as_ref().unwrap()["added"], 2);
 }
 
@@ -764,7 +990,11 @@ mod links {
 
     /// Opening a FIFO to write without waiting fails while nobody has it open to read.
     fn has_no_reader(fifo: &Path) {
-        let e = File::options().write(true).custom_flags(libc::O_NONBLOCK).open(fifo).expect_err("the FIFO was opened");
+        let e = File::options()
+            .write(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(fifo)
+            .expect_err("the FIFO was opened");
         assert_eq!(e.raw_os_error(), Some(libc::ENXIO));
     }
 
@@ -793,7 +1023,10 @@ mod links {
         fs::remove_file(dir.join("bank.sqlite")).unwrap();
         symlink("real.json", dir.join("bank.json")).unwrap();
         let size = fs::metadata(dir.join("real.json")).unwrap().len();
-        assert_eq!(leaf(&dir.join("bank.json")), PathProbeLeaf::Regular(size as i64));
+        assert_eq!(
+            leaf(&dir.join("bank.json")),
+            PathProbeLeaf::Regular(size as i64)
+        );
         let store = store_at(&dir);
         assert_eq!(store.read().unwrap().bank.answers["aa"].value, ["v"]);
         assert_eq!(mirror(&store).rev, 1);
@@ -816,7 +1049,10 @@ mod links {
         assert_eq!(answer_rows(&dir), 0);
         let after = fs::metadata(&huge).unwrap();
         assert_eq!((after.len(), after.ino()), (before.len(), before.ino()));
-        assert_eq!(fs::read_link(dir.join("bank.json")).unwrap(), Path::new("mid.json"));
+        assert_eq!(
+            fs::read_link(dir.join("bank.json")).unwrap(),
+            Path::new("mid.json")
+        );
     }
 
     #[test]
@@ -841,7 +1077,11 @@ mod links {
             let dir = temp.path().join(format!("{linked}"));
             fs::create_dir(&dir).unwrap();
             let bank = dir.join("bank.json");
-            let pipe = if linked { dir.join("pipe") } else { bank.clone() };
+            let pipe = if linked {
+                dir.join("pipe")
+            } else {
+                bank.clone()
+            };
             fifo(&pipe);
             if linked {
                 symlink("pipe", &bank).unwrap();
@@ -870,7 +1110,11 @@ mod links {
         });
         assert_eq!(why, UNREADABLE);
         assert_eq!(answer_rows(&dir), 0);
-        assert!(fs::symlink_metadata(dir.join("bank.json")).unwrap().is_symlink());
+        assert!(
+            fs::symlink_metadata(dir.join("bank.json"))
+                .unwrap()
+                .is_symlink()
+        );
     }
 
     #[test]
@@ -879,13 +1123,32 @@ mod links {
         let dir = unicode_dir(&temp);
         const CAP: usize = 128;
         symlink("t", dir.join("activity.jsonl")).unwrap();
-        fs::write(dir.join("activity.1.jsonl"), activity_line(ActivityEntryEvent::Capture)).unwrap();
+        fs::write(
+            dir.join("activity.1.jsonl"),
+            activity_line(ActivityEntryEvent::Capture),
+        )
+        .unwrap();
         let store = BankStore::new(&dir, CAP, BankStore::DEFAULT_LOCK_WAIT);
-        assert_eq!(activity_events(&store), [ActivityEntryEvent::Capture], "a dangling link is skipped");
-        fs::write(dir.join("t"), padded(activity_line(ActivityEntryEvent::Delete), CAP + 1, b' ')).unwrap();
+        assert_eq!(
+            activity_events(&store),
+            [ActivityEntryEvent::Capture],
+            "a dangling link is skipped"
+        );
+        fs::write(
+            dir.join("t"),
+            padded(activity_line(ActivityEntryEvent::Delete), CAP + 1, b' '),
+        )
+        .unwrap();
         assert!(store.recent_activity(500).is_err());
-        fs::write(dir.join("t"), padded(activity_line(ActivityEntryEvent::Edit), CAP, b'\n')).unwrap();
-        assert_eq!(activity_events(&store), [ActivityEntryEvent::Edit, ActivityEntryEvent::Capture]);
+        fs::write(
+            dir.join("t"),
+            padded(activity_line(ActivityEntryEvent::Edit), CAP, b'\n'),
+        )
+        .unwrap();
+        assert_eq!(
+            activity_events(&store),
+            [ActivityEntryEvent::Edit, ActivityEntryEvent::Capture]
+        );
     }
 
     #[test]
@@ -894,9 +1157,17 @@ mod links {
         for (name, linked) in [("fifo", false), ("link", true), ("loop", false)] {
             let dir = temp.path().join(name);
             fs::create_dir(&dir).unwrap();
-            fs::write(dir.join("activity.1.jsonl"), activity_line(ActivityEntryEvent::Capture)).unwrap();
+            fs::write(
+                dir.join("activity.1.jsonl"),
+                activity_line(ActivityEntryEvent::Capture),
+            )
+            .unwrap();
             let live = dir.join("activity.jsonl");
-            let pipe = if linked { dir.join("pipe") } else { live.clone() };
+            let pipe = if linked {
+                dir.join("pipe")
+            } else {
+                live.clone()
+            };
             if name == "loop" {
                 loop_at(&live);
             } else {
@@ -905,7 +1176,9 @@ mod links {
             if linked {
                 symlink("pipe", &live).unwrap();
             }
-            let got = within(Duration::from_secs(2), move || activity_events(&store_at(&dir)));
+            let got = within(Duration::from_secs(2), move || {
+                activity_events(&store_at(&dir))
+            });
             assert_eq!(got, [ActivityEntryEvent::Capture], "{name}");
             if name != "loop" {
                 has_no_reader(&pipe);
@@ -932,7 +1205,10 @@ fn open_handwritten(rows: &[(&str, &str, &str, &str)], rev: i64) -> (TempDir, Ba
             )
         })
         .collect();
-    let text = format!(r#"{{"rev":{rev},"bank":{{"version":1,"answers":{{{}}}}}}}"#, rows.join(","));
+    let text = format!(
+        r#"{{"rev":{rev},"bank":{{"version":1,"answers":{{{}}}}}}}"#,
+        rows.join(",")
+    );
     fs::write(dir.path().join("bank.json"), &text).unwrap();
     let mut store = None;
     let notes = noted(|| {
@@ -940,7 +1216,11 @@ fn open_handwritten(rows: &[(&str, &str, &str, &str)], rev: i64) -> (TempDir, Ba
         assert_eq!(opened.read().unwrap().rev, rev);
         store = Some(opened);
     });
-    assert_eq!(on_disk(dir.path()), text, "reading a bank must not rewrite bank.json");
+    assert_eq!(
+        on_disk(dir.path()),
+        text,
+        "reading a bank must not rewrite bank.json"
+    );
     (dir, store.unwrap(), notes)
 }
 
@@ -957,19 +1237,30 @@ fn a_put_keeps_the_largest_counter_and_zeroes_one_past_it_with_no_note() {
         answer_json("city name", json!({ "uses": MAX + 1, "fills": MAX + 1 })),
     ]);
     let notes = noted(|| assert_eq!(store.put(0, &bank).unwrap(), stored(1, 0)));
-    assert_eq!(notes, "", "a counter the validator already zeroed is not a skipped mirror row");
+    assert_eq!(
+        notes, "",
+        "a counter the validator already zeroed is not a skipped mirror row"
+    );
     for snap in [store.read().unwrap(), mirror(&store)] {
         assert_eq!(counters(&snap.bank, "role title"), (MAX, MAX));
         assert_eq!(counters(&snap.bank, "city name"), (0, 0));
     }
     let text = on_disk(dir.path());
-    assert!(text.contains("2147483647") && !text.contains("2147483648"), "{text}");
+    assert!(
+        text.contains("2147483647") && !text.contains("2147483648"),
+        "{text}"
+    );
 }
 
 #[test]
 fn one_field_overflow_skips_the_whole_row_and_keeps_the_sibling() {
-    let (dir, store, notes) =
-        open_handwritten(&[("wide row", "wide", "1", "2147483648"), ("kept role", "kept", "4", "5")], 3);
+    let (dir, store, notes) = open_handwritten(
+        &[
+            ("wide row", "wide", "1", "2147483648"),
+            ("kept role", "kept", "4", "5"),
+        ],
+        3,
+    );
     assert_eq!(notes, SKIPPED);
     let snap = store.read().unwrap();
     assert_eq!(counters(&snap.bank, "wide row"), (1, 0));
@@ -985,7 +1276,10 @@ fn one_field_overflow_skips_the_whole_row_and_keeps_the_sibling() {
         assert_eq!(next.rev, 4);
         assert_eq!(mirror(&store), next);
     });
-    assert_eq!(notes, "", "the later save writes the zeroed counter and does not skip it");
+    assert_eq!(
+        notes, "",
+        "the later save writes the zeroed counter and does not skip it"
+    );
     assert!(!on_disk(dir.path()).contains("2147483648"));
 }
 
@@ -1040,15 +1334,32 @@ fn a_dedup_sum_past_the_largest_counter_stays_at_it_in_the_store() {
     use crate::dedup::{DedupMergePlan, merge};
     for (left, right) in [(MAX, MAX), (1, MAX)] {
         let mut bank = bank_of([
-            Answer { uses: left, ..answer("alpha linkedin", "a") },
-            Answer { uses: right, ..answer("beta linkedin", "b") },
+            Answer {
+                uses: left,
+                ..answer("alpha linkedin", "a")
+            },
+            Answer {
+                uses: right,
+                ..answer("beta linkedin", "b")
+            },
         ]);
-        let plan = DedupMergePlan::new("alpha linkedin", vec!["beta linkedin".to_owned()], "alpha linkedin", false);
+        let plan = DedupMergePlan::new(
+            "alpha linkedin",
+            vec!["beta linkedin".to_owned()],
+            "alpha linkedin",
+            false,
+        );
         merge(&mut bank, &[plan], OffsetDateTime::now_utc()).unwrap();
         assert_eq!(bank.answers["alpha linkedin"].uses, MAX);
         let (_dir, store) = temp_store();
-        assert_eq!(noted(|| assert_eq!(store.put_bank(0, &bank).unwrap(), stored(1, 0))), "");
-        assert_eq!(store.read().unwrap().bank.answers["alpha linkedin"].uses, MAX);
+        assert_eq!(
+            noted(|| assert_eq!(store.put_bank(0, &bank).unwrap(), stored(1, 0))),
+            ""
+        );
+        assert_eq!(
+            store.read().unwrap().bank.answers["alpha linkedin"].uses,
+            MAX
+        );
         assert_eq!(mirror(&store).bank.answers["alpha linkedin"].uses, MAX);
     }
 }
@@ -1057,7 +1368,11 @@ fn a_dedup_sum_past_the_largest_counter_stays_at_it_in_the_store() {
 fn an_empty_answers_object_migrates_its_revision_and_notes_nothing() {
     let (dir, store, notes) = open_handwritten(&[], 1);
     assert_eq!(notes, "");
-    assert_eq!(mirror(&store), Snapshot::new(1, Bank::empty()), "the migration ran");
+    assert_eq!(
+        mirror(&store),
+        Snapshot::new(1, Bank::empty()),
+        "the migration ran"
+    );
     assert_eq!(noted(|| drop(store_at(dir.path()))), "");
 }
 
@@ -1083,7 +1398,11 @@ fn the_stamp_is_stable_until_the_bank_is_written() {
             })
             .unwrap()
     };
-    assert_eq!(store.bank_stamp(), BankStoreBankStamp::default(), "a missing file stamps as nothing");
+    assert_eq!(
+        store.bank_stamp(),
+        BankStoreBankStamp::default(),
+        "a missing file stamps as nothing"
+    );
     capture(true);
     let first = store.bank_stamp();
     assert_ne!(first, BankStoreBankStamp::default());
@@ -1104,11 +1423,22 @@ fn a_rename_with_the_same_size_and_mtime_moves_the_stamp() {
     let mtime = fs::metadata(&bank).unwrap().modified().unwrap();
     let temp = dir.path().join("bank.tmp");
     fs::write(&temp, BUMPED).unwrap();
-    File::options().write(true).open(&temp).unwrap().set_modified(mtime).unwrap();
+    File::options()
+        .write(true)
+        .open(&temp)
+        .unwrap()
+        .set_modified(mtime)
+        .unwrap();
     fs::rename(&temp, &bank).unwrap();
     let after = store.bank_stamp();
-    assert_eq!((after.size, after.modified_nanoseconds), (before.size, before.modified_nanoseconds));
-    assert_ne!(after, before, "an atomic same-size same-mtime replace went unseen");
+    assert_eq!(
+        (after.size, after.modified_nanoseconds),
+        (before.size, before.modified_nanoseconds)
+    );
+    assert_ne!(
+        after, before,
+        "an atomic same-size same-mtime replace went unseen"
+    );
 }
 
 /// The Swift test asserts that each of 500 immediate in-place edits is seen. That is APFS's nanosecond clock;
@@ -1124,7 +1454,15 @@ fn in_place_same_size_edits_are_seen() {
             std::thread::sleep(Duration::from_millis(20));
         }
         std::io::Seek::rewind(&mut file).unwrap();
-        file.write_all(if i % 2 == 0 { BUMPED } else { r#"{"bank":{},"rev":1}"# }.as_bytes()).unwrap();
+        file.write_all(
+            if i % 2 == 0 {
+                BUMPED
+            } else {
+                r#"{"bank":{},"rev":1}"#
+            }
+            .as_bytes(),
+        )
+        .unwrap();
         file.sync_all().unwrap();
         assert_ne!(store.bank_stamp(), before, "edit {i}");
     }
@@ -1172,16 +1510,28 @@ fn clear_bank_keeps_settings_bumps_the_revision_and_drops_the_backup() {
 #[test]
 fn clear_activity_removes_the_log_and_its_rotation() {
     let (dir, store) = temp_store();
-    store.log(&entry(Source::App, ActivityEntryEvent::Edit)).unwrap();
+    store
+        .log(&entry(Source::App, ActivityEntryEvent::Edit))
+        .unwrap();
     fs::write(dir.path().join("activity.1.jsonl"), "old\n").unwrap();
     let cleared = store.clear_activity().unwrap();
     assert!(!dir.path().join("activity.jsonl").exists());
     assert!(!dir.path().join("activity.1.jsonl").exists());
-    assert_eq!(store.clear_activity().unwrap(), cleared, "clearing a log that is already gone is not an error");
-    assert_eq!(cleared, store.activity_stamp(), "the stamp is the empty log's");
+    assert_eq!(
+        store.clear_activity().unwrap(),
+        cleared,
+        "clearing a log that is already gone is not an error"
+    );
+    assert_eq!(
+        cleared,
+        store.activity_stamp(),
+        "the stamp is the empty log's"
+    );
     // An append after the lock is released (a native host's log) must not match the cleared stamp,
     // or the app would treat the new entry as already loaded.
-    store.log(&entry(Source::Chrome, ActivityEntryEvent::Fill)).unwrap();
+    store
+        .log(&entry(Source::Chrome, ActivityEntryEvent::Fill))
+        .unwrap();
     assert_ne!(cleared, store.activity_stamp());
 }
 
@@ -1205,14 +1555,25 @@ fn clear_bank_reports_a_pre_import_backup_it_could_not_remove() {
     let (_dir, store) = temp_store();
     store.put(0, &plain(&["aa"])).unwrap();
     fs::write(store.pre_import_backup_url(), "{}").unwrap();
-    let Some(held) = Immutable::new(&store.pre_import_backup_url()) else { return };
+    let Some(held) = Immutable::new(&store.pre_import_backup_url()) else {
+        return;
+    };
 
     let e = store.clear_bank().unwrap_err();
     let kept = e.downcast_ref::<BankStoreBackupNotRemoved>().unwrap();
-    assert!(kept.snapshot.bank.answers.is_empty(), "the answers were still cleared");
-    assert!(e.to_string().contains("still holds the earlier answers"), "{e}");
+    assert!(
+        kept.snapshot.bank.answers.is_empty(),
+        "the answers were still cleared"
+    );
+    assert!(
+        e.to_string().contains("still holds the earlier answers"),
+        "{e}"
+    );
     assert!(!e.to_string().contains("os error"), "{e}");
-    assert!(store.has_pre_import_backup(), "the backup is still on disk and must still be tracked");
+    assert!(
+        store.has_pre_import_backup(),
+        "the backup is still on disk and must still be tracked"
+    );
     assert!(store.read().unwrap().bank.answers.is_empty());
 
     drop(held);
@@ -1226,10 +1587,16 @@ fn restore_reports_a_pre_import_backup_it_could_not_remove() {
     let (_dir, store) = temp_store();
     store.put(0, &plain(&["aa"])).unwrap();
     store.replace_with_backup(&Bank::empty(), None).unwrap();
-    let Some(_held) = Immutable::new(&store.pre_import_backup_url()) else { return };
+    let Some(_held) = Immutable::new(&store.pre_import_backup_url()) else {
+        return;
+    };
     let e = store.restore_pre_import_backup().unwrap_err();
     let kept = e.downcast_ref::<BankStoreBackupNotRemoved>().unwrap();
-    assert_eq!(kept.snapshot.bank.answers.len(), 1, "the bank was still restored");
+    assert_eq!(
+        kept.snapshot.bank.answers.len(),
+        1,
+        "the bank was still restored"
+    );
     assert_eq!(store.read().unwrap(), kept.snapshot);
     assert!(store.has_pre_import_backup());
 }
@@ -1242,7 +1609,10 @@ fn a_failed_replace_leaves_the_old_file_and_no_temp_file() {
     let dest = dir.path().join("taken");
     fs::create_dir_all(dest.join("child")).unwrap();
     let e = atomic_write(b"new", &dest, "the thing").unwrap_err();
-    assert!(e.description.starts_with("cannot replace the thing: "), "{e}");
+    assert!(
+        e.description.starts_with("cannot replace the thing: "),
+        "{e}"
+    );
     assert!(dest.join("child").is_dir());
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
     let e = atomic_write(b"new", &dir.path().join("gone").join("x"), "the thing").unwrap_err();

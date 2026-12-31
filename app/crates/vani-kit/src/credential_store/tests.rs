@@ -15,8 +15,14 @@ fn origin_parsing_and_canonicalization() {
     };
     let want = |scheme: &str, host: &str, port| (scheme.to_owned(), host.to_owned(), port);
     assert_eq!(parts(ORIGIN), want("https", "acme.myworkdayjobs.com", 443));
-    assert_eq!(parts("https://portal.example.com:8443"), want("https", "portal.example.com", 8443));
-    assert_eq!(parts("http://localhost:3000"), want("http", "localhost", 3000));
+    assert_eq!(
+        parts("https://portal.example.com:8443"),
+        want("https", "portal.example.com", 8443)
+    );
+    assert_eq!(
+        parts("http://localhost:3000"),
+        want("http", "localhost", 3000)
+    );
 
     // Paths, queries, fragments, userinfo, a default port written out, uppercase, other schemes, control characters.
     let long = format!("https://{}.com", "a".repeat(260));
@@ -62,33 +68,56 @@ fn keychain_attributes_use_internet_password_and_the_shared_access_group() {
         ("kSecUseDataProtectionKeychain", Bool(true)),
     ];
     holds(&put, &shared);
-    holds(&put, &[
-        ("kSecAttrServer", text("acme.myworkdayjobs.com")),
-        ("kSecAttrProtocol", Constant("kSecAttrProtocolHTTPS")),
-        ("kSecAttrPort", Int(443)),
-        ("kSecAttrPath", text("")),
-        ("kSecAttrAccount", text("alice@example.test")),
-        ("kSecValueData", Data(b"synthetic-password-1".to_vec())),
-        ("kSecAttrComment", text(ORIGIN)),
-        ("kSecAttrAccessible", Constant("kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly")),
-    ]);
+    holds(
+        &put,
+        &[
+            ("kSecAttrServer", text("acme.myworkdayjobs.com")),
+            ("kSecAttrProtocol", Constant("kSecAttrProtocolHTTPS")),
+            ("kSecAttrPort", Int(443)),
+            ("kSecAttrPath", text("")),
+            ("kSecAttrAccount", text("alice@example.test")),
+            ("kSecValueData", Data(b"synthetic-password-1".to_vec())),
+            ("kSecAttrComment", text(ORIGIN)),
+            (
+                "kSecAttrAccessible",
+                Constant("kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly"),
+            ),
+        ],
+    );
     let list = store.list_query();
     holds(&list, &shared);
-    holds(&list, &[("kSecReturnAttributes", Bool(true)), ("kSecReturnData", Bool(false))]);
+    holds(
+        &list,
+        &[
+            ("kSecReturnAttributes", Bool(true)),
+            ("kSecReturnData", Bool(false)),
+        ],
+    );
 
     let shown = format!("{put:?} {list:?}");
-    assert!(!shown.contains("synthetic") && !shown.contains("alice"), "{shown}");
+    assert!(
+        !shown.contains("synthetic") && !shown.contains("alice"),
+        "{shown}"
+    );
 }
 
 #[test]
 fn a_missing_entitlement_is_explained() {
     let why = KeychainCredentialStore::error_message("save", ERR_SEC_MISSING_ENTITLEMENT);
-    assert!(why.contains("cannot save sign-ins") && why.contains("not signed for the shared Keychain"), "{why}");
+    assert!(
+        why.contains("cannot save sign-ins") && why.contains("not signed for the shared Keychain"),
+        "{why}"
+    );
 }
 
 #[test]
 fn a_password_is_never_printed() {
-    let c = StoredCredential::new(ORIGIN, "candidate@example.test", "synthetic-secret-pw", "now");
+    let c = StoredCredential::new(
+        ORIGIN,
+        "candidate@example.test",
+        "synthetic-secret-pw",
+        "now",
+    );
     assert!(!format!("{c:?}").contains("synthetic-secret-pw"));
 }
 
@@ -96,21 +125,35 @@ fn a_password_is_never_printed() {
 fn is_a_credential_store(store: &dyn CredentialStoring) {
     assert!(store.list_origins().unwrap().is_empty());
     assert_eq!(store.get(ORIGIN).unwrap(), None);
-    let saved = store.put(ORIGIN, "candidate@example.test", "synthetic-secret-pw").unwrap();
+    let saved = store
+        .put(ORIGIN, "candidate@example.test", "synthetic-secret-pw")
+        .unwrap();
     assert_eq!(store.get(ORIGIN).unwrap(), Some(saved.clone()));
-    assert_eq!((saved.username.as_str(), saved.password.as_str()), ("candidate@example.test", "synthetic-secret-pw"));
+    assert_eq!(
+        (saved.username.as_str(), saved.password.as_str()),
+        ("candidate@example.test", "synthetic-secret-pw")
+    );
 
     // A different subdomain, scheme or port must not match.
-    for other in ["https://other.myworkdayjobs.com", "http://acme.myworkdayjobs.com", "https://acme.myworkdayjobs.com:8443"] {
+    for other in [
+        "https://other.myworkdayjobs.com",
+        "http://acme.myworkdayjobs.com",
+        "https://acme.myworkdayjobs.com:8443",
+    ] {
         assert_eq!(store.get(other).unwrap(), None, "{other}");
     }
     let summary = CredentialSummary::new(ORIGIN, "candidate@example.test", saved.updated_at);
     assert_eq!(store.list_summaries().unwrap(), [summary]);
 
     // One sign-in for an origin: a second save replaces it.
-    store.put(ORIGIN, "second@example.test", "another-pw").unwrap();
+    store
+        .put(ORIGIN, "second@example.test", "another-pw")
+        .unwrap();
     assert_eq!(store.list_origins().unwrap(), [ORIGIN]);
-    assert_eq!(store.get(ORIGIN).unwrap().unwrap().username, "second@example.test");
+    assert_eq!(
+        store.get(ORIGIN).unwrap().unwrap().username,
+        "second@example.test"
+    );
 
     let long = "p".repeat(MAX_PASSWORD_BYTES + 1);
     let who = "u".repeat(MAX_USERNAME_BYTES + 1);
@@ -126,9 +169,22 @@ fn is_a_credential_store(store: &dyn CredentialStoring) {
         assert_eq!(e.code, "bad_request");
         assert!(!e.message.contains("alice"), "{e}");
     }
-    assert_eq!(store.get("https://acme.myworkdayjobs.com/login").unwrap_err().code, "bad_request");
-    assert_eq!(store.delete("not-an-origin").unwrap_err().code, "bad_request");
-    assert_eq!(store.get(ORIGIN).unwrap().unwrap().username, "second@example.test", "a refused save changes nothing");
+    assert_eq!(
+        store
+            .get("https://acme.myworkdayjobs.com/login")
+            .unwrap_err()
+            .code,
+        "bad_request"
+    );
+    assert_eq!(
+        store.delete("not-an-origin").unwrap_err().code,
+        "bad_request"
+    );
+    assert_eq!(
+        store.get(ORIGIN).unwrap().unwrap().username,
+        "second@example.test",
+        "a refused save changes nothing"
+    );
 
     assert!(store.delete(ORIGIN).unwrap());
     assert!(!store.delete(ORIGIN).unwrap());
@@ -148,7 +204,9 @@ mod system_store {
     use std::collections::HashMap;
     use std::sync::Once;
 
-    use keyring::credential::{Credential, CredentialApi, CredentialBuilderApi, CredentialPersistence};
+    use keyring::credential::{
+        Credential, CredentialApi, CredentialBuilderApi, CredentialPersistence,
+    };
     use keyring::{Error, Result};
 
     use super::*;
@@ -180,7 +238,10 @@ mod system_store {
         }
 
         fn get_secret(&self) -> Result<Vec<u8>> {
-            items().get(&(self.0.clone(), self.1.clone())).cloned().ok_or(Error::NoEntry)
+            items()
+                .get(&(self.0.clone(), self.1.clone()))
+                .cloned()
+                .ok_or(Error::NoEntry)
         }
 
         fn get_attributes(&self) -> Result<HashMap<String, String>> {
@@ -192,7 +253,10 @@ mod system_store {
         }
 
         fn delete_credential(&self) -> Result<()> {
-            items().remove(&(self.0.clone(), self.1.clone())).map(|_| ()).ok_or(Error::NoEntry)
+            items()
+                .remove(&(self.0.clone(), self.1.clone()))
+                .map(|_| ())
+                .ok_or(Error::NoEntry)
         }
 
         fn as_any(&self) -> &dyn Any {
@@ -224,7 +288,11 @@ mod system_store {
     }
 
     fn held(service: &str) -> Vec<String> {
-        items().keys().filter(|(s, _)| s == service).map(|(_, user)| user.clone()).collect()
+        items()
+            .keys()
+            .filter(|(s, _)| s == service)
+            .map(|(_, user)| user.clone())
+            .collect()
     }
 
     #[test]
@@ -235,28 +303,43 @@ mod system_store {
     #[test]
     fn more_sign_ins_than_one_item_can_list_are_all_listed() {
         let store = store("many");
-        let origins: Vec<String> = (100..160).map(|i| format!("https://portal-{i}.example.com")).collect();
+        let origins: Vec<String> = (100..160)
+            .map(|i| format!("https://portal-{i}.example.com"))
+            .collect();
         for origin in &origins {
             store.put(origin, "candidate@example.test", "pw").unwrap();
         }
         assert_eq!(store.list_origins().unwrap(), origins);
-        let pages = held("many").iter().filter(|name| name.starts_with("index ")).count();
+        let pages = held("many")
+            .iter()
+            .filter(|name| name.starts_with("index "))
+            .count();
         assert!(pages > 1, "{pages}");
         // Emptying the first page does not hide the ones after it, and its room is used again.
         for origin in &origins[..40] {
             assert!(store.delete(origin).unwrap());
         }
         assert_eq!(store.list_origins().unwrap(), origins[40..]);
-        store.put(&origins[0], "candidate@example.test", "pw").unwrap();
+        store
+            .put(&origins[0], "candidate@example.test", "pw")
+            .unwrap();
         assert_eq!(store.list_origins().unwrap().len(), 21);
-        assert_eq!(held("many").iter().filter(|name| name.starts_with("index ")).count(), pages);
+        assert_eq!(
+            held("many")
+                .iter()
+                .filter(|name| name.starts_with("index "))
+                .count(),
+            pages
+        );
     }
 
     #[test]
     fn a_save_the_system_refuses_is_an_error_and_leaves_nothing() {
         let store = store("refusing");
         store.put(ORIGIN, "candidate@example.test", "pw").unwrap();
-        let e = store.put(ORIGIN, "candidate@example.test", "refuseme-now").unwrap_err();
+        let e = store
+            .put(ORIGIN, "candidate@example.test", "refuseme-now")
+            .unwrap_err();
         assert_eq!(e.code, "keychain");
         assert!(!e.message.contains("refuseme"), "{e}");
         assert_eq!(store.get(ORIGIN).unwrap(), None);
@@ -270,25 +353,38 @@ mod system_store {
         store.put(ORIGIN, "candidate@example.test", "pw").unwrap();
         let before = store.list_summaries().unwrap();
         for bytes in [2560, MAX_PASSWORD_BYTES] {
-            let e = store.put(ORIGIN, "second@example.test", &"p".repeat(bytes)).unwrap_err();
+            let e = store
+                .put(ORIGIN, "second@example.test", &"p".repeat(bytes))
+                .unwrap_err();
             assert_eq!(e.code, "keychain");
-            assert!(!e.message.contains("ppp") && !e.message.contains("second"), "{e}");
+            assert!(
+                !e.message.contains("ppp") && !e.message.contains("second"),
+                "{e}"
+            );
             assert_eq!(store.get(ORIGIN).unwrap().unwrap().password, "pw");
             assert_eq!(store.list_summaries().unwrap(), before);
         }
-        store.put(ORIGIN, "second@example.test", &"p".repeat(2400)).unwrap();
+        store
+            .put(ORIGIN, "second@example.test", &"p".repeat(2400))
+            .unwrap();
         assert_eq!(store.get(ORIGIN).unwrap().unwrap().password.len(), 2400);
     }
 
     #[test]
     fn an_item_that_is_not_vanis_is_an_error_that_does_not_show_it() {
         let store = store("damaged");
-        items().insert(("damaged".to_owned(), ORIGIN.to_owned()), b"synthetic-raw".to_vec());
+        items().insert(
+            ("damaged".to_owned(), ORIGIN.to_owned()),
+            b"synthetic-raw".to_vec(),
+        );
         let e = store.get(ORIGIN).unwrap_err();
         assert_eq!(e.code, "keychain");
         assert!(!e.message.contains("synthetic-raw"), "{e}");
         items().insert(("damaged".to_owned(), "index 0".to_owned()), b"[]".to_vec());
-        assert!(store.list_origins().is_err(), "a list that cannot be read is not an empty one");
+        assert!(
+            store.list_origins().is_err(),
+            "a list that cannot be read is not an empty one"
+        );
     }
 
     #[test]
@@ -297,7 +393,11 @@ mod system_store {
         std::thread::scope(|s| {
             for i in 0..8 {
                 let store = &store;
-                s.spawn(move || store.put(&format!("https://p{i}.example.com"), "u", "pw").unwrap());
+                s.spawn(move || {
+                    store
+                        .put(&format!("https://p{i}.example.com"), "u", "pw")
+                        .unwrap()
+                });
             }
         });
         assert_eq!(store.list_origins().unwrap().len(), 8);

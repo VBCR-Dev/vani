@@ -26,8 +26,18 @@ const COVERAGE: &str = r#"{"key":"gh:acme:1","version":3,"keywords_source":"post
 const DRY: &str = r#"{"key":"gh:acme:1","dry_run":true,"model":"claude-opus-5-5","opus_usable":true,"current":3,"from":2,"scope":"GPU Systems","lock":["Summary"],"instruction_runes":24,
  "budget":{"daily_cap_usd":20},"estimate":{"turns":2,"input_tokens":1,"max_output_tokens":2,"max_usd":0.1}}"#;
 
-fn redraft(from: i64, scope: Option<&str>, lock: &[&str], instruction: Option<&str>) -> ResumeRedraft {
-    ResumeRedraft::new(from, scope.map(str::to_owned), strings(lock), instruction.map(str::to_owned))
+fn redraft(
+    from: i64,
+    scope: Option<&str>,
+    lock: &[&str],
+    instruction: Option<&str>,
+) -> ResumeRedraft {
+    ResumeRedraft::new(
+        from,
+        scope.map(str::to_owned),
+        strings(lock),
+        instruction.map(str::to_owned),
+    )
 }
 
 /// `json` without the member at `path`.
@@ -35,7 +45,10 @@ fn without(json: &str, path: &[&str]) -> String {
     let mut root: Value = serde_json::from_str(json).unwrap();
     let (last, parents) = path.split_last().unwrap();
     let parent = parents.iter().fold(&mut root, |v, k| &mut v[*k]);
-    assert!(parent.as_object_mut().unwrap().remove(*last).is_some(), "{path:?}");
+    assert!(
+        parent.as_object_mut().unwrap().remove(*last).is_some(),
+        "{path:?}"
+    );
     root.to_string()
 }
 
@@ -46,11 +59,26 @@ fn eligibility_names_a_figure_that_no_longer_verifies() {
     let e: ResumeEligibility =
         decode(r#"{"state":"stale","unverified":["b7","b8"],"reworded":["b1"],"why":"rkb no longer double-verifies a figure in b7, b8"}"#).unwrap();
     assert_eq!(e.unverified, ["b7", "b8"]);
-    assert_eq!(e.summary().unwrap(), "1 reworded, 2 with a figure no longer verified");
-    assert_eq!(e.stale_ids(), ["b1", "b7", "b8"], "an unverified bullet is stale like any other");
-    assert!(decode::<ResumeEligibility>(r#"{"state":"current"}"#).unwrap().unverified.is_empty());
+    assert_eq!(
+        e.summary().unwrap(),
+        "1 reworded, 2 with a figure no longer verified"
+    );
+    assert_eq!(
+        e.stale_ids(),
+        ["b1", "b7", "b8"],
+        "an unverified bullet is stale like any other"
+    );
+    assert!(
+        decode::<ResumeEligibility>(r#"{"state":"current"}"#)
+            .unwrap()
+            .unverified
+            .is_empty()
+    );
     let detail = words::eligibility_detail(Some(&e)).unwrap();
-    assert!(detail.contains("rkb no longer double-verifies a figure in b7, b8"), "{detail}");
+    assert!(
+        detail.contains("rkb no longer double-verifies a figure in b7, b8"),
+        "{detail}"
+    );
     assert!(detail.contains("reworded in the bank: b1"), "{detail}");
     let state = |s: &str, why: Option<&str>| ResumeEligibility {
         state: s.into(),
@@ -63,7 +91,11 @@ fn eligibility_names_a_figure_that_no_longer_verifies() {
         "a vouched-for version has nothing to explain"
     );
     assert_eq!(
-        words::eligibility_detail(Some(&state("unknown", Some("the figures could not be re-checked: x")))).as_deref(),
+        words::eligibility_detail(Some(&state(
+            "unknown",
+            Some("the figures could not be re-checked: x")
+        )))
+        .as_deref(),
         Some("the figures could not be re-checked: x."),
         "a check that could not run says why"
     );
@@ -87,13 +119,17 @@ fn a_version_carries_its_instruction_scope_and_locks_or_none() {
         ))
         .unwrap()
     };
-    let a = v(r#","instruction":"prefer the tracing work","scope":"GPU Systems","lock":["Summary"]"#);
+    let a =
+        v(r#","instruction":"prefer the tracing work","scope":"GPU Systems","lock":["Summary"]"#);
     assert_eq!(a.instruction.as_deref(), Some("prefer the tracing work"));
     assert_eq!(a.scope.as_deref(), Some("GPU Systems"));
     assert_eq!(a.lock, ["Summary"]);
     for none in [v(""), v(r#","instruction":"","scope":"","lock":null"#)] {
         assert_eq!(none.instruction, None);
-        assert_eq!(none.scope, None, "an empty name is none, never a scope called \"\"");
+        assert_eq!(
+            none.scope, None,
+            "an empty name is none, never a scope called \"\""
+        );
         assert!(none.lock.is_empty());
     }
 }
@@ -101,10 +137,16 @@ fn a_version_carries_its_instruction_scope_and_locks_or_none() {
 #[test]
 fn the_dry_run_echoes_the_redraft_and_never_the_instruction_text() {
     let d: ResumeDryRun = decode(DRY).unwrap();
-    assert_eq!((d.from, d.scope.as_deref(), d.instruction_runes), (Some(2), Some("GPU Systems"), Some(24)));
+    assert_eq!(
+        (d.from, d.scope.as_deref(), d.instruction_runes),
+        (Some(2), Some("GPU Systems"), Some(24))
+    );
     assert_eq!(d.lock, ["Summary"]);
     let plain: ResumeDryRun = decode(r#"{"opus_usable":false,"no_model":"x"}"#).unwrap();
-    assert_eq!((plain.from, plain.scope, plain.instruction_runes), (None, None, None));
+    assert_eq!(
+        (plain.from, plain.scope, plain.instruction_runes),
+        (None, None, None)
+    );
     assert!(plain.lock.is_empty());
 }
 
@@ -125,7 +167,12 @@ fn a_diff_reads_every_section_of_gos_reply_and_round_trips() {
     };
     assert_eq!(
         d.bullets.added,
-        [ResumeDiffBulletAt { id: "p4".into(), section: "GPU Systems".into(), entry: Some("projB".into()), index: 0 }]
+        [ResumeDiffBulletAt {
+            id: "p4".into(),
+            section: "GPU Systems".into(),
+            entry: Some("projB".into()),
+            index: 0
+        }]
     );
     assert_eq!(d.bullets.moved[0].to, place("GPU Systems", "projB", 2));
     let title = ResumeDiffOverride {
@@ -135,29 +182,61 @@ fn a_diff_reads_every_section_of_gos_reply_and_round_trips() {
         to: "Principal Engineer".into(),
     };
     assert_eq!(d.overrides, [title]);
-    assert_eq!(d.section_order.as_ref().unwrap().to, ["Summary", "Agent Systems", "Experience"]);
-    assert_eq!(d.keywords, ResumeDiffKeywords { added: strings(&["tracing"]), removed: strings(&["etl"]) });
+    assert_eq!(
+        d.section_order.as_ref().unwrap().to,
+        ["Summary", "Agent Systems", "Experience"]
+    );
+    assert_eq!(
+        d.keywords,
+        ResumeDiffKeywords {
+            added: strings(&["tracing"]),
+            removed: strings(&["etl"])
+        }
+    );
     assert!(!d.same && !d.lists_are_empty());
-    assert_eq!(decode::<ResumeDiff>(&serde_json::to_string(&d).unwrap()).unwrap(), d);
+    assert_eq!(
+        decode::<ResumeDiff>(&serde_json::to_string(&d).unwrap()).unwrap(),
+        d
+    );
 }
 
 #[test]
 fn a_diff_missing_a_list_or_its_verdict_is_not_read_as_nothing_differs() {
-    for field in ["same", "bullets", "overrides", "keywords", "from", "to", "key"] {
-        assert!(decode::<ResumeDiff>(&without(DIFF, &[field])).is_err(), "without {field}");
+    for field in [
+        "same",
+        "bullets",
+        "overrides",
+        "keywords",
+        "from",
+        "to",
+        "key",
+    ] {
+        assert!(
+            decode::<ResumeDiff>(&without(DIFF, &[field])).is_err(),
+            "without {field}"
+        );
     }
     for list in ["added", "removed", "moved"] {
-        assert!(decode::<ResumeDiff>(&without(DIFF, &["bullets", list])).is_err(), "bullets without {list}");
+        assert!(
+            decode::<ResumeDiff>(&without(DIFF, &["bullets", list])).is_err(),
+            "bullets without {list}"
+        );
     }
     // A section order the reply leaves out is "the order did not change": it is optional on the wire.
-    assert_eq!(decode::<ResumeDiff>(&without(DIFF, &["section_order"])).unwrap().section_order, None);
+    assert_eq!(
+        decode::<ResumeDiff>(&without(DIFF, &["section_order"]))
+            .unwrap()
+            .section_order,
+        None
+    );
 }
 
 // MARK: current
 
 #[test]
 fn current_reads_a_move_and_a_no_op_and_needs_its_verdict() {
-    let moved: ResumeCurrentSet = decode(r#"{"key":"k","version":2,"previous":3,"changed":true}"#).unwrap();
+    let moved: ResumeCurrentSet =
+        decode(r#"{"key":"k","version":2,"previous":3,"changed":true}"#).unwrap();
     assert_eq!((moved.previous, moved.changed), (Some(3), true));
     let same: ResumeCurrentSet = decode(r#"{"key":"k","version":3,"changed":false}"#).unwrap();
     assert_eq!((same.previous, same.changed), (None, false));
@@ -174,31 +253,58 @@ fn current_reads_a_move_and_a_no_op_and_needs_its_verdict() {
 fn coverage_keeps_miss_uncovered_unjudged_and_unresolved_apart() {
     let c: ResumeCoverage = decode(COVERAGE).unwrap();
     assert_eq!((c.version, c.base), (Some(3), false));
-    assert_eq!(c.hit.iter().map(|h| h.term.as_str()).collect::<Vec<_>>(), ["Kubernetes", "CUDA"]);
+    assert_eq!(
+        c.hit.iter().map(|h| h.term.as_str()).collect::<Vec<_>>(),
+        ["Kubernetes", "CUDA"]
+    );
     assert_eq!(c.hit[0].bullets, ["b1", "b3"]);
-    assert_eq!(c.judged(), 4, "2 hit and 2 missed; the unjudged phrase is in neither");
-    assert_eq!(c.swappable(), ["Rust"], "a swap can fix a miss the bank can cover");
+    assert_eq!(
+        c.judged(),
+        4,
+        "2 hit and 2 missed; the unjudged phrase is in neither"
+    );
+    assert_eq!(
+        c.swappable(),
+        ["Rust"],
+        "a swap can fix a miss the bank can cover"
+    );
     assert_eq!(c.uncovered, ["Triton"]);
     assert_eq!(c.unjudged.len(), 1);
     assert_eq!(c.unresolved, ["b9"]);
     assert!(!c.terms_truncated);
-    let base: ResumeCoverage = decode(&COVERAGE.replace(r#""version":3"#, r#""base":true"#)).unwrap();
+    let base: ResumeCoverage =
+        decode(&COVERAGE.replace(r#""version":3"#, r#""base":true"#)).unwrap();
     assert_eq!((base.version, base.base), (None, true));
 }
 
 #[test]
 fn coverage_needs_every_list_and_names_what_it_measured() {
-    for field in
-        ["hit", "miss", "uncovered", "unjudged", "unresolved", "terms_total", "keywords_source", "key", "version"]
-    {
+    for field in [
+        "hit",
+        "miss",
+        "uncovered",
+        "unjudged",
+        "unresolved",
+        "terms_total",
+        "keywords_source",
+        "key",
+        "version",
+    ] {
         assert!(
             decode::<ResumeCoverage>(&without(COVERAGE, &[field])).is_err(),
             "without {field}: a missing list must never read as nothing missed"
         );
     }
-    assert!(decode::<ResumeCoverage>(&COVERAGE.replace(r#""terms_total":6"#, r#""terms_total":-1"#)).is_err());
+    assert!(
+        decode::<ResumeCoverage>(&COVERAGE.replace(r#""terms_total":6"#, r#""terms_total":-1"#))
+            .is_err()
+    );
     let c: ResumeCoverage = decode(COVERAGE).unwrap();
-    assert_eq!(decode::<ResumeCoverage>(&serde_json::to_string(&c).unwrap()).unwrap(), c, "round trip");
+    assert_eq!(
+        decode::<ResumeCoverage>(&serde_json::to_string(&c).unwrap()).unwrap(),
+        c,
+        "round trip"
+    );
 }
 
 // MARK: gaps
@@ -209,24 +315,39 @@ fn a_hand_off_needs_its_verdict_and_its_terms() {
         decode::<ResumeGaps>(r#"{"key":"k","terms":[]}"#).is_err(),
         "without `written`, nothing says whether it was"
     );
-    assert!(decode::<ResumeGaps>(r#"{"key":"k","written":false}"#).is_err(), "without `terms`");
+    assert!(
+        decode::<ResumeGaps>(r#"{"key":"k","written":false}"#).is_err(),
+        "without `terms`"
+    );
 }
 
 #[test]
 fn every_hand_off_outcome_is_worded_as_what_it_is() {
     let say = |json: &str| words::hand_off(&decode(json).unwrap());
-    let sent = say(r#"{"key":"k","terms":["a","b"],"written":true,"file":"/s/resumes/gaps.jsonl"}"#);
+    let sent =
+        say(r#"{"key":"k","terms":["a","b"],"written":true,"file":"/s/resumes/gaps.jsonl"}"#);
     assert_eq!(
         sent,
         "Sent 2 terms to your career session: written to gaps.jsonl in Vani's resumes folder. It reads them from there."
     );
     let dry = say(r#"{"key":"k","terms":["a"],"written":false,"dry_run":true}"#);
-    assert_eq!(dry, "1 term would be written. Nothing has been written yet.");
-    let none = say(r#"{"key":"k","terms":[],"written":false,"note":"DevPrism named none: nothing to hand over"}"#);
-    assert_eq!(none, "Nothing was written. DevPrism named none: nothing to hand over");
+    assert_eq!(
+        dry,
+        "1 term would be written. Nothing has been written yet."
+    );
+    let none = say(
+        r#"{"key":"k","terms":[],"written":false,"note":"DevPrism named none: nothing to hand over"}"#,
+    );
+    assert_eq!(
+        none,
+        "Nothing was written. DevPrism named none: nothing to hand over"
+    );
     let same = say(r#"{"key":"k","terms":["a"],"written":false,"unchanged":true}"#);
     assert!(same.contains("Nothing was added"), "{same}");
-    assert_eq!(say(r#"{"key":"k","terms":[],"written":false,"dry_run":true}"#), "Nothing to hand over.");
+    assert_eq!(
+        say(r#"{"key":"k","terms":[],"written":false,"dry_run":true}"#),
+        "Nothing to hand over."
+    );
 }
 
 // MARK: the client
@@ -239,17 +360,49 @@ fn what_go_certainly_refuses_is_refused_here() {
     let mut locks = redraft(2, None, &[], None);
     locks.lock = many(17);
     for (name, r, code) in [
-        ("over 500 characters", redraft(2, None, &[], Some(&long)), "bad_instruction"),
-        ("a newline inside", redraft(2, None, &[], Some("a\nb")), "bad_instruction"),
-        ("a tab inside", redraft(2, None, &[], Some("a\tb")), "bad_instruction"),
-        ("a bidi override", redraft(2, None, &[], Some("abc\u{202e}def")), "bad_instruction"),
-        ("a NUL", redraft(2, None, &[], Some("a\0b")), "bad_instruction"),
+        (
+            "over 500 characters",
+            redraft(2, None, &[], Some(&long)),
+            "bad_instruction",
+        ),
+        (
+            "a newline inside",
+            redraft(2, None, &[], Some("a\nb")),
+            "bad_instruction",
+        ),
+        (
+            "a tab inside",
+            redraft(2, None, &[], Some("a\tb")),
+            "bad_instruction",
+        ),
+        (
+            "a bidi override",
+            redraft(2, None, &[], Some("abc\u{202e}def")),
+            "bad_instruction",
+        ),
+        (
+            "a NUL",
+            redraft(2, None, &[], Some("a\0b")),
+            "bad_instruction",
+        ),
         ("an empty lock", redraft(2, None, &[" "], None), "bad_scope"),
-        ("a 121 character scope", redraft(2, Some(&wide), &[], None), "bad_scope"),
-        ("a scope with a newline", redraft(2, Some("a\nb"), &[], None), "bad_scope"),
+        (
+            "a 121 character scope",
+            redraft(2, Some(&wide), &[], None),
+            "bad_scope",
+        ),
+        (
+            "a scope with a newline",
+            redraft(2, Some("a\nb"), &[], None),
+            "bad_scope",
+        ),
         ("17 locks", locks.clone(), "bad_scope"),
         ("version 0", redraft(0, None, &[], None), "bad_request"),
-        ("version 10000", redraft(10_000, None, &[], None), "bad_request"),
+        (
+            "version 10000",
+            redraft(10_000, None, &[], None),
+            "bad_request",
+        ),
     ] {
         assert_eq!(refuse(&r).as_deref(), Some(code), "{name}");
     }
@@ -260,14 +413,29 @@ fn what_go_certainly_refuses_is_refused_here() {
 
 #[test]
 fn the_flags_are_in_the_equals_form_so_a_value_is_never_a_flag() {
-    let r = redraft(2, Some("GPU Systems"), &["Summary", "Experience"], Some("  --help -x show v9  "));
+    let r = redraft(
+        2,
+        Some("GPU Systems"),
+        &["Summary", "Experience"],
+        Some("  --help -x show v9  "),
+    );
     assert_eq!(
         r.arguments(),
-        ["--from=v2", "--scope=GPU Systems", "--lock=Summary", "--lock=Experience", "--instruction=--help -x show v9"],
+        [
+            "--from=v2",
+            "--scope=GPU Systems",
+            "--lock=Summary",
+            "--lock=Experience",
+            "--instruction=--help -x show v9"
+        ],
         "the instruction is trimmed and passed verbatim after =, so a leading dash is a value"
     );
     assert!(r.keeps());
-    assert_eq!(redraft(4, Some(""), &[], Some("   ")).arguments(), ["--from=v4"], "whitespace is no instruction");
+    assert_eq!(
+        redraft(4, Some(""), &[], Some("   ")).arguments(),
+        ["--from=v4"],
+        "whitespace is no instruction"
+    );
     assert!(!redraft(4, Some(""), &[], Some("x")).keeps());
 }
 
@@ -288,7 +456,10 @@ mod with_a_fake_vani {
         assert_eq!(sent(None), [KEY], "no redraft, no flags");
         f.reply(r#"{"error":"stopped","code":"bad_scope"}"#, 1);
         let r = redraft(2, Some("GPU Systems"), &["Summary"], Some("-x"));
-        assert_eq!(c.build(KEY, false, Some(&r), None).failure_code().unwrap(), "bad_scope");
+        assert_eq!(
+            c.build(KEY, false, Some(&r), None).failure_code().unwrap(),
+            "bad_scope"
+        );
         assert_eq!(
             f.argv().unwrap(),
             [
@@ -309,39 +480,79 @@ mod with_a_fake_vani {
     fn a_scope_or_lock_cannot_be_combined_with_the_base_fallback() {
         let f = Fake::new("{}", 0);
         let c = f.client();
-        for r in [redraft(2, Some("Summary"), &[], None), redraft(2, None, &["Summary"], None)] {
-            assert_eq!(c.build(KEY, true, Some(&r), None).failure_code().unwrap(), "config");
+        for r in [
+            redraft(2, Some("Summary"), &[], None),
+            redraft(2, None, &["Summary"], None),
+        ] {
+            assert_eq!(
+                c.build(KEY, true, Some(&r), None).failure_code().unwrap(),
+                "config"
+            );
         }
         assert!(f.argv().is_none(), "refused before vani ran");
         let _ = c.build(KEY, true, Some(&redraft(2, None, &[], None)), None);
-        assert!(f.argv().is_some(), "a whole redraft keeps nothing, so the flag is not combined with a kept part");
+        assert!(
+            f.argv().is_some(),
+            "a whole redraft keeps nothing, so the flag is not combined with a kept part"
+        );
     }
 
     #[test]
     fn a_diff_that_contradicts_itself_or_answers_for_other_versions_is_refused() {
         let f = Fake::new(&DIFF.replace(r#""same":false"#, r#""same":true"#), 0);
         let c = f.client();
-        assert_eq!(c.diff(KEY, 2, 5, None).failure_code().unwrap(), "unreadable_reply");
+        assert_eq!(
+            c.diff(KEY, 2, 5, None).failure_code().unwrap(),
+            "unreadable_reply"
+        );
         f.reply(DIFF, 0);
-        assert_eq!(c.diff(KEY, 1, 5, None).failure_code().unwrap(), "unreadable_reply");
+        assert_eq!(
+            c.diff(KEY, 1, 5, None).failure_code().unwrap(),
+            "unreadable_reply"
+        );
         assert_eq!(c.diff(KEY, 2, 5, None).success().unwrap().to.version, 5);
-        assert_eq!(f.argv().unwrap(), ["jobs", "resume", "diff", "--json", KEY, "v2", "v5"]);
+        assert_eq!(
+            f.argv().unwrap(),
+            ["jobs", "resume", "diff", "--json", KEY, "v2", "v5"]
+        );
     }
 
     #[test]
     fn current_and_coverage_must_answer_for_the_version_asked() {
         let f = Fake::new(r#"{"key":"gh:acme:1","version":4,"changed":true}"#, 0);
         let c = f.client();
-        assert_eq!(c.make_current(KEY, 2, None).failure_code().unwrap(), "unreadable_reply");
-        f.reply(r#"{"key":"gh:acme:1","version":2,"previous":3,"changed":true}"#, 0);
-        assert_eq!(c.make_current(KEY, 2, None).success().unwrap().previous, Some(3));
-        assert_eq!(f.argv().unwrap(), ["jobs", "resume", "current", "--json", KEY, "v2"]);
+        assert_eq!(
+            c.make_current(KEY, 2, None).failure_code().unwrap(),
+            "unreadable_reply"
+        );
+        f.reply(
+            r#"{"key":"gh:acme:1","version":2,"previous":3,"changed":true}"#,
+            0,
+        );
+        assert_eq!(
+            c.make_current(KEY, 2, None).success().unwrap().previous,
+            Some(3)
+        );
+        assert_eq!(
+            f.argv().unwrap(),
+            ["jobs", "resume", "current", "--json", KEY, "v2"]
+        );
         f.reply(COVERAGE, 0);
-        assert_eq!(c.coverage(KEY, Some(4), None).failure_code().unwrap(), "unreadable_reply");
+        assert_eq!(
+            c.coverage(KEY, Some(4), None).failure_code().unwrap(),
+            "unreadable_reply"
+        );
         assert!(c.coverage(KEY, Some(3), None).success().is_some());
-        assert_eq!(f.argv().unwrap(), ["jobs", "resume", "coverage", "--json", KEY, "v3"]);
+        assert_eq!(
+            f.argv().unwrap(),
+            ["jobs", "resume", "coverage", "--json", KEY, "v3"]
+        );
         assert!(c.coverage(KEY, None, None).success().is_some());
-        assert_eq!(f.argv().unwrap(), ["jobs", "resume", "coverage", "--json", KEY], "no version asked, none sent");
+        assert_eq!(
+            f.argv().unwrap(),
+            ["jobs", "resume", "coverage", "--json", KEY],
+            "no version asked, none sent"
+        );
     }
 
     #[test]
@@ -353,18 +564,39 @@ mod with_a_fake_vani {
         let c = f.client();
         let g = c.gaps(KEY, true, None).success().unwrap();
         assert_eq!(g.terms, ["Triton", "Rust"]);
-        assert_eq!(f.argv().unwrap(), ["jobs", "resume", "gaps", "--json", "--dry-run", KEY]);
+        assert_eq!(
+            f.argv().unwrap(),
+            ["jobs", "resume", "gaps", "--json", "--dry-run", KEY]
+        );
         assert_eq!(
             c.gaps(KEY, false, None).failure_code().unwrap(),
             "unreadable_reply",
             "a dry run passed for a write"
         );
-        assert_eq!(f.argv().unwrap(), ["jobs", "resume", "gaps", "--json", KEY], "the real call has no --dry-run");
-        f.reply(r#"{"key":"gh:acme:1","terms":["Triton"],"written":true,"file":"/s/gaps.jsonl"}"#, 0);
-        assert_eq!(c.gaps(KEY, true, None).failure_code().unwrap(), "unreadable_reply", "a write passed for a dry run");
+        assert_eq!(
+            f.argv().unwrap(),
+            ["jobs", "resume", "gaps", "--json", KEY],
+            "the real call has no --dry-run"
+        );
+        f.reply(
+            r#"{"key":"gh:acme:1","terms":["Triton"],"written":true,"file":"/s/gaps.jsonl"}"#,
+            0,
+        );
+        assert_eq!(
+            c.gaps(KEY, true, None).failure_code().unwrap(),
+            "unreadable_reply",
+            "a write passed for a dry run"
+        );
         assert!(c.gaps(KEY, false, None).success().unwrap().written);
-        f.reply(r#"{"key":"gh:acme:1","terms":["x"],"written":true,"dry_run":true}"#, 0);
-        assert_eq!(c.gaps(KEY, true, None).failure_code().unwrap(), "unreadable_reply", "a dry run that says it wrote");
+        f.reply(
+            r#"{"key":"gh:acme:1","terms":["x"],"written":true,"dry_run":true}"#,
+            0,
+        );
+        assert_eq!(
+            c.gaps(KEY, true, None).failure_code().unwrap(),
+            "unreadable_reply",
+            "a dry run that says it wrote"
+        );
     }
 
     #[test]
@@ -372,16 +604,42 @@ mod with_a_fake_vani {
         let c = Fake::new("{}", 0).client();
         // Go's deadlines (docs/RUNTIME.md) plus 15 s: diff 5, current 10, coverage and gaps 45.
         for (call, argv, seconds) in [
-            (c.diff_call(KEY, 1, 2), vec!["diff", "--json", KEY, "v1", "v2"], 20),
-            (c.current_call(KEY, 2), vec!["current", "--json", KEY, "v2"], 25),
-            (c.coverage_call(KEY, None), vec!["coverage", "--json", KEY], 60),
-            (c.coverage_call(KEY, Some(3)), vec!["coverage", "--json", KEY, "v3"], 60),
-            (c.gaps_call(KEY, true), vec!["gaps", "--json", "--dry-run", KEY], 60),
+            (
+                c.diff_call(KEY, 1, 2),
+                vec!["diff", "--json", KEY, "v1", "v2"],
+                20,
+            ),
+            (
+                c.current_call(KEY, 2),
+                vec!["current", "--json", KEY, "v2"],
+                25,
+            ),
+            (
+                c.coverage_call(KEY, None),
+                vec!["coverage", "--json", KEY],
+                60,
+            ),
+            (
+                c.coverage_call(KEY, Some(3)),
+                vec!["coverage", "--json", KEY, "v3"],
+                60,
+            ),
+            (
+                c.gaps_call(KEY, true),
+                vec!["gaps", "--json", "--dry-run", KEY],
+                60,
+            ),
             (c.gaps_call(KEY, false), vec!["gaps", "--json", KEY], 60),
         ] {
-            assert_eq!(call.arguments, [&["jobs", "resume"], argv.as_slice()].concat());
+            assert_eq!(
+                call.arguments,
+                [&["jobs", "resume"], argv.as_slice()].concat()
+            );
             assert_eq!(call.timeout.as_secs(), seconds, "{argv:?}");
-            assert!(!call.uses_model && call.input.is_none(), "{argv:?}: nothing here asks a model");
+            assert!(
+                !call.uses_model && call.input.is_none(),
+                "{argv:?}: nothing here asks a model"
+            );
         }
     }
 }

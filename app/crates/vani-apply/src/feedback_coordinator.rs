@@ -12,15 +12,16 @@ use gpui_kit::component::label::Label;
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, WindowExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    App, ClickEvent, Context, ElementId, Entity, FocusHandle, InteractiveElement, IntoElement, Keystroke,
-    ParentElement, Render, RenderOnce, Role, SharedString, StatefulInteractiveElement, Styled, Subscription, Task,
-    Window, div, px,
+    App, ClickEvent, Context, ElementId, Entity, FocusHandle, InteractiveElement, IntoElement,
+    Keystroke, ParentElement, Render, RenderOnce, Role, SharedString, StatefulInteractiveElement,
+    Styled, Subscription, Task, Window, div, px,
 };
 use vani_kit::user_facing_error::UserFacingError;
 
 use crate::AppModels;
 use crate::accessibility_controls::{
-    AccessibilityAnnouncer, AccessibleCopyButton, AccessibleIconButton, Announcements, Disclosure, heading,
+    AccessibilityAnnouncer, AccessibleCopyButton, AccessibleIconButton, Announcements, Disclosure,
+    heading,
 };
 use crate::model_work::{Action, Completion, run};
 use crate::vani_chrome::{Chrome, SemanticTone, TextStyles};
@@ -229,7 +230,11 @@ impl FeedbackCoordinator {
             return None;
         }
         self.last_executed_confirmation = Some(request.id);
-        if self.pending_confirmation.as_ref().is_some_and(|p| p.id == request.id) {
+        if self
+            .pending_confirmation
+            .as_ref()
+            .is_some_and(|p| p.id == request.id)
+        {
             self.pending_confirmation = None;
             cx.notify();
         }
@@ -262,7 +267,12 @@ impl FeedbackCoordinator {
         undo: Action,
         cx: &mut Context<Self>,
     ) {
-        let item = UndoToastItem { id: self.id(), message: message.into(), undo_label: undo_label.into(), undo };
+        let item = UndoToastItem {
+            id: self.id(),
+            message: message.into(),
+            undo_label: undo_label.into(),
+            undo,
+        };
         if self.current_toast.is_none() {
             self.present_toast(item, cx);
         } else {
@@ -272,7 +282,10 @@ impl FeedbackCoordinator {
 
     /// Whether the current toast is not on its way out.
     pub fn is_toast_timer_paused(&self) -> bool {
-        self.is_toast_hovered || self.is_toast_focused || self.is_toast_kept_open || self.is_assistive_technology_on
+        self.is_toast_hovered
+            || self.is_toast_focused
+            || self.is_toast_kept_open
+            || self.is_assistive_technology_on
     }
 
     /// What is read when a toast appears.
@@ -282,7 +295,11 @@ impl FeedbackCoordinator {
         if message.is_empty() {
             return format!("{} available ({shortcut}).", item.undo_label);
         }
-        format!("{message}{}{} available ({shortcut}).", sentence_gap(message), item.undo_label)
+        format!(
+            "{message}{}{} available ({shortcut}).",
+            sentence_gap(message),
+            item.undo_label
+        )
     }
 
     /// Dismisses the toast and starts its undo; the next toast shows once the undo is done.
@@ -387,7 +404,9 @@ impl FeedbackCoordinator {
         let timer = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(remaining).await;
             let _ = this.update(cx, |this, cx| {
-                if this.current_toast.as_ref().is_some_and(|t| t.id == id) && !this.is_toast_timer_paused() {
+                if this.current_toast.as_ref().is_some_and(|t| t.id == id)
+                    && !this.is_toast_timer_paused()
+                {
                     this.clear_current_toast(cx);
                     this.advance_toast_queue(cx);
                 }
@@ -406,7 +425,10 @@ impl FeedbackCoordinator {
     /// returns false did not take the message. `responsive_layout::open_sheet` does this for a sheet.
     pub fn push_error_scope(&mut self, sink: impl Fn(&str, &mut App) -> bool + 'static) -> u64 {
         let id = self.id();
-        self.error_scopes.push(ErrorScope { id, sink: Rc::new(sink) });
+        self.error_scopes.push(ErrorScope {
+            id,
+            sink: Rc::new(sink),
+        });
         id
     }
 
@@ -417,7 +439,11 @@ impl FeedbackCoordinator {
     /// Gives `message` to the sheet that is up. False when none took it: the caller then shows it in the main
     /// window.
     pub fn report_error(&mut self, message: &str, cx: &mut Context<Self>) -> bool {
-        self.error_scopes.iter().rev().map(|s| Rc::clone(&s.sink)).any(|sink| sink(message, cx))
+        self.error_scopes
+            .iter()
+            .rev()
+            .map(|s| Rc::clone(&s.sink))
+            .any(|sink| sink(message, cx))
     }
 
     // MARK: Status announcements
@@ -438,7 +464,12 @@ impl FeedbackCoordinator {
     /// Puts an alert in the queue. One with the title and message of the one on screen, or of one that waits, is
     /// not added: a failure that repeats shows once.
     pub fn present_alert(&mut self, mut item: FeedbackAlertItem, cx: &mut Context<Self>) {
-        if self.current_alert.iter().chain(&self.pending_alerts).any(|a| a.is_same_alert(&item)) {
+        if self
+            .current_alert
+            .iter()
+            .chain(&self.pending_alerts)
+            .any(|a| a.is_same_alert(&item))
+        {
             return;
         }
         item.id = self.id();
@@ -469,7 +500,13 @@ impl FeedbackCoordinator {
             on_dismiss,
             ..FeedbackAlertItem::new(error.message.clone())
         };
-        self.present_alert(FeedbackAlertItem { error: Some(error), ..item }, cx);
+        self.present_alert(
+            FeedbackAlertItem {
+                error: Some(error),
+                ..item
+            },
+            cx,
+        );
     }
 
     /// Something to know that is not an error, in the same queue, so neither hides the other.
@@ -480,12 +517,20 @@ impl FeedbackCoordinator {
         on_dismiss: Option<Dismissed>,
         cx: &mut Context<Self>,
     ) {
-        let item = FeedbackAlertItem { title: title.to_owned(), on_dismiss, ..FeedbackAlertItem::new(message) };
+        let item = FeedbackAlertItem {
+            title: title.to_owned(),
+            on_dismiss,
+            ..FeedbackAlertItem::new(message)
+        };
         self.present_alert(item, cx);
     }
 
     /// Closes the alert, shows the next, and starts the retry, at most once for each alert.
-    pub fn retry_alert(&mut self, item: &FeedbackAlertItem, cx: &mut Context<Self>) -> Option<Completion<()>> {
+    pub fn retry_alert(
+        &mut self,
+        item: &FeedbackAlertItem,
+        cx: &mut Context<Self>,
+    ) -> Option<Completion<()>> {
         let on_retry = item.on_retry.clone()?;
         if self.last_retried_alert == Some(item.id) {
             return None;
@@ -534,20 +579,36 @@ fn dismissed(on_dismiss: Option<Dismissed>, cx: &mut App) {
 }
 
 fn sentence_gap(message: &str) -> &'static str {
-    if message.ends_with(['.', '!', '?']) { " " } else { ". " }
+    if message.ends_with(['.', '!', '?']) {
+        " "
+    } else {
+        ". "
+    }
 }
 
 /// Command on a Mac, Control elsewhere.
 fn secondary(m: &gpui_kit::Modifiers) -> bool {
-    if cfg!(target_os = "macos") { m.platform } else { m.control }
+    if cfg!(target_os = "macos") {
+        m.platform
+    } else {
+        m.control
+    }
 }
 
 fn undo_shortcut_spoken() -> &'static str {
-    if cfg!(target_os = "macos") { "Command Z" } else { "Control Z" }
+    if cfg!(target_os = "macos") {
+        "Command Z"
+    } else {
+        "Control Z"
+    }
 }
 
 fn undo_shortcut_shown() -> &'static str {
-    if cfg!(target_os = "macos") { "⌘Z" } else { "Ctrl+Z" }
+    if cfg!(target_os = "macos") {
+        "⌘Z"
+    } else {
+        "Ctrl+Z"
+    }
 }
 
 // MARK: - Shared pieces
@@ -636,35 +697,44 @@ impl RenderOnce for InlineErrorBanner {
         }
         let show_details = state.read(cx).show_details;
         let foreground = self.tone.foreground(cx);
-        let details = self.error.technical_detail.filter(|d| !d.is_empty()).map(|detail| {
-            let detail = SharedString::from(detail);
-            Disclosure::new("feedback.inlineErrorDetails", "Details", show_details, move |_, _, cx| {
-                state.update(cx, |s, cx| {
-                    s.show_details = !s.show_details;
-                    cx.notify();
-                })
-            })
-            .child(
-                h_flex()
-                    .items_start()
-                    .gap_2()
-                    .child(
-                        div().flex_1().min_w_0().child(
-                            Label::new(detail.clone())
-                                .id("detail")
-                                .selectable(true)
-                                .font_caption()
-                                .monospaced(cx)
-                                .text_secondary(cx),
-                        ),
-                    )
-                    .child(AccessibleCopyButton::new(
-                        "feedback.inlineErrorCopy",
-                        "Copy technical details",
-                        detail.to_string(),
-                    )),
-            )
-        });
+        let details = self
+            .error
+            .technical_detail
+            .filter(|d| !d.is_empty())
+            .map(|detail| {
+                let detail = SharedString::from(detail);
+                Disclosure::new(
+                    "feedback.inlineErrorDetails",
+                    "Details",
+                    show_details,
+                    move |_, _, cx| {
+                        state.update(cx, |s, cx| {
+                            s.show_details = !s.show_details;
+                            cx.notify();
+                        })
+                    },
+                )
+                .child(
+                    h_flex()
+                        .items_start()
+                        .gap_2()
+                        .child(
+                            div().flex_1().min_w_0().child(
+                                Label::new(detail.clone())
+                                    .id("detail")
+                                    .selectable(true)
+                                    .font_caption()
+                                    .monospaced(cx)
+                                    .text_secondary(cx),
+                            ),
+                        )
+                        .child(AccessibleCopyButton::new(
+                            "feedback.inlineErrorCopy",
+                            "Copy technical details",
+                            detail.to_string(),
+                        )),
+                )
+            });
         v_flex()
             .id(self.id)
             .test_support()
@@ -698,11 +768,12 @@ impl RenderOnce for InlineErrorBanner {
                                     .font_callout()
                                     .text_color(foreground),
                             )
-                            .children(
-                                self.error
-                                    .recovery_hint
-                                    .map(|hint| Label::new(hint).id("hint").font_caption().text_secondary(cx)),
-                            ),
+                            .children(self.error.recovery_hint.map(|hint| {
+                                Label::new(hint)
+                                    .id("hint")
+                                    .font_caption()
+                                    .text_secondary(cx)
+                            })),
                     )
                     .children(self.on_retry.map(|f| {
                         Button::new("feedback.inlineErrorRetry")
@@ -712,9 +783,13 @@ impl RenderOnce for InlineErrorBanner {
                             .on_click(move |ev, window, cx| f(ev, window, cx))
                     }))
                     .children(self.on_dismiss.map(|f| {
-                        AccessibleIconButton::new("feedback.inlineErrorDismiss", "Dismiss error", IconName::X)
-                            .hit_target(24.)
-                            .on_click(move |ev, window, cx| f(ev, window, cx))
+                        AccessibleIconButton::new(
+                            "feedback.inlineErrorDismiss",
+                            "Dismiss error",
+                            IconName::X,
+                        )
+                        .hit_target(24.)
+                        .on_click(move |ev, window, cx| f(ev, window, cx))
                     })),
             )
             .children(details)
@@ -755,13 +830,23 @@ pub struct FeedbackHost {
 }
 
 impl FeedbackHost {
-    pub fn new(coordinator: Entity<FeedbackCoordinator>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        coordinator: Entity<FeedbackCoordinator>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let toast_focus = cx.focus_handle();
         let subscriptions = vec![
-            cx.observe_in(&coordinator, window, |this, _, window, cx| this.sync(window, cx)),
+            cx.observe_in(&coordinator, window, |this, _, window, cx| {
+                this.sync(window, cx)
+            }),
             cx.observe_global::<Announcements>(|_, cx| cx.notify()),
-            cx.on_focus_in(&toast_focus, window, |this, _, cx| this.toast_focused(true, cx)),
-            cx.on_focus_out(&toast_focus, window, |this, _, _, cx| this.toast_focused(false, cx)),
+            cx.on_focus_in(&toast_focus, window, |this, _, cx| {
+                this.toast_focused(true, cx)
+            }),
+            cx.on_focus_out(&toast_focus, window, |this, _, _, cx| {
+                this.toast_focused(false, cx)
+            }),
         ];
         let mut this = Self {
             coordinator,
@@ -776,13 +861,18 @@ impl FeedbackHost {
     }
 
     fn toast_focused(&mut self, focused: bool, cx: &mut Context<Self>) {
-        self.coordinator.update(cx, |c, cx| c.set_toast_focused(focused, cx));
+        self.coordinator
+            .update(cx, |c, cx| c.set_toast_focused(focused, cx));
     }
 
     fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (alert, confirmation, has_toast) = {
             let c = self.coordinator.read(cx);
-            (c.current_alert.clone(), c.pending_confirmation.clone(), c.current_toast.is_some())
+            (
+                c.current_alert.clone(),
+                c.pending_confirmation.clone(),
+                c.current_toast.is_some(),
+            )
         };
         if self.alert.map(|(id, _)| id) != alert.as_ref().map(|a| a.id) {
             if let Some((_, dialog)) = self.alert.take() {
@@ -794,7 +884,8 @@ impl FeedbackHost {
             if let Some((_, dialog)) = self.confirmation.take() {
                 window.close_dialog_by_id(dialog, cx);
             }
-            self.confirmation = confirmation.map(|request| (request.id, self.open_confirmation(request, window, cx)));
+            self.confirmation = confirmation
+                .map(|request| (request.id, self.open_confirmation(request, window, cx)));
         }
         if has_toast != self.toast_keys.is_some() {
             self.toast_keys = has_toast.then(|| self.watch_keys(window, cx));
@@ -818,7 +909,12 @@ impl FeedbackHost {
         })
     }
 
-    fn open_alert(&self, item: FeedbackAlertItem, window: &mut Window, cx: &mut Context<Self>) -> DialogId {
+    fn open_alert(
+        &self,
+        item: FeedbackAlertItem,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> DialogId {
         let coordinator = self.coordinator.clone();
         window.open_dialog(cx, move |dialog, _, cx| {
             let id = item.id;
@@ -843,7 +939,9 @@ impl FeedbackHost {
                         Button::new("feedback.alertRetry")
                             .primary()
                             .label(item.retry_label.clone())
-                            .on_click(move |_, _, cx| drop(coordinator.update(cx, |c, cx| c.retry_alert(&item, cx)))),
+                            .on_click(move |_, _, cx| {
+                                drop(coordinator.update(cx, |c, cx| c.retry_alert(&item, cx)))
+                            }),
                     )
                 });
             question(dialog, &item.title, &item.alert_message(), footer, cx)
@@ -884,9 +982,16 @@ impl FeedbackHost {
                         .label("Cancel")
                         .on_click(move |_, _, cx| cancel(cx)),
                 )
-                .child(Button::new("feedback.confirm").danger().label(request.confirm_label.clone()).on_click(
-                    move |_, _, cx| drop(coordinator.update(cx, |c, cx| c.perform_confirmed(&confirmed, cx))),
-                ));
+                .child(
+                    Button::new("feedback.confirm")
+                        .danger()
+                        .label(request.confirm_label.clone())
+                        .on_click(move |_, _, cx| {
+                            drop(
+                                coordinator.update(cx, |c, cx| c.perform_confirmed(&confirmed, cx)),
+                            )
+                        }),
+                );
             question(dialog, &request.title, &request.message, footer, cx)
                 .on_cancel(move |_, _, cx| {
                     escaped(cx);
@@ -896,7 +1001,12 @@ impl FeedbackHost {
         })
     }
 
-    fn toast(&self, item: &UndoToastItem, is_kept_open: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn toast(
+        &self,
+        item: &UndoToastItem,
+        is_kept_open: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let act = |f: fn(&mut FeedbackCoordinator, &mut Context<FeedbackCoordinator>)| {
             let coordinator = self.coordinator.clone();
             move |_: &ClickEvent, _: &mut Window, cx: &mut App| coordinator.update(cx, f)
@@ -919,20 +1029,34 @@ impl FeedbackHost {
             .border_color(cx.theme().border)
             .shadow_lg()
             .on_hover(move |is, _, cx| hovered.update(cx, |c, cx| c.set_toast_hovered(*is, cx)))
-            .child(Label::new(item.message.clone()).id("feedback.undoMessage").min_w_0().font_callout().line_clamp(2))
+            .child(
+                Label::new(item.message.clone())
+                    .id("feedback.undoMessage")
+                    .min_w_0()
+                    .font_callout()
+                    .line_clamp(2),
+            )
             .child(
                 Button::new("feedback.undoButton")
                     .primary()
                     .small()
                     .label(item.undo_label.clone())
-                    .tooltip(format!("{} ({}). Press Escape to dismiss.", item.undo_label, undo_shortcut_shown()))
+                    .tooltip(format!(
+                        "{} ({}). Press Escape to dismiss.",
+                        item.undo_label,
+                        undo_shortcut_shown()
+                    ))
                     .on_click(act(|c, cx| drop(c.perform_undo(cx)))),
             )
             .child(
                 Button::new("feedback.undoKeepOpen")
                     .outline()
                     .small()
-                    .label(if is_kept_open { "Kept Open" } else { "Keep Open" })
+                    .label(if is_kept_open {
+                        "Kept Open"
+                    } else {
+                        "Keep Open"
+                    })
                     .tooltip(if is_kept_open {
                         "Auto-dismiss is disabled for this notice."
                     } else {
@@ -965,15 +1089,22 @@ fn question(
         .close_button(false)
         .overlay_closable(false)
         .child(
-            v_flex().gap_2().child(heading("feedback.title", title.to_owned(), 1).font_headline()).child(
-                div().id("feedback.messageScroll").max_h(px(280.)).overflow_y_scrollbar().child(
-                    Label::new(message.to_owned())
-                        .id("feedback.message")
-                        .selectable(true)
-                        .font_body()
-                        .text_color(cx.theme().foreground),
+            v_flex()
+                .gap_2()
+                .child(heading("feedback.title", title.to_owned(), 1).font_headline())
+                .child(
+                    div()
+                        .id("feedback.messageScroll")
+                        .max_h(px(280.))
+                        .overflow_y_scrollbar()
+                        .child(
+                            Label::new(message.to_owned())
+                                .id("feedback.message")
+                                .selectable(true)
+                                .font_body()
+                                .text_color(cx.theme().foreground),
+                        ),
                 ),
-            ),
         )
         .footer(footer)
 }
@@ -983,15 +1114,26 @@ impl Render for FeedbackHost {
         let assistive = window.is_a11y_active();
         if self.coordinator.read(cx).is_assistive_technology_on != assistive {
             let coordinator = self.coordinator.clone();
-            cx.defer(move |cx| coordinator.update(cx, |c, cx| c.set_assistive_technology_on(assistive, cx)));
+            cx.defer(move |cx| {
+                coordinator.update(cx, |c, cx| c.set_assistive_technology_on(assistive, cx))
+            });
         }
         let toast = self.coordinator.read(cx).current_toast.clone();
         let is_kept_open = self.coordinator.read(cx).is_toast_kept_open;
-        div().absolute().bottom_0().left_0().right_0().child(Announcements::region(cx)).children(
-            toast.map(|item| {
-                h_flex().w_full().justify_center().px_5().pb_4().child(self.toast(&item, is_kept_open, cx))
-            }),
-        )
+        div()
+            .absolute()
+            .bottom_0()
+            .left_0()
+            .right_0()
+            .child(Announcements::region(cx))
+            .children(toast.map(|item| {
+                h_flex()
+                    .w_full()
+                    .justify_center()
+                    .px_5()
+                    .pb_4()
+                    .child(self.toast(&item, is_kept_open, cx))
+            }))
     }
 }
 

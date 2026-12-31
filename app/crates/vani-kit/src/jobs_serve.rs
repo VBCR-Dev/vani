@@ -161,7 +161,7 @@ pub(crate) enum WriteOutcome {
 }
 
 /// What became of a request handed to serve.
-enum Sent {
+enum SendOutcome {
     Sent(String, Arc<Waiter>),
     /// Serve is not to be asked now: disabled, backing off after a death, not ready, not offering
     /// the op, or the request is longer than serve reads.
@@ -637,17 +637,17 @@ impl JobsServeClient {
     }
 
     /// Sends a request to a serve that has said hello and waits for its line until the deadline. None
-    /// when serve was not asked (`Sent::NotAsked`) or, for a read, died with the request open.
+    /// when serve was not asked (`SendOutcome::NotAsked`) or, for a read, died with the request open.
     fn exchange(
         &self,
         call: &Call,
         params: &Map<String, Value>,
     ) -> anyhow::Result<Option<(String, Vec<u8>)>> {
         let (id, waiter) = match self.send(call, params) {
-            Sent::Sent(id, waiter) => (id, waiter),
-            Sent::NotAsked => return Ok(None),
+            SendOutcome::Sent(id, waiter) => (id, waiter),
+            SendOutcome::NotAsked => return Ok(None),
             // The line was not written whole (serve was not reading), so serve never ran it.
-            Sent::TimedOut => return Err(call.timed_out()),
+            SendOutcome::TimedOut => return Err(call.timed_out()),
         };
         loop {
             match waiter.wait(Duration::from_millis(25)) {
@@ -695,33 +695,33 @@ impl JobsServeClient {
 
     /// Writes the request to a serve that has said hello and registers its waiter. With no serve
     /// running, one is begun in the background.
-    fn send(&self, call: &Call, params: &Map<String, Value>) -> Sent {
+    fn send(&self, call: &Call, params: &Map<String, Value>) -> SendOutcome {
         let (running, id, waiter, line) = {
             let mut state = self.lock();
             if state.disabled.is_some() {
-                return Sent::NotAsked;
+                return SendOutcome::NotAsked;
             }
             let Some(running) = state.running.clone() else {
                 self.start_locked(&mut state);
-                return Sent::NotAsked;
+                return SendOutcome::NotAsked;
             };
             if !state.ready || !state.served.contains(call.op) {
-                return Sent::NotAsked;
+                return SendOutcome::NotAsked;
             }
             state.next_id += 1;
             let id = state.next_id.to_string();
             let line = Self::request_line(&id, call.op, params);
             if line.len() >= Self::MAX_REQUEST_BYTES {
-                return Sent::NotAsked;
+                return SendOutcome::NotAsked;
             }
             let waiter = Arc::new(Waiter::default());
             state.pending.insert(id.clone(), Arc::clone(&waiter));
             (running, id, waiter, line)
         };
         match self.write_request(&line, &id, &running, call.deadline) {
-            WriteOutcome::Written => Sent::Sent(id, waiter),
-            WriteOutcome::Failed => Sent::NotAsked,
-            WriteOutcome::TimedOut => Sent::TimedOut,
+            WriteOutcome::Written => SendOutcome::Sent(id, waiter),
+            WriteOutcome::Failed => SendOutcome::NotAsked,
+            WriteOutcome::TimedOut => SendOutcome::TimedOut,
         }
     }
 

@@ -19,10 +19,12 @@ mod mac {
     use core_foundation::string::{CFString, CFStringRef};
     use security_framework_sys::base::{errSecItemNotFound, errSecSuccess};
     use security_framework_sys::item::{
-        kSecAttrAccount, kSecAttrLabel, kSecAttrService, kSecClass, kSecClassGenericPassword, kSecMatchLimit,
-        kSecReturnAttributes, kSecReturnData, kSecValueData,
+        kSecAttrAccount, kSecAttrLabel, kSecAttrService, kSecClass, kSecClassGenericPassword,
+        kSecMatchLimit, kSecReturnAttributes, kSecReturnData, kSecValueData,
     };
-    use security_framework_sys::keychain_item::{SecItemAdd, SecItemCopyMatching, SecItemDelete, SecItemUpdate};
+    use security_framework_sys::keychain_item::{
+        SecItemAdd, SecItemCopyMatching, SecItemDelete, SecItemUpdate,
+    };
     use time::OffsetDateTime;
 
     use crate::drafting::KeychainFailure;
@@ -48,9 +50,18 @@ mod mac {
         let mut query = Query::new();
         // SAFETY: reading the framework's constants, initialised when it was loaded.
         unsafe {
-            query.set(constant(kSecClass), constant(kSecClassGenericPassword).into_CFType());
-            query.set(constant(kSecAttrService), CFString::new(service).into_CFType());
-            query.set(constant(kSecAttrAccount), CFString::new(account).into_CFType());
+            query.set(
+                constant(kSecClass),
+                constant(kSecClassGenericPassword).into_CFType(),
+            );
+            query.set(
+                constant(kSecAttrService),
+                CFString::new(service).into_CFType(),
+            );
+            query.set(
+                constant(kSecAttrAccount),
+                CFString::new(account).into_CFType(),
+            );
         }
         query
     }
@@ -64,34 +75,58 @@ mod mac {
     }
 
     /// The one item `service` and `account` name, with what `wanted` asks to be returned.
-    fn copy(service: &str, account: &str, wanted: CFStringRef) -> Result<Option<CFType>, KeychainFailure> {
+    fn copy(
+        service: &str,
+        account: &str,
+        wanted: CFStringRef,
+    ) -> Result<Option<CFType>, KeychainFailure> {
         let mut query = matching(service, account);
         query.set(constant(wanted), CFBoolean::true_value().into_CFType());
         let mut out: CFTypeRef = ptr::null();
         // SAFETY: the query outlives the call, and a non-null result is owned by this function.
         unsafe {
-            query.set(constant(kSecMatchLimit), constant(kSecMatchLimitOne).into_CFType());
+            query.set(
+                constant(kSecMatchLimit),
+                constant(kSecMatchLimitOne).into_CFType(),
+            );
             check(SecItemCopyMatching(query.as_concrete_TypeRef(), &mut out))?;
             Ok((!out.is_null()).then(|| CFType::wrap_under_create_rule(out)))
         }
     }
 
-    pub(in crate::drafting) fn update(service: &str, account: &str, key: &str) -> Result<(), KeychainFailure> {
+    pub(in crate::drafting) fn update(
+        service: &str,
+        account: &str,
+        key: &str,
+    ) -> Result<(), KeychainFailure> {
         let query = matching(service, account);
         // SAFETY: both dictionaries outlive the call.
         unsafe {
             let data = CFData::from_buffer(key.as_bytes()).into_CFType();
             let change = CFDictionary::from_CFType_pairs(&[(constant(kSecValueData), data)]);
-            check(SecItemUpdate(query.as_concrete_TypeRef(), change.as_concrete_TypeRef()))
+            check(SecItemUpdate(
+                query.as_concrete_TypeRef(),
+                change.as_concrete_TypeRef(),
+            ))
         }
     }
 
-    pub(in crate::drafting) fn add(service: &str, account: &str, key: &str) -> Result<(), KeychainFailure> {
+    pub(in crate::drafting) fn add(
+        service: &str,
+        account: &str,
+        key: &str,
+    ) -> Result<(), KeychainFailure> {
         let mut item = matching(service, account);
         // SAFETY: the item outlives the call; a null result pointer asks for nothing back.
         unsafe {
-            item.set(constant(kSecValueData), CFData::from_buffer(key.as_bytes()).into_CFType());
-            item.set(constant(kSecAttrLabel), CFString::new(service).into_CFType());
+            item.set(
+                constant(kSecValueData),
+                CFData::from_buffer(key.as_bytes()).into_CFType(),
+            );
+            item.set(
+                constant(kSecAttrLabel),
+                CFString::new(service).into_CFType(),
+            );
             check(SecItemAdd(item.as_concrete_TypeRef(), ptr::null_mut()))
         }
     }
@@ -102,7 +137,10 @@ mod mac {
         check(unsafe { SecItemDelete(query.as_concrete_TypeRef()) })
     }
 
-    pub(in crate::drafting) fn read(service: &str, account: &str) -> Result<Vec<u8>, KeychainFailure> {
+    pub(in crate::drafting) fn read(
+        service: &str,
+        account: &str,
+    ) -> Result<Vec<u8>, KeychainFailure> {
         // SAFETY: reading a framework constant.
         let item = copy(service, account, unsafe { kSecReturnData })?;
         item.and_then(|i| i.downcast::<CFData>())
@@ -118,7 +156,9 @@ mod mac {
     ) -> Result<Option<OffsetDateTime>, KeychainFailure> {
         // SAFETY: reading a framework constant.
         let item = copy(service, account, unsafe { kSecReturnAttributes })?;
-        let Some(attributes) = item.and_then(|i| i.downcast::<CFDictionary>()) else { return Ok(None) };
+        let Some(attributes) = item.and_then(|i| i.downcast::<CFDictionary>()) else {
+            return Ok(None);
+        };
         // SAFETY: the value found belongs to `attributes`, and is retained before that is released.
         let date = unsafe {
             attributes
@@ -154,21 +194,37 @@ mod portable {
     }
 
     /// The store replaces or creates in one call, so there is never an item to `add` after this.
-    pub(in crate::drafting) fn update(service: &str, account: &str, key: &str) -> Result<(), KeychainFailure> {
+    pub(in crate::drafting) fn update(
+        service: &str,
+        account: &str,
+        key: &str,
+    ) -> Result<(), KeychainFailure> {
         entry(service, account)?.set_password(key).map_err(failure)
     }
 
-    pub(in crate::drafting) fn add(service: &str, account: &str, key: &str) -> Result<(), KeychainFailure> {
+    pub(in crate::drafting) fn add(
+        service: &str,
+        account: &str,
+        key: &str,
+    ) -> Result<(), KeychainFailure> {
         update(service, account, key)
     }
 
     pub(in crate::drafting) fn delete(service: &str, account: &str) -> Result<(), KeychainFailure> {
-        entry(service, account)?.delete_credential().map_err(failure)
+        entry(service, account)?
+            .delete_credential()
+            .map_err(failure)
     }
 
-    pub(in crate::drafting) fn read(service: &str, account: &str) -> Result<Vec<u8>, KeychainFailure> {
+    pub(in crate::drafting) fn read(
+        service: &str,
+        account: &str,
+    ) -> Result<Vec<u8>, KeychainFailure> {
         // The Windows backend keeps UTF-16, which only `get_password` turns back into the text it was given.
-        entry(service, account)?.get_password().map(String::into_bytes).map_err(failure)
+        entry(service, account)?
+            .get_password()
+            .map(String::into_bytes)
+            .map_err(failure)
     }
 
     /// Whether the item exists; neither store's client says when it was changed. The secret is not
@@ -177,6 +233,9 @@ mod portable {
         service: &str,
         account: &str,
     ) -> Result<Option<OffsetDateTime>, KeychainFailure> {
-        entry(service, account)?.get_attributes().map(|_| None).map_err(failure)
+        entry(service, account)?
+            .get_attributes()
+            .map(|_| None)
+            .map_err(failure)
     }
 }

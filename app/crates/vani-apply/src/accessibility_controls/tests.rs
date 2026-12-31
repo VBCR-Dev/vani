@@ -14,7 +14,10 @@ use crate::test_app::{TestApp, act, alone_with_a11y_tree};
 fn a_blank_label_is_no_label() {
     assert_eq!(validated_label(""), None);
     assert_eq!(validated_label("   \n\t  "), None);
-    assert_eq!(validated_label("  Loading jobs  ").as_deref(), Some("Loading jobs"));
+    assert_eq!(
+        validated_label("  Loading jobs  ").as_deref(),
+        Some("Loading jobs")
+    );
     assert_eq!(AccessibleSpinner::new("s", " ").label, "Loading");
     assert_eq!(InlineLoadingStatus::new("s", "Saving…").message, "Saving…");
 }
@@ -30,24 +33,42 @@ fn a_copy_says_what_was_copied() {
         ("Titel kopiëren", "Copied to clipboard"),
         ("東京", "Copied to clipboard"),
     ] {
-        assert_eq!(AccessibleCopyButton::default_announcement(label), said, "{label}");
+        assert_eq!(
+            AccessibleCopyButton::default_announcement(label),
+            said,
+            "{label}"
+        );
     }
 }
 
 #[test]
 fn a_reorder_button_says_why_it_is_off() {
-    assert_eq!(ReorderControlPair::move_up_help("entry", true), "Move entry up.");
-    assert_eq!(ReorderControlPair::move_up_help("entry", false), "entry is already first.");
-    assert_eq!(ReorderControlPair::move_down_help("entry", false), "entry is already last.");
+    assert_eq!(
+        ReorderControlPair::move_up_help("entry", true),
+        "Move entry up."
+    );
+    assert_eq!(
+        ReorderControlPair::move_up_help("entry", false),
+        "entry is already first."
+    );
+    assert_eq!(
+        ReorderControlPair::move_down_help("entry", false),
+        "entry is already last."
+    );
 }
 
 /// No tone is told by colour alone, and each symbol and border stands out (WCAG 2.2 SC 1.4.1 and 1.4.11).
 #[test]
 fn every_badge_tone_has_its_own_symbol_and_a_visible_border() {
-    let symbols: HashSet<String> =
-        AccessibleStatusTone::ALL_CASES.iter().map(|t| format!("{:?}", t.default_symbol())).collect();
+    let symbols: HashSet<String> = AccessibleStatusTone::ALL_CASES
+        .iter()
+        .map(|t| format!("{:?}", t.default_symbol()))
+        .collect();
     assert_eq!(symbols.len(), AccessibleStatusTone::ALL_CASES.len());
-    for tone in AccessibleStatusTone::ALL_CASES.into_iter().filter(|t| *t != AccessibleStatusTone::Neutral) {
+    for tone in AccessibleStatusTone::ALL_CASES
+        .into_iter()
+        .filter(|t| *t != AccessibleStatusTone::Neutral)
+    {
         assert_ne!(tone.border_rgba(false), tone.border_rgba(true));
         assert!(tone.border_rgba(false).is_some());
     }
@@ -68,15 +89,38 @@ impl Render for Page {
         };
         v_flex()
             .size_full()
-            .child(AccessibleIconButton::new("icon", "Settings", IconName::Settings).on_click(press()))
-            .child(AccessibleIconButton::new("off", "Delete", IconName::Trash).disabled(true).on_click(press()))
-            .child(ReorderControlPair::new("order", "entry", false, true, press(), press()))
             .child(
-                AccessibleCopyButton::new("copy", "Copy job title", "Staff Engineer")
-                    .announcer(AccessibilityAnnouncer::new(move |m, _| heard.borrow_mut().push(m.to_owned()))),
+                AccessibleIconButton::new("icon", "Settings", IconName::Settings).on_click(press()),
             )
-            .child(AccessibleSelectionChip::new("chip", "Remote", true, press()))
-            .child(AccessibleStatusBadge::new("badge", "Near cap", AccessibleStatusTone::Warning))
+            .child(
+                AccessibleIconButton::new("off", "Delete", IconName::Trash)
+                    .disabled(true)
+                    .on_click(press()),
+            )
+            .child(ReorderControlPair::new(
+                "order",
+                "entry",
+                false,
+                true,
+                press(),
+                press(),
+            ))
+            .child(
+                AccessibleCopyButton::new("copy", "Copy job title", "Staff Engineer").announcer(
+                    AccessibilityAnnouncer::new(move |m, _| heard.borrow_mut().push(m.to_owned())),
+                ),
+            )
+            .child(AccessibleSelectionChip::new(
+                "chip",
+                "Remote",
+                true,
+                press(),
+            ))
+            .child(AccessibleStatusBadge::new(
+                "badge",
+                "Near cap",
+                AccessibleStatusTone::Warning,
+            ))
             .child(
                 Disclosure::new(
                     "more",
@@ -96,7 +140,13 @@ impl Render for Page {
 async fn page(cx: &mut TestAppContext) -> (TestApp, gpui_kit::AnyWindowHandle, Entity<Page>) {
     let app = TestApp::new(cx).await;
     let (window, page) = app
-        .window((820., 520.), cx, |_, cx| cx.new(|_| Page { said: Rc::default(), pressed: Rc::default(), open: false }))
+        .window((820., 520.), cx, |_, cx| {
+            cx.new(|_| Page {
+                said: Rc::default(),
+                pressed: Rc::default(),
+                open: false,
+            })
+        })
         .await;
     (app, window, page)
 }
@@ -108,11 +158,20 @@ async fn icon_buttons_reach_28_points_and_an_off_one_does_nothing(cx: &mut TestA
     act(window, cx, |window, _| {
         for id in ["icon", "off", "order.up", "order.down", "copy"] {
             let size = window.find(id).bounds().size;
-            assert!(size.width >= px(28.) && size.height >= px(28.), "{id}: {size:?}");
+            assert!(
+                size.width >= px(28.) && size.height >= px(28.),
+                "{id}: {size:?}"
+            );
         }
         assert!(window.find("chip").bounds().size.height >= px(24.));
     });
-    for (id, presses) in [("icon", 1), ("off", 1), ("order.up", 1), ("order.down", 2), ("chip", 3)] {
+    for (id, presses) in [
+        ("icon", 1),
+        ("off", 1),
+        ("order.up", 1),
+        ("order.down", 2),
+        ("chip", 3),
+    ] {
         act(window, cx, |window, cx| window.click(id, cx));
         assert_eq!(pressed.get(), presses, "{id}");
     }
@@ -130,8 +189,14 @@ async fn icon_buttons_reach_28_points_and_an_off_one_does_nothing(cx: &mut TestA
 async fn a_copy_puts_the_text_on_the_clipboard_and_says_so(cx: &mut TestAppContext) {
     let (_app, window, page) = page(cx).await;
     act(window, cx, |window, cx| window.click("copy", cx));
-    assert_eq!(cx.read_from_clipboard().and_then(|c| c.text()).as_deref(), Some("Staff Engineer"));
-    assert_eq!(*page.read_with(cx, |p, _| Rc::clone(&p.said)).borrow(), ["Copied job title"]);
+    assert_eq!(
+        cx.read_from_clipboard().and_then(|c| c.text()).as_deref(),
+        Some("Staff Engineer")
+    );
+    assert_eq!(
+        *page.read_with(cx, |p, _| Rc::clone(&p.said)).borrow(),
+        ["Copied job title"]
+    );
 }
 
 #[gpui_kit::test]

@@ -6,16 +6,20 @@ use gpui_kit::assets::IconName;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::label::Label;
-use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme, Disableable, Icon, Sizable, StyledExt as _, h_flex, v_flex,
+};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
-    Render, RenderOnce, Role, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
+    AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement,
+    KeyDownEvent, ParentElement, Render, RenderOnce, Role, SharedString,
+    StatefulInteractiveElement, Styled, Window, div, px,
 };
 use time::OffsetDateTime;
 use vani_kit::jobs::Job;
 use vani_kit::retriage::{
-    self, ManualTriage, RetriageCleared, RetriageClient, RetriageDryRun, RetriageFailure, RetriageResult,
+    self, ManualTriage, RetriageCleared, RetriageClient, RetriageDryRun, RetriageFailure,
+    RetriageResult,
 };
 use vani_kit::user_facing_error::UserFacingError;
 
@@ -24,7 +28,9 @@ use crate::accessibility_controls::{AccessibleSectionCard, AccessibleSpinner};
 use crate::feedback_coordinator::InlineErrorBanner;
 use crate::jobs_pieces::{Chip, helped};
 use crate::model_work::Completion;
-use crate::responsive_layout::{AdaptiveModalSheet, Sheet, SheetSize, close_sheet, is_sheet_open, open_sheet};
+use crate::responsive_layout::{
+    AdaptiveModalSheet, Sheet, SheetSize, close_sheet, is_sheet_open, open_sheet,
+};
 use crate::retriage_model::{RetriageModel, RetriageModelPhase};
 use crate::vani_chrome::{SemanticTone, TextStyles};
 use crate::window_key_monitor::shortcut_text;
@@ -46,7 +52,11 @@ fn model(cx: &App) -> Entity<RetriageModel> {
 
 /// This posting's state; another posting's is not shown here.
 fn phase_of(job: &Job, model: &RetriageModel) -> RetriageModelPhase {
-    if model.phase().key() == Some(&job.key) { model.phase().clone() } else { RetriageModelPhase::Idle }
+    if model.phase().key() == Some(&job.key) {
+        model.phase().clone()
+    } else {
+        RetriageModelPhase::Idle
+    }
 }
 
 impl RetriageSection {
@@ -58,7 +68,9 @@ impl RetriageSection {
     /// Whether the action is on the screen and may be pressed, for its key.
     pub fn can_start(job: &Job, cx: &App) -> bool {
         let model = model(cx).read(cx);
-        Self::is_shown(job, cx) && !is_working(&phase_of(job, model)) && model.blocked_reason(job, cx).is_none()
+        Self::is_shown(job, cx)
+            && !is_working(&phase_of(job, model))
+            && model.blocked_reason(job, cx).is_none()
     }
 
     pub fn start(job: &Job, cx: &mut App) {
@@ -69,14 +81,22 @@ impl RetriageSection {
 
 fn is_working(phase: &RetriageModelPhase) -> bool {
     use RetriageModelPhase::*;
-    matches!(phase, Estimating { .. } | Confirming { .. } | Running { .. } | Clearing { .. })
+    matches!(
+        phase,
+        Estimating { .. } | Confirming { .. } | Running { .. } | Clearing { .. }
+    )
 }
 
 impl RenderOnce for RetriageSection {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         use RetriageModelPhase::*;
         let job = self.job;
-        let holder = div().id("retriage").test_support().role(Role::Group).aria_label("Manual re-triage").w_full();
+        let holder = div()
+            .id("retriage")
+            .test_support()
+            .role(Role::Group)
+            .aria_label("Manual re-triage")
+            .w_full();
         if !Self::is_shown(&job, cx) {
             return holder;
         }
@@ -86,25 +106,53 @@ impl RenderOnce for RetriageSection {
         let state: Vec<AnyElement> = match phase {
             Idle => stored(cx).into_iter().collect(),
             Estimating { .. } => {
-                vec![progress("Asking Vani what this would cost…", "Nothing is spent yet.".into(), true, cx)]
+                vec![progress(
+                    "Asking Vani what this would cost…",
+                    "Nothing is spent yet.".into(),
+                    true,
+                    cx,
+                )]
             }
             Confirming { .. } => {
                 let detail = "Nothing is spent until you confirm.".to_owned();
-                vec![progress("Waiting for your confirmation…", detail, false, cx)]
+                vec![progress(
+                    "Waiting for your confirmation…",
+                    detail,
+                    false,
+                    cx,
+                )]
             }
-            Running { cancelling: true, .. } => {
-                let detail =
-                    "Vani is being stopped. If the triage model had already answered, its reading appears here.";
+            Running {
+                cancelling: true, ..
+            } => {
+                let detail = "Vani is being stopped. If the triage model had already answered, its reading appears here.";
                 vec![progress("Stopping…", detail.into(), false, cx)]
             }
-            Running { cancelling: false, .. } => {
-                let detail = format!("This can take up to {} s.", RetriageClient::RUN_TIMEOUT.as_secs());
+            Running {
+                cancelling: false, ..
+            } => {
+                let detail = format!(
+                    "This can take up to {} s.",
+                    RetriageClient::RUN_TIMEOUT.as_secs()
+                );
                 vec![progress("Asking the triage model…", detail, true, cx)]
             }
             Succeeded { result, at, .. } => vec![comparison(&result, at, cx)],
-            Failed { failure, .. } => failure_view(&failure).into_iter().chain(stored(cx)).collect(),
-            Clearing { .. } => vec![progress("Clearing manual reading…", "Nothing is spent.".into(), false, cx)],
-            Cleared { result, relevance_before, .. } => vec![cleared_note(&result, relevance_before, cx)],
+            Failed { failure, .. } => failure_view(&failure)
+                .into_iter()
+                .chain(stored(cx))
+                .collect(),
+            Clearing { .. } => vec![progress(
+                "Clearing manual reading…",
+                "Nothing is spent.".into(),
+                false,
+                cx,
+            )],
+            Cleared {
+                result,
+                relevance_before,
+                ..
+            } => vec![cleared_note(&result, relevance_before, cx)],
         };
         holder.child(
             AccessibleSectionCard::new("retriage.card", "Manual re-triage")
@@ -130,7 +178,13 @@ fn progress(title: &'static str, detail: String, stoppable: bool, cx: &App) -> A
                 .min_w_0()
                 .gap(px(2.))
                 .child(Label::new(title).id("title").w_full().font_body())
-                .child(Label::new(detail).id("detail").w_full().font_caption().text_secondary(cx)),
+                .child(
+                    Label::new(detail)
+                        .id("detail")
+                        .w_full()
+                        .font_caption()
+                        .text_secondary(cx),
+                ),
         )
         .when(stoppable, |this| {
             this.child(
@@ -150,8 +204,18 @@ fn reading_header(text: String) -> impl IntoElement {
     h_flex()
         .min_w_0()
         .gap(px(6.))
-        .child(Icon::new(IconName::Sparkles).with_size(px(14.)).flex_shrink_0())
-        .child(Label::new(text).id("header").min_w_0().font_subheadline().font_semibold())
+        .child(
+            Icon::new(IconName::Sparkles)
+                .with_size(px(14.))
+                .flex_shrink_0(),
+        )
+        .child(
+            Label::new(text)
+                .id("header")
+                .min_w_0()
+                .font_subheadline()
+                .font_semibold(),
+        )
 }
 
 /// A name in its own column, and what it holds beside it.
@@ -162,7 +226,14 @@ pub(crate) fn value_row(title: impl Into<SharedString>, title_width: f32, cx: &A
         .items_start()
         .gap(px(12.))
         .font_callout()
-        .child(div().w(px(title_width)).flex_shrink_0().text_right().text_secondary(cx).child(title.into()))
+        .child(
+            div()
+                .w(px(title_width))
+                .flex_shrink_0()
+                .text_right()
+                .text_secondary(cx)
+                .child(title.into()),
+        )
 }
 
 /// The width of the names of the four questions.
@@ -170,7 +241,15 @@ const SLOT_WIDTH: f32 = 84.;
 
 fn rule_notes(status: Option<&str>, cx: &App) -> Vec<Label> {
     let notes = retriage::rule_notes(status).into_iter();
-    notes.map(|note| Label::new(note).id(note).w_full().font_caption().text_secondary(cx)).collect()
+    notes
+        .map(|note| {
+            Label::new(note)
+                .id(note)
+                .w_full()
+                .font_caption()
+                .text_secondary(cx)
+        })
+        .collect()
 }
 
 fn stored_reading(job: &Rc<Job>, m: &ManualTriage, cx: &App) -> AnyElement {
@@ -258,7 +337,11 @@ fn comparison(result: &RetriageResult, at: OffsetDateTime, cx: &App) -> AnyEleme
     let model = after.model.as_deref().or(result.model.as_deref());
     let secondary = cx.theme().muted_foreground;
     let scores = [
-        retriage::score_line("Relevance", before.and_then(|b| b.relevance), after.relevance),
+        retriage::score_line(
+            "Relevance",
+            before.and_then(|b| b.relevance),
+            after.relevance,
+        ),
         retriage::score_line("Priority", before.and_then(|b| b.priority), after.priority),
     ];
     v_flex()
@@ -272,48 +355,88 @@ fn comparison(result: &RetriageResult, at: OffsetDateTime, cx: &App) -> AnyEleme
                 .w_full()
                 .gap_2()
                 .justify_between()
-                .child(reading_header(retriage::header(after.at.or(Some(at)), model, OffsetDateTime::now_utc())))
+                .child(reading_header(retriage::header(
+                    after.at.or(Some(at)),
+                    model,
+                    OffsetDateTime::now_utc(),
+                )))
                 .child(done_button()),
         )
-        .child(v_flex().w_full().gap(px(6.)).children(retriage::diff_rows(before, after).into_iter().map(|row| {
-            let said = format!(
-                "{}: {}, now {}, {}",
-                row.title(),
-                row.before,
-                row.after,
-                if row.changed { "changed" } else { "unchanged" }
-            );
-            let icon = if row.changed { IconName::ArrowRight } else { IconName::Equal };
-            let tint = if row.changed { SemanticTone::Accent.foreground(cx) } else { secondary };
-            value_row(row.title(), SLOT_WIDTH, cx).id(row.id()).test_support().role(Role::Group).aria_label(said).child(
-                h_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .flex_wrap()
-                    .gap_x(px(10.))
+        .child(v_flex().w_full().gap(px(6.)).children(
+            retriage::diff_rows(before, after).into_iter().map(|row| {
+                let said = format!(
+                    "{}: {}, now {}, {}",
+                    row.title(),
+                    row.before,
+                    row.after,
+                    if row.changed { "changed" } else { "unchanged" }
+                );
+                let icon = if row.changed {
+                    IconName::ArrowRight
+                } else {
+                    IconName::Equal
+                };
+                let tint = if row.changed {
+                    SemanticTone::Accent.foreground(cx)
+                } else {
+                    secondary
+                };
+                value_row(row.title(), SLOT_WIDTH, cx)
+                    .id(row.id())
+                    .test_support()
+                    .role(Role::Group)
+                    .aria_label(said)
                     .child(
-                        div()
+                        h_flex()
+                            .flex_1()
                             .min_w_0()
-                            .when(row.changed, |this| this.text_color(secondary))
-                            .child(SharedString::from(row.before.clone())),
+                            .flex_wrap()
+                            .gap_x(px(10.))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .when(row.changed, |this| this.text_color(secondary))
+                                    .child(SharedString::from(row.before.clone())),
+                            )
+                            .child(
+                                Icon::new(icon)
+                                    .with_size(px(13.))
+                                    .flex_shrink_0()
+                                    .text_color(tint),
+                            )
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .when(row.changed, |this| this.font_semibold())
+                                    .child(SharedString::from(row.after.clone())),
+                            )
+                            .when(row.changed, |this| {
+                                this.child(Chip::new("changed", SemanticTone::Accent))
+                            }),
                     )
-                    .child(Icon::new(icon).with_size(px(13.)).flex_shrink_0().text_color(tint))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .when(row.changed, |this| this.font_semibold())
-                            .child(SharedString::from(row.after.clone())),
-                    )
-                    .when(row.changed, |this| this.child(Chip::new("changed", SemanticTone::Accent))),
-            )
-        })))
-        .children(scores.into_iter().flatten().map(|line| Label::new(line.clone()).id(line).font_callout()))
-        .child(Label::new(retriage::order_note(before, after)).id("order").w_full().font_caption().text_secondary(cx))
-        .children(rule_notes(result.status.as_deref(), cx))
+            }),
+        ))
         .children(
-            retriage::cost_summary(result.cost.as_ref())
-                .map(|cost| Label::new(cost).id("cost").w_full().font_caption().text_secondary(cx)),
+            scores
+                .into_iter()
+                .flatten()
+                .map(|line| Label::new(line.clone()).id(line).font_callout()),
         )
+        .child(
+            Label::new(retriage::order_note(before, after))
+                .id("order")
+                .w_full()
+                .font_caption()
+                .text_secondary(cx),
+        )
+        .children(rule_notes(result.status.as_deref(), cx))
+        .children(retriage::cost_summary(result.cost.as_ref()).map(|cost| {
+            Label::new(cost)
+                .id("cost")
+                .w_full()
+                .font_caption()
+                .text_secondary(cx)
+        }))
         .into_any_element()
 }
 
@@ -333,7 +456,11 @@ fn cleared_note(result: &RetriageCleared, before: Option<f64>, cx: &App) -> AnyE
             h_flex()
                 .w_full()
                 .gap_2()
-                .child(Icon::new(IconName::CircleCheck).with_size(px(15.)).flex_shrink_0())
+                .child(
+                    Icon::new(IconName::CircleCheck)
+                        .with_size(px(15.))
+                        .flex_shrink_0(),
+                )
                 .child(Label::new(said).id("said").flex_1().min_w_0().font_body())
                 .child(done_button()),
         )
@@ -341,24 +468,40 @@ fn cleared_note(result: &RetriageCleared, before: Option<f64>, cx: &App) -> AnyE
             retriage::score_line("Relevance", before, result.relevance)
                 .map(|line| Label::new(line).id("relevance").font_callout()),
         )
-        .child(Label::new("Nothing was spent.").id("spent").font_caption().text_secondary(cx))
+        .child(
+            Label::new("Nothing was spent.")
+                .id("spent")
+                .font_caption()
+                .text_secondary(cx),
+        )
         .into_any_element()
 }
 
 /// Nothing for a cancelled run that cost nothing.
 fn failure_view(failure: &RetriageFailure) -> Option<AnyElement> {
     let text = retriage::error_text(failure, None)?;
-    let error = UserFacingError::new(&text.message, None, text.can_retry, text.cost_note.as_deref());
+    let error = UserFacingError::new(
+        &text.message,
+        None,
+        text.can_retry,
+        text.cost_note.as_deref(),
+    );
     let banner = InlineErrorBanner::new("retriage.error", error)
         .silent()
-        .when(text.can_retry, |b| b.on_retry(|_, _, cx| model(cx).update(cx, |m, cx| m.retry(cx))))
+        .when(text.can_retry, |b| {
+            b.on_retry(|_, _, cx| model(cx).update(cx, |m, cx| m.retry(cx)))
+        })
         .on_dismiss(|_, _, cx| model(cx).update(cx, |m, cx| m.dismiss(cx)));
     Some(banner.into_any_element())
 }
 
 fn action_row(job: &Rc<Job>, cx: &App) -> AnyElement {
     let reason = model(cx).read(cx).blocked_reason(job, cx);
-    let label = if job.manual_triage().is_some() { "Re-run manual triage" } else { "Re-triage posting" };
+    let label = if job.manual_triage().is_some() {
+        "Re-run manual triage"
+    } else {
+        "Re-triage posting"
+    };
     let help = reason.clone().unwrap_or_else(|| {
         format!(
             "Ask the triage model to read this posting again, with the same four questions ({}). It shows the cost first; nothing is spent until you confirm.",
@@ -379,7 +522,13 @@ fn action_row(job: &Rc<Job>, cx: &App) -> AnyElement {
                 .disabled(reason.is_some())
                 .on_click(move |_, _, cx| RetriageSection::start(&started, cx)),
         )
-        .children(reason.map(|r| Label::new(r).id("retriage.reason").w_full().font_caption().text_secondary(cx)))
+        .children(reason.map(|r| {
+            Label::new(r)
+                .id("retriage.reason")
+                .w_full()
+                .font_caption()
+                .text_secondary(cx)
+        }))
         .into_any_element()
 }
 
@@ -391,13 +540,21 @@ pub(crate) fn enter_runs(
     action: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Div {
     let own = focus.clone();
-    div().size_full().track_focus(focus).child(content).on_key_down(move |event: &KeyDownEvent, window, cx| {
-        let key = &event.keystroke;
-        if key.key == "enter" && !key.modifiers.modified() && !event.is_held && own.is_focused(window) {
-            cx.stop_propagation();
-            action(window, cx);
-        }
-    })
+    div()
+        .size_full()
+        .track_focus(focus)
+        .child(content)
+        .on_key_down(move |event: &KeyDownEvent, window, cx| {
+            let key = &event.keystroke;
+            if key.key == "enter"
+                && !key.modifiers.modified()
+                && !event.is_held
+                && own.is_focused(window)
+            {
+                cx.stop_propagation();
+                action(window, cx);
+            }
+        })
 }
 
 /// The cost confirmation: what it would cost, what is sent, and the only button that spends. It is up for as long as
@@ -419,7 +576,10 @@ impl RetriageConfirmSheet {
             cx.notify();
         })
         .detach();
-        let mut this = Self { pending: None, focus: cx.focus_handle() };
+        let mut this = Self {
+            pending: None,
+            focus: cx.focus_handle(),
+        };
         this.follow(&retriage, cx);
         this
     }
@@ -455,12 +615,18 @@ impl Sheet for RetriageConfirmSheet {
 
 /// "Staff Engineer · Acme", without what is not known.
 pub(crate) fn job_subtitle(job: &Job) -> String {
-    [job.title.as_str(), job.company.as_str()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ")
+    [job.title.as_str(), job.company.as_str()]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ")
 }
 
 impl Render for RetriageConfirmSheet {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let Some((key, dry)) = self.pending.clone() else { return div().into_any_element() };
+        let Some((key, dry)) = self.pending.clone() else {
+            return div().into_any_element();
+        };
         let confirmation = retriage::confirmation(&dry);
         let subtitle = {
             let jobs = cx.global::<AppModels>().jobs.read(cx);
@@ -475,14 +641,25 @@ impl Render for RetriageConfirmSheet {
             .child(helped(
                 "retriage.costHelp",
                 confirmation.price_source.unwrap_or_default(),
-                Label::new(confirmation.cost_text).id("retriage.cost").w_full().font_body(),
+                Label::new(confirmation.cost_text)
+                    .id("retriage.cost")
+                    .w_full()
+                    .font_body(),
             ))
-            .child(Label::new(confirmation.sent_text).id("retriage.sent").w_full().font_callout().text_secondary(cx))
-            .children(
-                confirmation
-                    .replaces_text
-                    .map(|text| Label::new(text).id("retriage.replaces").w_full().font_callout().text_secondary(cx)),
+            .child(
+                Label::new(confirmation.sent_text)
+                    .id("retriage.sent")
+                    .w_full()
+                    .font_callout()
+                    .text_secondary(cx),
             )
+            .children(confirmation.replaces_text.map(|text| {
+                Label::new(text)
+                    .id("retriage.replaces")
+                    .w_full()
+                    .font_callout()
+                    .text_secondary(cx)
+            }))
             .child(
                 Label::new(format!(
                     "This spends from the same daily cap as drafts and the daily run. {}",
@@ -493,11 +670,18 @@ impl Render for RetriageConfirmSheet {
                 .font_caption()
                 .text_secondary(cx),
             )
-            .children(confirmation.blocked_reason.map(|reason| warning_line("retriage.blocked", reason, cx)))
+            .children(
+                confirmation
+                    .blocked_reason
+                    .map(|reason| warning_line("retriage.blocked", reason, cx)),
+            )
             .primary_action(
                 Button::new("retriage.confirm")
                     .primary()
-                    .label(format!("Ask {}", retriage::display_model(dry.model.as_deref())))
+                    .label(format!(
+                        "Ask {}",
+                        retriage::display_model(dry.model.as_deref())
+                    ))
                     .disabled(!can_confirm)
                     .on_click(move |_, _, cx| confirm(cx)),
             );
@@ -517,9 +701,21 @@ pub(crate) fn warning_line(id: &'static str, text: impl Into<SharedString>, cx: 
         .items_start()
         .gap(px(6.))
         .semantic_foreground(SemanticTone::Warning, cx)
-        .child(Icon::new(IconName::TriangleAlert).with_size(px(15.)).mt(px(2.)).flex_shrink_0())
+        .child(
+            Icon::new(IconName::TriangleAlert)
+                .with_size(px(15.))
+                .mt(px(2.))
+                .flex_shrink_0(),
+        )
         // A label has its own colour.
-        .child(Label::new(text).id(id).flex_1().min_w_0().font_callout().semantic_foreground(SemanticTone::Warning, cx))
+        .child(
+            Label::new(text)
+                .id(id)
+                .flex_1()
+                .min_w_0()
+                .font_callout()
+                .semantic_foreground(SemanticTone::Warning, cx),
+        )
 }
 
 #[cfg(test)]

@@ -9,14 +9,17 @@ use vani_kit::app_group::home_directory;
 use vani_kit::demo_mode::DemoMode;
 use vani_kit::manual_run::{ManualRunLauncher, ManualRunOptions, RunSheet, RunSheetSource};
 use vani_kit::pipeline::{
-    PipelineClient, PipelineHealth, PipelineStatus, PipelineStatusLastRunState, PipelineStatusLastRunTrigger,
+    PipelineClient, PipelineHealth, PipelineStatus, PipelineStatusLastRunState,
+    PipelineStatusLastRunTrigger,
 };
 use vani_kit::preferences::Preferences;
 use vani_kit::run_notice::RunAnnouncer;
 use vani_kit::vani_process::{self, LaunchedJob};
 
 use crate::feedback_coordinator::FeedbackCoordinator;
-use crate::model_work::{Completion, Ending, Inbox, SettingsWriter, announce, blocking, mapped, run};
+use crate::model_work::{
+    Completion, Ending, Inbox, SettingsWriter, announce, blocking, mapped, run,
+};
 
 /// State for the Pipeline tab: the last `vani status --json`, re-read on a
 /// timer while the app runs and on demand. Each read is also offered to the
@@ -89,7 +92,11 @@ pub struct PipelineModelOptions {
 
 impl Default for PipelineModelOptions {
     fn default() -> Self {
-        Self { launcher: Rc::new(|_| None), announcer: None, feedback: None }
+        Self {
+            launcher: Rc::new(|_| None),
+            announcer: None,
+            feedback: None,
+        }
     }
 }
 
@@ -109,7 +116,11 @@ impl PipelineModel {
     /// The gap before the next status read. A run that is already going, one
     /// this app is starting, or a request waiting on the daemon, is short.
     /// The minute wait is only for a quiet app.
-    pub fn status_poll_interval(run_in_progress: bool, waiting_for_daemon: bool, starting_run: bool) -> Duration {
+    pub fn status_poll_interval(
+        run_in_progress: bool,
+        waiting_for_daemon: bool,
+        starting_run: bool,
+    ) -> Duration {
         if run_in_progress || waiting_for_daemon || starting_run {
             Self::RUNNING_POLL_INTERVAL
         } else {
@@ -142,7 +153,9 @@ impl PipelineModel {
             announcer: options.announcer.map(|a| Arc::new(Mutex::new(a))),
             feedback: options.feedback,
             defaults: SettingsWriter::new(defaults),
-            saved_options: stored.and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default(),
+            saved_options: stored
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or_default(),
             generation: 0,
             settle_waiters: Vec::new(),
             landed: None,
@@ -222,18 +235,26 @@ impl PipelineModel {
         if self.error.is_some() {
             return Some(PipelineHealth::Problem);
         }
-        self.status.as_ref().map(|s| s.health(OffsetDateTime::now_utc()))
+        self.status
+            .as_ref()
+            .map(|s| s.health(OffsetDateTime::now_utc()))
     }
 
     /// A run is going: the one this app started, or any the run record shows.
     pub fn run_in_progress(&self) -> bool {
         self.manual_run.as_ref().is_some_and(|job| job.is_running())
-            || self.status.as_ref().is_some_and(|s| s.last_run.state == PipelineStatusLastRunState::Running)
+            || self
+                .status
+                .as_ref()
+                .is_some_and(|s| s.last_run.state == PipelineStatusLastRunState::Running)
     }
 
     /// A daemon holds the ledger: Run Now asks it rather than start run-once.
     pub fn daemon_running(&self) -> bool {
-        self.status.as_ref().and_then(|s| s.daemon.as_ref()).is_some_and(|d| d.running)
+        self.status
+            .as_ref()
+            .and_then(|s| s.daemon.as_ref())
+            .is_some_and(|d| d.running)
     }
 
     /// This app's run request is waiting for the daemon to pick it up.
@@ -252,8 +273,14 @@ impl PipelineModel {
         if self.run_in_progress() {
             return Some("A run is going.");
         }
-        let Some(status) = &self.status else { return Some("Vani has not reported its status yet.") };
-        if status.run_request.as_ref().is_some_and(|r| r.pending && !r.stale) {
+        let Some(status) = &self.status else {
+            return Some("Vani has not reported its status yet.");
+        };
+        if status
+            .run_request
+            .as_ref()
+            .is_some_and(|r| r.pending && !r.stale)
+        {
             return Some("A run request is already waiting for the daemon.");
         }
         None
@@ -267,7 +294,11 @@ impl PipelineModel {
     /// `interactive` is a Refresh the user asked for: it shows the spinner.
     /// The timer passes false, so a run that is re-read every few seconds
     /// does not flash the button.
-    pub fn refresh(&mut self, interactive: bool, cx: &mut Context<Self>) -> Completion<PipelineModelReadOutcome> {
+    pub fn refresh(
+        &mut self,
+        interactive: bool,
+        cx: &mut Context<Self>,
+    ) -> Completion<PipelineModelReadOutcome> {
         self.generation += 1;
         let generation = self.generation;
         if interactive {
@@ -289,7 +320,9 @@ impl PipelineModel {
                 }
                 (outcome, announced)
             });
-            let Ok((outcome, announced)) = landed else { return PipelineModelReadOutcome::Superseded };
+            let Ok((outcome, announced)) = landed else {
+                return PipelineModelReadOutcome::Superseded;
+            };
             // Waited for, so a run is offered to the announcer before the next read's is.
             if let Some(announced) = announced {
                 announced.await;
@@ -325,7 +358,9 @@ impl PipelineModel {
         let announcer = self.announcer.clone();
         let with = move |tell: Box<dyn FnOnce(&mut RunAnnouncer) + Send>, cx: &App| {
             let announcer = announcer?;
-            Some(blocking(cx, move || tell(&mut announcer.lock().unwrap_or_else(PoisonError::into_inner))))
+            Some(blocking(cx, move || {
+                tell(&mut announcer.lock().unwrap_or_else(PoisonError::into_inner))
+            }))
         };
         match result {
             Ok(status) => {
@@ -342,8 +377,12 @@ impl PipelineModel {
                 }
                 let (last_run, state_dir) = (status.last_run.clone(), status.state_dir.clone());
                 self.status = Some(status);
-                let announced =
-                    with(Box::new(move |a| drop(a.consider(&last_run, &state_dir, OffsetDateTime::now_utc()))), cx);
+                let announced = with(
+                    Box::new(move |a| {
+                        drop(a.consider(&last_run, &state_dir, OffsetDateTime::now_utc()))
+                    }),
+                    cx,
+                );
                 if interactive {
                     self.announce("Pipeline status refreshed.", cx);
                 }
@@ -356,7 +395,10 @@ impl PipelineModel {
                 if interactive {
                     self.announce(&message, cx);
                 }
-                (PipelineModelReadOutcome::Failed, with(Box::new(move |a| a.unreadable(&message)), cx))
+                (
+                    PipelineModelReadOutcome::Failed,
+                    with(Box::new(move |a| a.unreadable(&message)), cx),
+                )
             }
         }
     }
@@ -387,7 +429,8 @@ impl PipelineModel {
                         m.announce("Copied failure report.", cx);
                     }
                     Err(e) => {
-                        let message = format!("Could not copy the failures: {}", mapped(&e).message);
+                        let message =
+                            format!("Could not copy the failures: {}", mapped(&e).message);
                         m.announce(&message, cx);
                         m.failure_copy = PipelineModelFailureCopy::Failed(message);
                     }
@@ -413,12 +456,20 @@ impl PipelineModel {
     pub fn poll(&self, cx: &mut Context<Self>) -> Task<()> {
         cx.spawn(async move |this, cx| {
             loop {
-                let Ok(read) = this.update(cx, |m, cx| (!m.following).then(|| m.refresh(false, cx))) else { return };
+                let Ok(read) =
+                    this.update(cx, |m, cx| (!m.following).then(|| m.refresh(false, cx)))
+                else {
+                    return;
+                };
                 if let Some(read) = read {
                     read.await;
                 }
                 let Ok(wait) = this.read_with(cx, |m, _| {
-                    Self::status_poll_interval(m.run_in_progress(), m.waiting_for_daemon(), m.starting_run)
+                    Self::status_poll_interval(
+                        m.run_in_progress(),
+                        m.waiting_for_daemon(),
+                        m.starting_run,
+                    )
                 }) else {
                     return;
                 };
@@ -439,7 +490,12 @@ impl PipelineModel {
         self.open_sheet(self.saved_options.clone(), RunSheetSource::RunNow, cx);
     }
 
-    fn open_sheet(&mut self, options: ManualRunOptions, source: RunSheetSource, cx: &mut Context<Self>) {
+    fn open_sheet(
+        &mut self,
+        options: ManualRunOptions,
+        source: RunSheetSource,
+        cx: &mut Context<Self>,
+    ) {
         if self.run_blocker().is_none() {
             self.run_sheet = Some(RunSheet::new(options, source));
             cx.notify();
@@ -451,12 +507,22 @@ impl PipelineModel {
     /// ledger; that refusal, like a refused request, reaches `run_error`.
     /// `remember` is false for a sheet Triage now opened, so a refused start
     /// leaves the options Run Now will offer next time.
-    pub fn start_run(&mut self, options: ManualRunOptions, remember: bool, cx: &mut Context<Self>) -> Completion<()> {
+    pub fn start_run(
+        &mut self,
+        options: ManualRunOptions,
+        remember: bool,
+        cx: &mut Context<Self>,
+    ) -> Completion<()> {
         if let Some(blocker) = self.run_blocker() {
             self.set_run_error(blocker, cx);
             return Completion::ready(());
         }
-        let Some(state_dir) = self.status.as_ref().map(|s| s.state_dir.clone()).filter(|d| !d.is_empty()) else {
+        let Some(state_dir) = self
+            .status
+            .as_ref()
+            .map(|s| s.state_dir.clone())
+            .filter(|d| !d.is_empty())
+        else {
             self.set_run_error("Vani has not reported its state folder yet.", cx);
             return Completion::ready(());
         };
@@ -474,7 +540,9 @@ impl PipelineModel {
         cx.notify();
         run(cx, async move |this, cx| {
             if read.await == PipelineModelReadOutcome::Superseded {
-                let Ok(newest) = this.update(cx, |m, _| m.newest_read()) else { return };
+                let Ok(newest) = this.update(cx, |m, _| m.newest_read()) else {
+                    return;
+                };
                 newest.await;
             }
             let started = this.update(cx, |m, cx| {
@@ -512,7 +580,9 @@ impl PipelineModel {
         // Kept until it is asked for, so an exit that lands before `manual_run` is set is not missed.
         let exits: Inbox<i32> = Inbox::default();
         let exited = exits.clone();
-        let work = blocking(cx, move || launcher.start(&options, &state_dir, Arc::new(move |code| exited.put(code))));
+        let work = blocking(cx, move || {
+            launcher.start(&options, &state_dir, Arc::new(move |code| exited.put(code)))
+        });
         run(cx, async move |this, cx| {
             let result = work.await;
             let ended = this.update(cx, |m, cx| {
@@ -565,7 +635,12 @@ impl PipelineModel {
     }
 
     /// Ask the daemon for the run (`vani run-request`), then follow it.
-    fn request_run(&mut self, options: ManualRunOptions, remember: bool, cx: &mut Context<Self>) -> Completion<()> {
+    fn request_run(
+        &mut self,
+        options: ManualRunOptions,
+        remember: bool,
+        cx: &mut Context<Self>,
+    ) -> Completion<()> {
         self.starting_run = true;
         self.store_options(&options, remember, cx);
         let c = (self.client)(cx);
@@ -598,12 +673,17 @@ impl PipelineModel {
     fn settle_request(&mut self, status: &PipelineStatus, cx: &mut Context<Self>) {
         let Some(at) = self.requested_at else { return };
         if status.last_run.trigger == Some(PipelineStatusLastRunTrigger::Manual)
-            && status.last_run.started_at.is_some_and(|started| started >= at - Self::REQUEST_SLACK)
+            && status
+                .last_run
+                .started_at
+                .is_some_and(|started| started >= at - Self::REQUEST_SLACK)
         {
             self.requested_at = None; // the run record follows it from here
             return;
         }
-        let mine = |d: Option<OffsetDateTime>| d.is_some_and(|d| (d - at).unsigned_abs() <= Self::REQUEST_SLACK);
+        let mine = |d: Option<OffsetDateTime>| {
+            d.is_some_and(|d| (d - at).unsigned_abs() <= Self::REQUEST_SLACK)
+        };
         if let Some(request) = &status.run_request {
             if request.claimed && mine(request.claimed_requested_at) {
                 return; // the daemon is starting it: the record comes next
@@ -635,15 +715,21 @@ impl PipelineModel {
         self.watch_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_secs(1)).await;
             loop {
-                let Ok(read) = this.update(cx, |m, cx| m.refresh(false, cx)) else { return };
+                let Ok(read) = this.update(cx, |m, cx| m.refresh(false, cx)) else {
+                    return;
+                };
                 read.await;
-                let Ok(over) = this.read_with(cx, |m, _| !m.run_in_progress() && !m.waiting_for_daemon()) else {
+                let Ok(over) =
+                    this.read_with(cx, |m, _| !m.run_in_progress() && !m.waiting_for_daemon())
+                else {
                     return;
                 };
                 if over {
                     break;
                 }
-                cx.background_executor().timer(Self::RUNNING_POLL_INTERVAL).await;
+                cx.background_executor()
+                    .timer(Self::RUNNING_POLL_INTERVAL)
+                    .await;
             }
             let _ = this.update(cx, |m, _| m.following = false);
         }));
@@ -652,7 +738,12 @@ impl PipelineModel {
     /// The run this app started has exited; called once per job. A non-zero exit whose run vani never
     /// recorded (it was refused before it began) is reported here; a run that
     /// was recorded reports itself in the Last run section.
-    fn run_exited(&mut self, code: i32, job: Arc<LaunchedJob>, cx: &mut Context<Self>) -> Completion<()> {
+    fn run_exited(
+        &mut self,
+        code: i32,
+        job: Arc<LaunchedJob>,
+        cx: &mut Context<Self>,
+    ) -> Completion<()> {
         // Re-read before letting go of the job, so the tab never shows the
         // record from before the run as this run's outcome.
         let first = self.refresh(false, cx);
@@ -661,7 +752,9 @@ impl PipelineModel {
             // A read a newer one superseded left the old status in place. That is not a failed read:
             // a newer read started, so take its result rather than give up or start another.
             while read == PipelineModelReadOutcome::Superseded {
-                let Ok(newest) = this.update(cx, |m, _| m.newest_read()) else { return };
+                let Ok(newest) = this.update(cx, |m, _| m.newest_read()) else {
+                    return;
+                };
                 read = newest.await;
             }
             let recorded = this.read_with(cx, |m, _| {
@@ -673,10 +766,16 @@ impl PipelineModel {
                 let log = job.log.clone();
                 let said = cx
                     .background_executor()
-                    .spawn(vani_kit::blocking_work::value(move || vani_process::last_vani_line(&log, 300)));
+                    .spawn(vani_kit::blocking_work::value(move || {
+                        vani_process::last_vani_line(&log, 300)
+                    }));
                 Some(said.await.unwrap_or_else(|| {
                     let home = home_directory();
-                    let log = DemoMode::shown(&job.log.to_string_lossy(), DemoMode::root(), &home.to_string_lossy());
+                    let log = DemoMode::shown(
+                        &job.log.to_string_lossy(),
+                        DemoMode::root(),
+                        &home.to_string_lossy(),
+                    );
                     format!("vani run-once exited {code}; see {log}")
                 }))
             } else {
@@ -684,7 +783,9 @@ impl PipelineModel {
             };
             let _ = this.update(cx, |m, cx| {
                 match why {
-                    Some(why) if read == PipelineModelReadOutcome::Applied => m.set_run_error(&why, cx),
+                    Some(why) if read == PipelineModelReadOutcome::Applied => {
+                        m.set_run_error(&why, cx)
+                    }
                     Some(why) => {
                         // The old status says nothing about this run: it may have been recorded after
                         // it. Do not call it a run that could not start.

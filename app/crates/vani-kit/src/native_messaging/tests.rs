@@ -28,7 +28,11 @@ fn error_text(reply: &[u8]) -> String {
 
 fn assert_frame_consistent(reply: &[u8]) {
     let n = u32::from_le_bytes(reply[..4].try_into().unwrap()) as usize;
-    assert_eq!(n, reply.len() - 4, "the header is the little-endian body length");
+    assert_eq!(
+        n,
+        reply.len() - 4,
+        "the header is the little-endian body length"
+    );
     assert!(n <= MAX_REPLY_BYTES);
 }
 
@@ -77,9 +81,18 @@ fn an_empty_message_is_not_the_end_of_input() {
 
 #[test]
 fn truncated_input_is_an_error() {
-    for bad in [&[5u8, 0][..], &[5, 0, 0, 0, 0x7B], &[5, 0, 0, 0], &[0xFF, 0xFF, 0xFF, 0xFF, 0]] {
+    for bad in [
+        &[5u8, 0][..],
+        &[5, 0, 0, 0, 0x7B],
+        &[5, 0, 0, 0],
+        &[0xFF, 0xFF, 0xFF, 0xFF, 0],
+    ] {
         let e = read_message(&mut Cursor::new(bad)).unwrap_err();
-        assert_eq!(read_error(e), NativeMessagingReadError::Truncated, "{bad:?}");
+        assert_eq!(
+            read_error(e),
+            NativeMessagingReadError::Truncated,
+            "{bad:?}"
+        );
     }
 }
 
@@ -92,7 +105,10 @@ fn a_failed_read_is_the_io_error() {
         }
     }
     let e = read_message(&mut Broken).unwrap_err();
-    assert_eq!(e.downcast_ref::<std::io::Error>().unwrap().kind(), std::io::ErrorKind::PermissionDenied);
+    assert_eq!(
+        e.downcast_ref::<std::io::Error>().unwrap().kind(),
+        std::io::ErrorKind::PermissionDenied
+    );
 }
 
 #[test]
@@ -102,7 +118,11 @@ fn oversized_request_is_drained_and_refused() {
     let mut h = Cursor::new([frame(&big), frame(next)].concat());
     let e = read_message(&mut h).unwrap_err();
     assert_eq!(read_error(e), NativeMessagingReadError::TooLarge(big.len()));
-    assert_eq!(read_message(&mut h).unwrap().unwrap(), next, "the stream stays in step");
+    assert_eq!(
+        read_message(&mut h).unwrap().unwrap(),
+        next,
+        "the stream stays in step"
+    );
 }
 
 #[test]
@@ -114,11 +134,20 @@ fn oversized_replies_name_what_was_too_large_and_give_advice_that_fits_the_reque
     assert_frame_consistent(&answers);
     assert_frame_consistent(&resume);
     let (a, r) = (error_text(&answers), error_text(&resume));
-    assert!(a.contains("saved answers") && a.contains("delete some answers"), "{a}");
-    assert!(r.contains("stored resume") && !r.contains("answers"), "not blamed on answers: {r}");
+    assert!(
+        a.contains("saved answers") && a.contains("delete some answers"),
+        "{a}"
+    );
+    assert!(
+        r.contains("stored resume") && !r.contains("answers"),
+        "not blamed on answers: {r}"
+    );
     assert!(r.contains("use a smaller resume file"), "{r}");
     let size = blob.len() + r#"{"answers":""}"#.len();
-    assert!(a.contains(&format!("{size} bytes")), "it says how large: {a}");
+    assert!(
+        a.contains(&format!("{size} bytes")),
+        "it says how large: {a}"
+    );
     for text in [a, r] {
         assert!(!text.contains(sentinel), "no reply content is echoed");
     }
@@ -129,18 +158,30 @@ fn oversized_reply_without_a_known_request_gets_neutral_advice() {
     let reply = map(json!({ "blob": "x".repeat(MAX_REPLY_BYTES) }));
     let text = |op| error_text(&encode_reply(&reply, op));
     let none = text(None);
-    assert!(none.starts_with("the reply is ") && !none.contains("answers"), "{none}");
+    assert!(
+        none.starts_with("the reply is ") && !none.contains("answers"),
+        "{none}"
+    );
     assert!(none.contains("narrow the request"), "{none}");
     // An op comes from the request: only a short plain identifier is echoed.
     let long = "a".repeat(33);
-    for hostile in
-        ["", &long, "get\nnow", "a b", "résumé", "<script>", "sk-or-v1-secret-key-value"]
-    {
+    for hostile in [
+        "",
+        &long,
+        "get\nnow",
+        "a b",
+        "résumé",
+        "<script>",
+        "sk-or-v1-secret-key-value",
+    ] {
         assert_eq!(text(Some(hostile)), none, "{hostile:?} is not echoed");
     }
     assert!(text(Some("somethingNew")).starts_with("the somethingNew reply is "));
     let jobs = text(Some("jobFind"));
-    assert!(jobs.contains("job data") && !jobs.contains("answers"), "{jobs}");
+    assert!(
+        jobs.contains("job data") && !jobs.contains("answers"),
+        "{jobs}"
+    );
     assert!(text(Some("coverGet")).contains("use a smaller cover letter file"));
     assert!(text(Some("draft")).contains("ask for a shorter draft"));
 }
@@ -161,7 +202,10 @@ fn reply_frame_words_an_oversized_reply_for_the_requests_op() {
     let text = |r: &str| error_text(&reply_frame(r.as_bytes(), |_| reply.clone()));
     assert!(text(r#"{"op":"get"}"#).contains("delete some answers"));
     let r = text(r#"{"op":"resumeGet"}"#);
-    assert!(r.contains("use a smaller resume file") && !r.contains("answers"), "{r}");
+    assert!(
+        r.contains("use a smaller resume file") && !r.contains("answers"),
+        "{r}"
+    );
     // No op, an op that is not a string, a request that is not an object: neutral wording.
     for odd in ["{}", r#"{"op":7}"#, "[1,2]", r#"{"op":null}"#] {
         assert!(text(odd).starts_with("the reply is "), "{odd}");
@@ -171,7 +215,9 @@ fn reply_frame_words_an_oversized_reply_for_the_requests_op() {
 #[test]
 fn reply_frame_refuses_a_request_that_is_not_json_without_calling_the_handler() {
     let deep = "[".repeat(100_000) + &"]".repeat(100_000);
-    for bad in ["", "not json", "{\"op\":", "7", "null", "\"get\"", "true", &deep] {
+    for bad in [
+        "", "not json", "{\"op\":", "7", "null", "\"get\"", "true", &deep,
+    ] {
         let reply = reply_frame(bad.as_bytes(), |_| panic!("handled"));
         assert_eq!(error_text(&reply), "request is not JSON");
     }
@@ -207,7 +253,10 @@ fn an_oversized_reply_with_multi_byte_content_is_counted_in_bytes_not_characters
     assert!(error_text(&over).contains("saved answers"));
     // Slashes are not escaped: a slash string at the limit passes.
     let b = "/".repeat(MAX_REPLY_BYTES - r#"{"b":""}"#.len());
-    assert_eq!(encode_reply(&map(json!({ "b": b })), Some("get")).len() - 4, MAX_REPLY_BYTES);
+    assert_eq!(
+        encode_reply(&map(json!({ "b": b })), Some("get")).len() - 4,
+        MAX_REPLY_BYTES
+    );
 }
 
 #[test]
@@ -236,8 +285,12 @@ fn the_error_reply_is_always_small_even_for_a_huge_or_hostile_op() {
 #[test]
 fn reply_frame_survives_hostile_requests() {
     let bom = [b"\xEF\xBB\xBF".as_slice(), br#"{"op":"get"}"#].concat();
-    let requests: [&[u8]; 4] =
-        [br#"{"op":"get","op":"resumeGet"}"#, &bom, br#"{"op":"get\u0000"}"#, br#"{"op":["get"]}"#];
+    let requests: [&[u8]; 4] = [
+        br#"{"op":"get","op":"resumeGet"}"#,
+        &bom,
+        br#"{"op":"get\u0000"}"#,
+        br#"{"op":["get"]}"#,
+    ];
     for r in requests {
         let out = reply_frame(r, |_| map(json!({ "blob": "x".repeat(MAX_REPLY_BYTES) })));
         assert_frame_consistent(&out);
@@ -250,7 +303,10 @@ fn encode_reply_is_safe_from_many_threads() {
     std::thread::scope(|s| {
         for i in 0..64 {
             s.spawn(move || {
-                assert_eq!(body(&encode_reply(&map(json!({ "a": i })), Some("get")))["a"], i);
+                assert_eq!(
+                    body(&encode_reply(&map(json!({ "a": i })), Some("get")))["a"],
+                    i
+                );
             });
         }
     });

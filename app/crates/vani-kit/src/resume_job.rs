@@ -27,7 +27,9 @@ use serde_json::{Map, Value};
 
 use crate::bank_validator::strict_int;
 use crate::draft_settings::base64_encode;
-use crate::drafting::{self, DraftRunner, DraftRunnerInvocation, DraftRunnerInvokeOptions, DraftRunnerKeySource};
+use crate::drafting::{
+    self, DraftRunner, DraftRunnerInvocation, DraftRunnerInvokeOptions, DraftRunnerKeySource,
+};
 use crate::job_applied::checked_key;
 use crate::resume_store::ResumeStore;
 use crate::resume_studio_words::prefix;
@@ -41,15 +43,26 @@ impl DraftRunner {
 
     /// Run the keyed job. Never fails: every failure is a reply with a code.
     pub(crate) fn run_resume_job(&self, input: &[u8]) -> Vec<u8> {
-        let reply = self.resume_job_reply(input).unwrap_or_else(|refused| refused);
-        serde_json::to_vec(&reply).unwrap_or_else(|_| br#"{"error":"encoding failed","code":"provider"}"#.to_vec())
+        let reply = self
+            .resume_job_reply(input)
+            .unwrap_or_else(|refused| refused);
+        serde_json::to_vec(&reply)
+            .unwrap_or_else(|_| br#"{"error":"encoding failed","code":"provider"}"#.to_vec())
     }
 
     /// The job's reply, or the refusal that ends it early.
     fn resume_job_reply(&self, input: &[u8]) -> Result<Map<String, Value>, Map<String, Value>> {
         let request: Option<Map<String, Value>> = serde_json::from_slice(input).ok();
-        let Some(key) = request.as_ref().filter(|r| r.len() == 1).and_then(|r| checked_key(r.get("key"))) else {
-            return Err(Self::refusal("bad_request", "a keyed resume job needs a posting key and nothing else", None));
+        let Some(key) = request
+            .as_ref()
+            .filter(|r| r.len() == 1)
+            .and_then(|r| checked_key(r.get("key")))
+        else {
+            return Err(Self::refusal(
+                "bad_request",
+                "a keyed resume job needs a posting key and nothing else",
+                None,
+            ));
         };
 
         // 1. Build and save a version. A refusal (busy, no_model, kb_changed, timeout, ...) is vani's own, passed on.
@@ -63,7 +76,11 @@ impl DraftRunner {
             return Err(built);
         }
         let Some(version) = strict_int(built.get("version")).filter(|v| *v > 0) else {
-            return Err(Self::refusal("bad_reply", "vani built a resume but named no version", None));
+            return Err(Self::refusal(
+                "bad_reply",
+                "vani built a resume but named no version",
+                None,
+            ));
         };
 
         // 2. Use it only if the build says it is usable. `use` checks again; this keeps a version that plainly is not from being asked for.
@@ -78,7 +95,14 @@ impl DraftRunner {
         // 3. Bind it for applying. No model, so no key is read for it.
         let used = self
             .step(
-                &["jobs", "resume", "use", "--json", key, &format!("v{version}")],
+                &[
+                    "jobs",
+                    "resume",
+                    "use",
+                    "--json",
+                    key,
+                    &format!("v{version}"),
+                ],
                 "jobs resume use",
                 Self::RESUME_USE_TIMEOUT,
                 false,
@@ -94,7 +118,8 @@ impl DraftRunner {
             text("pdf_path"),
             text("pdf_sha256").filter(|s| is_hex(s, 64)),
         ) else {
-            let message = format!("vani's reply for v{version} was not understood, so it was not used");
+            let message =
+                format!("vani's reply for v{version} was not understood, so it was not used");
             return Err(Self::refusal("bad_reply", &message, Some(version)));
         };
 
@@ -114,15 +139,24 @@ impl DraftRunner {
         if let Some(source) = built.get("source").and_then(Value::as_str) {
             reply.insert("selection".into(), prefix(source, 40).into());
         }
-        if let Some(reason) = built.get("reason").and_then(Value::as_str).filter(|r| !r.is_empty()) {
+        if let Some(reason) = built
+            .get("reason")
+            .and_then(Value::as_str)
+            .filter(|r| !r.is_empty())
+        {
             reply.insert("reason".into(), prefix(reason, 400).into());
         }
         for field in ["notes", "unverified_dropped"] {
             // A list with anything but text in it is not one this reply passes on.
-            let list: Option<Vec<&str>> =
-                built.get(field).and_then(Value::as_array).and_then(|l| l.iter().map(Value::as_str).collect());
+            let list: Option<Vec<&str>> = built
+                .get(field)
+                .and_then(Value::as_array)
+                .and_then(|l| l.iter().map(Value::as_str).collect());
             if let Some(list) = list.filter(|l| !l.is_empty()) {
-                reply.insert(field.into(), list.iter().take(40).map(|s| prefix(s, 300)).collect());
+                reply.insert(
+                    field.into(),
+                    list.iter().take(40).map(|s| prefix(s, 300)).collect(),
+                );
             }
         }
         Ok(reply)
@@ -138,7 +172,11 @@ impl DraftRunner {
         uses_model: bool,
     ) -> Result<Map<String, Value>, Map<String, Value>> {
         let arguments: Vec<String> = arguments.iter().map(|a| (*a).to_owned()).collect();
-        let options = DraftRunnerInvokeOptions { timeout: Some(timeout), uses_model, ..Default::default() };
+        let options = DraftRunnerInvokeOptions {
+            timeout: Some(timeout),
+            uses_model,
+            ..Default::default()
+        };
         let out = match self.invoke(&arguments, options) {
             DraftRunnerInvocation::Failure(f) => return Err(f.as_json_object()),
             DraftRunnerInvocation::Output(out) => out,
@@ -163,16 +201,34 @@ impl DraftRunner {
     /// soft-passed, the eligibility is current, and there is a PDF. (The store refuses the same for `use`; this is
     /// the early read of the reply the build already gave.)
     pub(crate) fn not_usable(built: &Map<String, Value>) -> Option<(&'static str, String)> {
-        let check =
-            |name: &str| built.get("checks").and_then(|c| c.get(name)).and_then(Value::as_str).unwrap_or("unknown");
+        let check = |name: &str| {
+            built
+                .get("checks")
+                .and_then(|c| c.get(name))
+                .and_then(Value::as_str)
+                .unwrap_or("unknown")
+        };
         let fit = check("fit");
         if fit != "passed" && fit != "soft" {
-            return Some(("fit", format!("its page fit did not pass ({})", prefix(fit, 40))));
+            return Some((
+                "fit",
+                format!("its page fit did not pass ({})", prefix(fit, 40)),
+            ));
         }
         let eligibility = check("eligibility");
         if eligibility != "current" {
-            let code = if eligibility == "stale" { "stale" } else { "unchecked" };
-            return Some((code, format!("its eligibility is {}, not current", prefix(eligibility, 40))));
+            let code = if eligibility == "stale" {
+                "stale"
+            } else {
+                "unchecked"
+            };
+            return Some((
+                code,
+                format!(
+                    "its eligibility is {}, not current",
+                    prefix(eligibility, 40)
+                ),
+            ));
         }
         match built.get("pdf_path").and_then(Value::as_str) {
             None | Some("") => Some(("not_usable", "it has no PDF".into())),
@@ -187,7 +243,12 @@ impl DraftRunner {
         sha256: &str,
         state_dir: Option<&str>,
     ) -> Result<Vec<u8>, ResumeJobRefusal> {
-        let refuse = |code: &str, message: &str| Err(ResumeJobRefusal { code: code.into(), message: message.into() });
+        let refuse = |code: &str, message: &str| {
+            Err(ResumeJobRefusal {
+                code: code.into(),
+                message: message.into(),
+            })
+        };
         // Split as text: `Path::components` drops a "." before it could be refused.
         let parts: Vec<&str> = path.split(std::path::is_separator).collect();
         let ours = match parts.as_slice() {
@@ -201,7 +262,10 @@ impl DraftRunner {
             || path.contains('\0')
             || parts.iter().any(|p| *p == ".." || *p == ".")
         {
-            return refuse("bad_reply", "vani named a PDF outside its resume store, so it was not read");
+            return refuse(
+                "bad_reply",
+                "vani named a PDF outside its resume store, so it was not read",
+            );
         }
         let path = Path::new(path);
         if let Some(state_dir) = state_dir.filter(|d| !d.is_empty()) {
@@ -209,7 +273,10 @@ impl DraftRunner {
             let want = resolved(&Path::new(state_dir).join("resumes"));
             let store = path.parent().and_then(Path::parent);
             if store.map(resolved) != Some(want) {
-                return refuse("bad_reply", "vani named a PDF outside its state folder, so it was not read");
+                return refuse(
+                    "bad_reply",
+                    "vani named a PDF outside its state folder, so it was not read",
+                );
             }
         }
         // `symlink_metadata` does not follow a link: a symlink reads as one, and is refused.
@@ -224,7 +291,10 @@ impl DraftRunner {
         }
         let mut data = Vec::new();
         // One byte past the cap: a file that grew since the size was read is still refused, never read whole.
-        let read = open_no_follow(path).and_then(|f| f.take(ResumeStore::MAX_BYTES as u64 + 1).read_to_end(&mut data));
+        let read = open_no_follow(path).and_then(|f| {
+            f.take(ResumeStore::MAX_BYTES as u64 + 1)
+                .read_to_end(&mut data)
+        });
         if read.is_err() {
             return refuse("not_found", "the version's PDF could not be read");
         }
@@ -232,10 +302,16 @@ impl DraftRunner {
             return refuse("too_large", &too_large);
         }
         if !ResumeStore::is_pdf(&data) {
-            return refuse("damaged", "the version's file is not a PDF, so it was not used");
+            return refuse(
+                "damaged",
+                "the version's file is not a PDF, so it was not used",
+            );
         }
         if ResumeStore::hex(&data) != sha256.to_ascii_lowercase() {
-            return refuse("damaged", "the version's PDF does not match its recorded hash, so it was not used");
+            return refuse(
+                "damaged",
+                "the version's PDF does not match its recorded hash, so it was not used",
+            );
         }
         Ok(data)
     }
