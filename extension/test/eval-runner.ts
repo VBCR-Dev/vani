@@ -829,6 +829,7 @@ export const WIDGET_SHIM_JS = `(() => {
     HYDRATED.add(el);
     const delayMs = typeof desc.delayMs === "number" && desc.delayMs >= 0 ? desc.delayMs : 100;
     const maxWipes = typeof desc.maxWipes === "number" && desc.maxWipes >= 0 ? desc.maxWipes : 1;
+    const remount = desc.remount === true;
     let wipes = 0;
     let scheduled = false;
     const trigger = () => {
@@ -839,7 +840,14 @@ export const WIDGET_SHIM_JS = `(() => {
         scheduled = false;
         if (wipes >= maxWipes || !el.value || el.value.trim() === "") return;
         wipes++;
-        el.value = "";
+        if (remount && el.parentNode) {
+          const clone = el.cloneNode(false);
+          clone.value = "";
+          clone.removeAttribute("value");
+          el.parentNode.replaceChild(clone, el);
+        } else {
+          el.value = "";
+        }
       }, delayMs);
     };
     el.addEventListener("input", trigger);
@@ -1779,13 +1787,17 @@ async function main(): Promise<void> {
       for (const s of frameSessions) {
         const d = await cdp.eval<number>(s, `(() => {
           let m = 0;
+          let revealSum = 0;
           for (const el of document.querySelectorAll("[data-eval-widget]")) {
             try {
               const p = JSON.parse(el.getAttribute("data-eval-widget") || "");
-              if ((p.kind === "dynamic-wipe" || p.kind === "dynamic-reveal") && typeof p.delayMs === "number" && p.delayMs > m) m = p.delayMs;
+              if ((p.kind === "dynamic-wipe" || p.kind === "dynamic-reveal") && typeof p.delayMs === "number") {
+                if (p.delayMs > m) m = p.delayMs;
+                if (p.kind === "dynamic-reveal") revealSum += p.delayMs;
+              }
             } catch {}
           }
-          return m;
+          return Math.min(3500, Math.max(m, revealSum));
         })()`);
         if (d > maxDelay) maxDelay = d;
       }

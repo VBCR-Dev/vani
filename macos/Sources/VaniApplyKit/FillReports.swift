@@ -27,7 +27,7 @@ public enum FillReports {
     static let maxSimilarCalls = 16
     static let similarVias: Set<String> = ["oneshot", "resident", "fallback", "cache", "untimed", "pending"]
 
-    static let triggers: Set<String> = ["fill", "step", "submit", "review", "apply", "suggest", "correction", "undo", "frames", "capture"]
+    static let triggers: Set<String> = ["fill", "step", "submit", "review", "apply", "suggest", "correction", "undo", "frames", "capture", "reconcile"]
     static let exits: Set<String> = ["done", "no_bank", "busy", "threw", "no_fields", "timeout"]
     static let rowReasonsV1: Set<String> = [
         "no_match", "no_option", "untouchable", "manual", "detached", "not_run", "no_resume", "resume_unavailable", "refused",
@@ -35,7 +35,7 @@ public enum FillReports {
         "empty_required", "invalid", "unattached_file", "manual_action", "challenge_gate",
         "rejected_value", "review_flag", "review_unused", "apply_failed", "corrected", "undone", "learned", "frame_no_answer",
     ]
-    static let rowReasons: Set<String> = rowReasonsV1.union(["filled", "has_value"])
+    static let rowReasons: Set<String> = rowReasonsV1.union(["filled", "has_value", "wiped_recovered", "wiped_lost", "late_filled"])
     static let roundStops: Set<String> = ["max_rounds", "budget", "quiet", "nothing_new"]
     static let details: Set<String> = [
         "kept_not", "type_to_search", "not_run", "none_chosen", "no_pdf", "no_text", "page_refused",

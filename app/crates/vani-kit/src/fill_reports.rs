@@ -51,6 +51,7 @@ pub(crate) const TRIGGERS: &[&str] = &[
     "undo",
     "frames",
     "capture",
+    "reconcile",
 ];
 pub(crate) const EXITS: &[&str] = &["done", "no_bank", "busy", "threw", "no_fields", "timeout"];
 pub(crate) const ROW_REASONS_V1: &[&str] = &[
@@ -82,7 +83,13 @@ pub(crate) const ROW_REASONS_V1: &[&str] = &[
     "frame_no_answer",
 ];
 /// What a v2 row may give besides ROW_REASONS_V1.
-pub(crate) const ROW_REASONS_V2_ONLY: &[&str] = &["filled", "has_value"];
+pub(crate) const ROW_REASONS_V2_ONLY: &[&str] = &[
+    "filled",
+    "has_value",
+    "wiped_recovered",
+    "wiped_lost",
+    "late_filled",
+];
 pub(crate) const ROUND_STOPS: &[&str] = &["max_rounds", "budget", "quiet", "nothing_new"];
 pub(crate) const DETAILS: &[&str] = &[
     "kept_not",

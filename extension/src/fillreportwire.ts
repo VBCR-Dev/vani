@@ -54,7 +54,7 @@ export interface SimilarCall {
   warm?: boolean;
 }
 
-export const TRIGGERS = ["fill", "step", "submit", "review", "apply", "suggest", "correction", "undo", "frames", "capture"] as const;
+export const TRIGGERS = ["fill", "step", "submit", "review", "apply", "suggest", "correction", "undo", "frames", "capture", "reconcile"] as const;
 export const EXITS = ["done", "no_bank", "busy", "threw", "no_fields", "timeout"] as const;
 export const ROW_REASONS_V1 = [
   // Fill's own reasons (fill.ts FillOutcome.reason, has_value excepted in v1)
@@ -76,7 +76,7 @@ export const ROW_REASONS_V1 = [
   // a frame that did not answer the Fill fan-out
   "frame_no_answer",
 ] as const;
-export const ROW_REASONS = [...ROW_REASONS_V1, "filled", "has_value"] as const;
+export const ROW_REASONS = [...ROW_REASONS_V1, "filled", "has_value", "wiped_recovered", "wiped_lost", "late_filled"] as const;
 export const ROUND_STOPS = ["max_rounds", "budget", "quiet", "nothing_new"] as const;
 export const DETAILS = [
   "kept_not", "type_to_search", "not_run", "none_chosen", "no_pdf", "no_text", "page_refused",

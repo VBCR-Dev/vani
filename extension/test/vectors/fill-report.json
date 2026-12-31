@@ -7134,6 +7134,193 @@
         ]
       },
       "out": null
+    },
+    {
+      "name": "v2 reconcile report with attemptId, wiped_recovered, wiped_lost, and late_filled",
+      "in": {
+        "v": 2,
+        "trigger": "reconcile",
+        "exit": "done",
+        "portal": "ashby",
+        "scan": {
+          "fields": 10,
+          "capped": false,
+          "nodesCapped": false,
+          "unread": 0
+        },
+        "filled": 2,
+        "rowsDropped": 0,
+        "attemptId": "att_rec-42",
+        "rows": [
+          {
+            "reason": "wiped_recovered",
+            "kind": "tel",
+            "widget": "native",
+            "cls": "standard",
+            "label": "  Phone\t+1 (555) 123-4567 ",
+            "name": "phone",
+            "automationId": "",
+            "autocomplete": "tel",
+            "required": false,
+            "options": 0,
+            "via": "autocomplete",
+            "band": "high"
+          },
+          {
+            "reason": "wiped_lost",
+            "kind": "text",
+            "widget": "native",
+            "cls": "standard",
+            "label": "City",
+            "name": "city",
+            "automationId": "",
+            "autocomplete": "address-level2",
+            "required": false,
+            "options": 0,
+            "via": "label",
+            "band": "high"
+          },
+          {
+            "reason": "late_filled",
+            "kind": "url",
+            "widget": "native",
+            "cls": "standard",
+            "label": "Website",
+            "name": "website",
+            "automationId": "",
+            "autocomplete": "",
+            "required": false,
+            "options": 0,
+            "via": "label",
+            "band": "high",
+            "ms": 25
+          }
+        ]
+      },
+      "out": {
+        "v": 2,
+        "trigger": "reconcile",
+        "exit": "done",
+        "portal": "ashby",
+        "scan": {
+          "fields": 10,
+          "capped": false,
+          "nodesCapped": false,
+          "unread": 0
+        },
+        "filled": 2,
+        "rowsDropped": 0,
+        "attemptId": "att_rec-42",
+        "rows": [
+          {
+            "reason": "wiped_recovered",
+            "kind": "tel",
+            "widget": "native",
+            "cls": "standard",
+            "label": "Phone [number]",
+            "name": "phone",
+            "automationId": "",
+            "autocomplete": "tel",
+            "required": false,
+            "options": 0,
+            "via": "autocomplete",
+            "band": "high"
+          },
+          {
+            "reason": "wiped_lost",
+            "kind": "text",
+            "widget": "native",
+            "cls": "standard",
+            "label": "City",
+            "name": "city",
+            "automationId": "",
+            "autocomplete": "address-level2",
+            "required": false,
+            "options": 0,
+            "via": "label",
+            "band": "high"
+          },
+          {
+            "reason": "late_filled",
+            "kind": "url",
+            "widget": "native",
+            "cls": "standard",
+            "label": "Website",
+            "name": "website",
+            "automationId": "",
+            "autocomplete": "",
+            "required": false,
+            "options": 0,
+            "via": "label",
+            "band": "high",
+            "ms": 25
+          }
+        ]
+      }
+    },
+    {
+      "name": "v1 with v2-only wiped_recovered reason refused",
+      "in": {
+        "v": 1,
+        "trigger": "reconcile",
+        "exit": "done",
+        "portal": "ashby",
+        "scan": {
+          "fields": 1,
+          "capped": false,
+          "nodesCapped": false,
+          "unread": 0
+        },
+        "filled": 1,
+        "rowsDropped": 0,
+        "rows": [
+          {
+            "reason": "wiped_recovered",
+            "kind": "text",
+            "widget": "native",
+            "cls": "standard",
+            "label": "City",
+            "name": "city",
+            "automationId": "",
+            "autocomplete": "",
+            "required": false,
+            "options": 0
+          }
+        ]
+      },
+      "out": null
+    },
+    {
+      "name": "v2 reconcile self_id row with non-empty label refused",
+      "in": {
+        "v": 2,
+        "trigger": "reconcile",
+        "exit": "done",
+        "portal": "ashby",
+        "scan": {
+          "fields": 1,
+          "capped": false,
+          "nodesCapped": false,
+          "unread": 0
+        },
+        "filled": 0,
+        "rowsDropped": 0,
+        "rows": [
+          {
+            "reason": "wiped_lost",
+            "kind": "select",
+            "widget": "native",
+            "cls": "self_id",
+            "label": "Gender",
+            "name": "",
+            "automationId": "",
+            "autocomplete": "",
+            "required": false,
+            "options": 3
+          }
+        ]
+      },
+      "out": null
     }
   ],
   "meta": [

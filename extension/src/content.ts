@@ -17,8 +17,8 @@ import { DRAFT_VALUE_ATTR, clearDraftUserEdit, evaluateCoverGate, evaluateWrites
 import { FIELD_DESC_ID, type ChooseBudget, type FillOutcome, beginFill, clearMarks, createEmptyListCollector, fillAll, fillRef, insertDraft, filledElements, newFillDeadline, newPromptBudget, onFillTeardown, peekLazyOptions, realClick, recentGuardedWrites, stripFieldDescToken, undoCount, undoFill, unmarkField } from "./fill";
 import { type EntryOps, type Swept, entriesCount, entriesLine, runEntries, sweepEmptyEntries, undoEntries } from "./entries";
 import { MAX_CONTACT_ASKS, NOT_RUN_NOTE, createFillContacts, jarvisKeyOf, loadReviewContacts, readGet } from "./contacts";
-import { bankAnswerValues, buildFillReport, createFillTelemetry, errorOf, initialIfFresh, learnableSubmit, mergeContactTexts, personalValues, rowOf, rowsFromAudit } from "./fillreport";
-import type { Exit, FillReport, FillReportRow, SubmitGateCode, SubmitReport, Trigger } from "./fillreportwire";
+import { type RowExtra, bankAnswerValues, buildFillReport, createFillTelemetry, errorOf, initialIfFresh, learnableSubmit, mergeContactTexts, personalValues, reconcileFillReport, rowOf, rowsFromAudit } from "./fillreport";
+import { MAX_ROWS, type Exit, type FillReport, type FillReportRow, type RowReason, type SubmitGateCode, type SubmitReport, type Trigger } from "./fillreportwire";
 import { type Coverage, type PageQuestion, bucketOf, coverageLine, coverageOf, noteLines } from "./coverage";
 import { type FlushResult, MIN_FORM_FIELDS, type Tracker, createTracker, flushNotice } from "./tracker";
 import {
@@ -39,8 +39,7 @@ import {
 import type { AttachResumeReply, CaptureReply, DraftResponse, FillReply, ScanReply, PageToBackground, ToContent } from "./messages";
 import { DEFAULT_STEP_WAIT_MS, flowHaltMessage, type MultiStepFlowRecord } from "./multistep";
 import { createStepDomHintWatcher, evaluatePageStep, hasDeterministicAdvanceControl, scanAdvanceControls } from "./stepgate";
-import { FILL_BUSY, contentListener, fillClaimHeld, fillInvokedByHolder } from "./frames";
-import { type DiagnosticCapturePayload, MAX_DIAG_INVENTORY_ROWS, buildFieldInventory, prestripDocument } from "./diagcapture";
+import { FILL_BUSY, contentListener, currentFillId, fillClaimHeld, fillInvokedByHolder } from "./frames";
 import { FILLING, NO_FIELDS_TEXT, type OwnFill, createFillPhase, createPanelFill, ownOf, replyOf, stillFilling, totalsOf, totalsText } from "./fillpanel";
 import { unreadSite } from "./jobsites";
 import { getLinkedInDetailReader, isLinkedInJobPage } from "./linkedin-host";
@@ -446,12 +445,12 @@ function personalNow(): string[] {
 let lastFillReport: { href: string; report: FillReport } | null = null;
 
 /** Builds and sends one report. A host the owner turned off sends nothing; a builder that throws or a report that does not validate sends nothing. */
-function sendReport(make: () => FillReport | null): void {
+function sendReport(make: () => FillReport | null, opts: { cache?: boolean } = {}): void {
   try {
     if (lastBank && disabledHere(lastBank)) return;
     const report = make();
     if (!report) return;
-    lastFillReport = { href: location.href, report };
+    if (opts.cache !== false) lastFillReport = { href: location.href, report };
     void send({ type: "fillReport", report }).catch(() => undefined);
   } catch { /* a report never changes what the owner did */ }
 }
@@ -582,6 +581,7 @@ async function readTypeCity(): Promise<boolean> {
 
 async function performFill(overwrite = false, typeahead = false): Promise<FillReply> {
   stopPostFillGuard();
+  const fillAttemptId = currentFillId();
   const tel = createFillTelemetry(() => performance.now());
   // The one deadline of this Fill (fill.ts FILL_SOFT_MS): the entries phase, the prompts, the rounds and the sweep all draw from it.
   const deadline = newFillDeadline();
@@ -658,7 +658,7 @@ async function performFill(overwrite = false, typeahead = false): Promise<FillRe
     const fillContacts = createFillContacts(
       key => askWithin(deadline.hard, budgetMs => send({ type: "contacts", op: "get", key, ...budgetField(budgetMs) })),
       (label, kind) => askWithin(deadline.hard, budgetMs => send({ type: "contacts", op: "choose", label, kind, ...budgetField(budgetMs) })),
-      { onValue: text => tel.contactText(text) },
+      { onValue: text => { tel.contactText(text); lastContactTexts = mergeContactTexts(lastContactTexts, [text]); } },
     );
     const keys = [...new Set(first.refs.map(r => jarvisKeyOf(r.info)).filter(k => k !== ""))].slice(0, MAX_CONTACT_PREFETCH);
     const prefetch = fillContacts.prefetch(keys);
@@ -794,11 +794,43 @@ async function performFill(overwrite = false, typeahead = false): Promise<FillRe
       trigger: "fill", exit: "done", portal: portalId(), scan: statsOf(first),
       meaning: { state: meaning.state, omitted: meaning.omitted }, personal: personalValues({ bank: bk, contacts: lastContactTexts }),
       frameTopology: { frames: 1, crossOrigin: 0, shadowRoots },
+      ...(fillAttemptId ? { attemptId: fillAttemptId } : {}),
     }));
     syncUndo();
     if (reply.exit === "done") {
       const guarded = recentGuardedWrites();
       const guardRoots = roots.length ? roots : [document];
+      const guardHref = location.href;
+      const MAX_RECONCILE_BUFFER = MAX_ROWS * 2;
+      const reconcileRows: FillReportRow[] = [];
+      let reconcileFilled = 0;
+      let reconcileEmitted = false;
+      const recordReconcile = (ref: FieldRef, reason: RowReason, extra: RowExtra = {}): void => {
+        syncContactOrigin();
+        lastContactTexts = mergeContactTexts(lastContactTexts, tel.contactTexts());
+        const row = rowOf(ref, reason, extra, personalValues({ bank: bk, contacts: lastContactTexts }));
+        if (reconcileRows.length < MAX_RECONCILE_BUFFER) reconcileRows.push(row);
+        if (reason === "late_filled" || reason === "wiped_recovered") reconcileFilled++;
+        if (lastFillReport && lastFillReport.href === guardHref) {
+          const updated = reconcileFillReport(lastFillReport.report, [row]);
+          if (updated) lastFillReport = { href: guardHref, report: updated };
+        }
+      };
+      const emitReconcile = (): void => {
+        if (reconcileEmitted || reconcileRows.length === 0) return;
+        reconcileEmitted = true;
+        const rows = [...reconcileRows];
+        const filledCount = reconcileFilled;
+        sendReport(() => buildFillReport({
+          trigger: "reconcile",
+          exit: "done",
+          portal: portalId(),
+          scan: lastStats,
+          filled: filledCount,
+          rows,
+          ...(fillAttemptId ? { attemptId: fillAttemptId } : {}),
+        }), { cache: false });
+      };
       activeGuard = createPostFillGuard({
         entries: guarded,
         roots: guardRoots,
@@ -817,15 +849,36 @@ async function performFill(overwrite = false, typeahead = false): Promise<FillRe
           syncUndo();
           return o.filled;
         },
-        onLost: entry => { unmarkField(entry.ref); },
+        onRecovered: entry => {
+          const meta = entry.match ? { via: entry.match.via, score: entry.match.score } : {};
+          recordReconcile(entry.ref, "wiped_recovered", meta);
+        },
+        onLost: entry => {
+          unmarkField(entry.ref);
+          const meta = entry.match ? { via: entry.match.via, score: entry.match.score } : {};
+          recordReconcile(entry.ref, "wiped_lost", meta);
+        },
         scan: () => {
           const s = scanForm(document);
           roots = s.roots;
+          lastStats = statsOf(s);
           return s;
         },
         fillFollowUp: async freshRefs => {
           const beforeCount = undoCount();
           const followDeadline = newFillDeadline();
+          const followSettled = matchAll(freshRefs, bk, location.hostname, undefined, page);
+          const followMeaning = emptyReport();
+          const followKeys = [...new Set(freshRefs.map(r => jarvisKeyOf(r.info)).filter(k => k !== ""))].slice(0, MAX_CONTACT_PREFETCH);
+          const followPrefetch = followKeys.length > 0 ? fillContacts.prefetch(followKeys) : Promise.resolve();
+          await settleBySimilarity(
+            freshRefs,
+            followSettled,
+            similar,
+            { overwrite: false, bank: bk, host: location.hostname, pageKey: page },
+            followMeaning,
+          ).catch(() => followMeaning);
+          await followPrefetch;
           const followOutcomes = await fillAll(freshRefs, bk, location.hostname, {
             overwrite: false,
             typeahead,
@@ -834,7 +887,25 @@ async function performFill(overwrite = false, typeahead = false): Promise<FillRe
             cover: () => coverForThisJob(followDeadline.hard),
             pageKey: page,
             pickOption,
+            matches: followSettled,
+            contacts: {
+              get: fillContacts.get,
+              choose: fillContacts.choose,
+            },
+            chooseBudget,
             until: followDeadline.soft,
+            onWritten: tel.onWritten,
+            onField: (ref, outcome, ms) => {
+              const reason: RowReason = outcome.filled ? "late_filled" : (outcome.reason ?? "no_match");
+              recordReconcile(ref, reason, {
+                ms,
+                ...(outcome.via ? { via: outcome.via } : {}),
+                ...(outcome.score !== undefined ? { score: outcome.score } : {}),
+                ...(outcome.detail ? { detail: outcome.detail } : {}),
+                ...(outcome.code ? { code: outcome.code } : {}),
+                ...(outcome.options !== undefined ? { options: outcome.options } : {}),
+              });
+            },
           });
           const addedKeys = followOutcomes.filter(o => o.filled && o.key).map(o => o.key!);
           if (addedKeys.length) void send({ type: "filled", keys: addedKeys }).catch(() => undefined);
@@ -843,6 +914,7 @@ async function performFill(overwrite = false, typeahead = false): Promise<FillRe
           const added = allRecent.slice(Math.min(beforeCount, allRecent.length));
           return { outcomes: followOutcomes, added };
         },
+        onStop: emitReconcile,
       });
     }
     return reply;

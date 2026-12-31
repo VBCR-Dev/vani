@@ -40,20 +40,25 @@
         <label for="dyn_phone">Phone</label>
         <input id="dyn_phone" name="phone" type="tel" autocomplete="tel" value="" data-eval-widget='{"kind":"dynamic-wipe","delayMs":100,"maxWipes":1}'>
       </div>
-      <!-- Post-pass wipe: cleared 1800 ms after fill without a user event. -->
+      <!-- Post-pass DOM remount: input replaced with a fresh blank node 1400 ms after fill without a user event. -->
       <div class="field">
         <label for="dyn_city">City</label>
-        <input id="dyn_city" name="city" type="text" autocomplete="address-level2" value="" data-eval-widget='{"kind":"dynamic-wipe","delayMs":1800,"maxWipes":1}'>
+        <input id="dyn_city" name="city" type="text" autocomplete="address-level2" value="" data-eval-widget='{"kind":"dynamic-wipe","delayMs":1400,"maxWipes":1,"remount":true}'>
       </div>
-      <!-- In-pass attribute reveal: hidden attribute removed 100 ms after email is filled. -->
+      <!-- Wave 1 attribute reveal: hidden attribute removed 100 ms after email is filled. -->
       <div class="field" id="dyn_linkedin_wrap" hidden data-eval-widget='{"kind":"dynamic-reveal","triggerId":"dyn_email","delayMs":100,"removeHidden":true}'>
         <label for="dyn_linkedin">LinkedIn Profile</label>
         <input id="dyn_linkedin" name="linkedin" type="url" value="">
       </div>
-      <!-- Post-pass attribute reveal: style display:none + disabled cleared 1800 ms after first name is filled. -->
-      <div class="field" id="dyn_website_wrap" style="display:none" data-eval-widget='{"kind":"dynamic-reveal","triggerId":"dyn_first_name","delayMs":1800,"clearDisplay":true,"enableTarget":true}'>
+      <!-- Wave 2 attribute reveal: style display:none + disabled cleared 1000 ms after first name is filled. -->
+      <div class="field" id="dyn_website_wrap" style="display:none" data-eval-widget='{"kind":"dynamic-reveal","triggerId":"dyn_first_name","delayMs":1000,"clearDisplay":true,"enableTarget":true}'>
         <label for="dyn_website">Website</label>
         <input id="dyn_website" name="website" type="url" disabled value="">
+      </div>
+      <!-- Wave 3 chained attribute reveal: hidden attribute removed 400 ms after Wave 2 fills website. -->
+      <div class="field" id="dyn_github_wrap" hidden data-eval-widget='{"kind":"dynamic-reveal","triggerId":"dyn_website","delayMs":400,"removeHidden":true}'>
+        <label for="dyn_github">GitHub</label>
+        <input id="dyn_github" name="github" type="url" value="">
       </div>
       <div class="field">
         <label id="dyn-country-label" for="dyn-country">Country</label>
