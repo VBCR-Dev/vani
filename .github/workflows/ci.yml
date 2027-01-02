@@ -1,0 +1,766 @@
+# The one CI pipeline, for pull requests, main and the schedules. docs/CI.md says why it has this shape; in short:
+# waiting for a runner costs hours and the work costs minutes, so what it saves is waits.
+#
+# - Each Linux lane starts at once and decides for itself what the change needs (scripts/ci-plan.mjs). Nothing waits
+#   for a job that only plans, or for one that only adds up results.
+# - Branch protection requires the jobs themselves: linux-go, linux-extension, linux-app, macos and windows. GitHub
+#   counts a job skipped by `if:` as passed, so macos and windows are skipped only when the plan says the change cannot
+#   reach them. When a lane did not pass they fail, on a Linux runner: a skip would stay on the commit as a pass, and
+#   let it merge in the moment between the lane's re-run and theirs.
+# - No job here may use always(): in a superseded run such a job still waits for a runner, and the newer push waits
+#   behind it (282 minutes, once).
+# - A step is left out only on an exact 'false' from the plan, so a missing or misspelt answer runs it.
+# - A long step has its own time limit, shorter than the job's: GitHub calls a job that ran out of time cancelled, and
+#   then no log is kept and no issue is opened for main.
+# - Off a pull request nothing is left out. On main each job has its own queue of one: while one runs, only the newest
+#   waiting commit is kept, so a burst of merges is tested as one.
+#
+# No model is called, and there is no secret beyond the built-in token.
+name: ci
+
+on:
+  # Only pull requests into main. A check belongs to a commit, not to a pull request: run against another base, it
+  # could pass on a small difference and then let the same commit into main.
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  schedule:
+    - cron: "23 7 * * *" # daily: the Go lane alone, which catches tests that depend on the date
+    - cron: "41 6 * * 1" # Mondays: everything, which catches a changed runner image
+  workflow_dispatch: # everything, on any branch: a full Mac and Windows run before a merge, when you want one
+
+permissions:
+  contents: read
+
+# A new push to a pull request replaces its run; so does closing it (.github/workflows/cancel-closed-pr-runs.yml,
+# which joins this group by name).
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  RUST_VERSION: "1.100.1"
+  VANI_NO_KEYCHAIN: "1"
+  GOTOOLCHAIN: local
+
+jobs:
+  # gofmt, vet, the Go suite, the race detector, and the self-tests of these scripts. Off a pull request it is also
+  # the fresh-install check: an empty module cache and nothing but the clone.
+  linux-go:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    concurrency:
+      group: ci-linux-go-${{ github.event_name == 'pull_request' && github.run_id || github.ref }}-${{ github.event.schedule || 'full' }}
+    outputs:
+      macos: ${{ steps.plan.outputs.macos }}
+      windows: ${{ steps.plan.outputs.windows }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2 # a pull request's merge commit and its base
+
+      - name: Self-tests of the CI scripts
+        run: node --test scripts/ci-plan.test.mjs scripts/crash-report.test.mjs scripts/release-guard.test.mjs
+
+      - name: Plan
+        id: plan
+        run: node scripts/ci-plan.mjs --event "$GITHUB_EVENT_NAME" --github-output "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.plan.outputs.linux_go != 'false'
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Check gofmt across root, decide, and rkb
+        if: steps.plan.outputs.linux_go != 'false'
+        run: |
+          mapfile -t go_files < <(git ls-files -- '*.go' ':!.deps/**')
+          if [ "${#go_files[@]}" -eq 0 ]; then
+            echo "No tracked Go files found" >&2
+            exit 1
+          fi
+          unformatted=$(gofmt -l "${go_files[@]}")
+          if [ -n "$unformatted" ]; then
+            echo "Unformatted Go files detected (run gofmt -w):" >&2
+            echo "$unformatted" >&2
+            exit 1
+          fi
+          echo "All ${#go_files[@]} tracked Go files are gofmt-clean."
+
+      - name: Check aggregator host tables are in sync
+        if: steps.plan.outputs.linux_go != 'false'
+        run: node scripts/sync-aggregator-hosts.mjs --check
+
+      # Compiled code only, never test results: every test below runs with -count=1. main writes the entry, once a week
+      # and per set of pins, and pull requests read it. A changed pin has no entry, so its bootstrap starts empty.
+      - name: Name the week's Go cache
+        id: week
+        if: steps.plan.outputs.linux_go != 'false'
+        run: echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore compiled Go code (pull requests; on main only ask whether it is there)
+        id: gocache
+        if: steps.plan.outputs.linux_go != 'false'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum', 'decide/go.*', 'rkb/go.*', 'scripts/deps.lock', 'scripts/bootstrap.sh') }}-${{ steps.week.outputs.week }}
+          restore-keys: |
+            go-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum', 'decide/go.*', 'rkb/go.*', 'scripts/deps.lock', 'scripts/bootstrap.sh') }}-
+          lookup-only: ${{ github.event_name != 'pull_request' }}
+
+      - name: Bootstrap from the clone
+        if: steps.plan.outputs.linux_go != 'false'
+        run: |
+          export VANI_CONFIG="$RUNNER_TEMP/vani/config.json" VANI_STATE_DIR="$RUNNER_TEMP/vani/state"
+          scripts/bootstrap.sh
+
+      # For macOS too: it type-checks the files only a Mac builds (without cgo), here and now instead of on a Mac later.
+      # scripts/test.sh does the same for Windows.
+      - name: Vet (root module, decide, rkb; for Linux and for macOS)
+        if: steps.plan.outputs.linux_go != 'false'
+        run: |
+          go vet ./...
+          GOWORK=off go -C decide vet ./...
+          GOWORK=off go -C rkb vet ./...
+          export GOOS=darwin GOARCH=arm64
+          go vet ./...
+          GOWORK=off go -C decide vet ./...
+          GOWORK=off go -C rkb vet ./...
+
+      - name: Known vulnerabilities in the Go modules
+        if: steps.plan.outputs.audit_go != 'false'
+        run: scripts/ci-govulncheck.sh
+
+      - name: Go gate (root module, decide, rkb)
+        timeout-minutes: 25
+        if: steps.plan.outputs.linux_go != 'false'
+        env:
+          VANI_DEDUP_EVAL_SUMMARY: ${{ runner.temp }}/eval-reports/dedup-replay-summary.md
+          VANI_DEDUP_EVAL_JSON: ${{ runner.temp }}/eval-reports/dedup-replay-scorecard.json
+          VANI_SEMANTIC_DEDUP_EVAL_SUMMARY: ${{ runner.temp }}/eval-reports/dedup-semantic-summary.md
+          VANI_SEMANTIC_DEDUP_EVAL_JSON: ${{ runner.temp }}/eval-reports/dedup-semantic-scorecard.json
+          VANI_OFFLINE_EVAL_SUMMARY: ${{ runner.temp }}/eval-reports/offline-harness-summary.md
+          VANI_OFFLINE_EVAL_JSON: ${{ runner.temp }}/eval-reports/offline-harness-scorecard.json
+          VANI_RELEVANCE_EVAL_SUMMARY: ${{ runner.temp }}/eval-reports/digest-relevance-summary.md
+          VANI_RELEVANCE_EVAL_JSON: ${{ runner.temp }}/eval-reports/digest-relevance-scorecard.json
+          VANI_DROPRECALL_EVAL_SUMMARY: ${{ runner.temp }}/eval-reports/drop-recall-summary.md
+          VANI_DROPRECALL_EVAL_JSON: ${{ runner.temp }}/eval-reports/drop-recall-scorecard.json
+        run: scripts/test.sh --suite go --fresh
+
+      - name: Checks that may skip must run here
+        if: steps.plan.outputs.linux_go != 'false'
+        run: |
+          # These skip, saying so, when a dependency is absent; a skip reads as "ok" in the gate. Here every
+          # dependency is present (sqlite3 on the runner, DevCouncil in .deps), so a skip is a failure.
+          set -o pipefail
+          out=$( { go test -count=1 -v -run 'TestBackupIncludesUncheckpointedWAL' ./internal/kbsync/ &&
+                   GOWORK=off go -C decide test -count=1 -v -run 'TestClientMatchesDevCouncilCopy' ./lappi/; } 2>&1 )
+          echo "$out"
+          if echo "$out" | grep -q -- '--- SKIP'; then
+            echo "a check that must run here was skipped" >&2
+            exit 1
+          fi
+
+      # A pull request runs the packages that start goroutines (cmd/vani, decide and rkb always) and fewer fuzz
+      # sequences; main runs every package in full.
+      - name: Race detector
+        timeout-minutes: 45
+        if: steps.plan.outputs.linux_go != 'false'
+        env:
+          VANI_FUZZ_SEQUENCES: ${{ github.event_name == 'pull_request' && '60' || '' }}
+          VANI_TEST_GO_PKGS: >-
+            ${{ github.event_name == 'pull_request' && './internal/daemon ./internal/pipeline
+            ./internal/localserver ./internal/kbsync ./internal/filelock ./internal/decide/... ./internal/mcpstdio' || './...' }}
+        run: scripts/test.sh --suite go --fresh --race
+
+      - name: Show the failing tests
+        if: failure()
+        run: |
+          # Every failing test with its messages, from every go log of both runs (cmd/vani's shards are verbose, so a
+          # plain tail hides them), then each log's last lines.
+          # go test -v prints a test's messages above its --- FAIL line, so show both sides.
+          grep -h -B 25 -A 5 -E '^\s*--- FAIL|^panic:|WARNING: DATA RACE' tmp/test-runs/[0-9]*/go*.log || true
+          tail -n 20 tmp/test-runs/[0-9]*/go*.log || true
+
+      - name: Publish Go evaluation summary
+        if: ${{ !cancelled() && steps.plan.outputs.linux_go != 'false' }}
+        run: |
+          for f in \
+            "$RUNNER_TEMP/eval-reports/offline-harness-summary.md" \
+            "$RUNNER_TEMP/eval-reports/digest-relevance-summary.md" \
+            "$RUNNER_TEMP/eval-reports/drop-recall-summary.md" \
+            "$RUNNER_TEMP/eval-reports/dedup-replay-summary.md" \
+            "$RUNNER_TEMP/eval-reports/dedup-semantic-summary.md"; do
+            if [ -f "$f" ]; then
+              cat "$f" >> "$GITHUB_STEP_SUMMARY"
+              printf '\n' >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
+
+      - name: Upload Go evaluation scorecards
+        if: ${{ !cancelled() && steps.plan.outputs.linux_go != 'false' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: go-eval-scorecards
+          path: ${{ runner.temp }}/eval-reports/*.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Save compiled Go code
+        if: github.ref == 'refs/heads/main' && steps.gocache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: ${{ steps.gocache.outputs.cache-primary-key }}
+
+  # The browser extension without signing, native messaging or any live site: typecheck, Bun unit and guardrail tests,
+  # notices, and one headless Chromium run of the unpacked extension that checks the live functions and scores autofill
+  # accuracy and PII isolation over the 10 target portals.
+  linux-extension:
+    if: github.event.schedule != '23 7 * * *'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    concurrency:
+      group: ci-linux-extension-${{ github.event_name == 'pull_request' && github.run_id || github.ref }}-${{ github.event.schedule || 'full' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
+      - name: Plan
+        id: plan
+        run: node scripts/ci-plan.mjs --event "$GITHUB_EVENT_NAME" --github-output "$GITHUB_OUTPUT"
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        if: steps.plan.outputs.linux_extension != 'false'
+        with:
+          bun-version-file: .bun-version
+
+      - name: Require the pinned Bun
+        if: steps.plan.outputs.linux_extension != 'false'
+        run: test "$(bun --version)" = "$(cat .bun-version)"
+
+      - name: Known vulnerabilities in the extension's dependencies
+        if: steps.plan.outputs.audit_bun != 'false'
+        working-directory: extension
+        run: bun audit
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.plan.outputs.linux_extension != 'false'
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Restore compiled Go code
+        if: steps.plan.outputs.linux_extension != 'false'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum', 'decide/go.*', 'rkb/go.*', 'scripts/deps.lock', 'scripts/bootstrap.sh') }}-
+          restore-keys: |
+            go-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum', 'decide/go.*', 'rkb/go.*', 'scripts/deps.lock', 'scripts/bootstrap.sh') }}-
+
+      - name: Locate or install Chromium
+        id: chrome
+        if: steps.plan.outputs.linux_extension != 'false'
+        run: |
+          CHROME_BIN=""
+          for candidate in /usr/bin/google-chrome /usr/bin/google-chrome-stable /usr/bin/chromium /usr/bin/chromium-browser; do
+            if [ -x "$candidate" ]; then
+              CHROME_BIN="$candidate"
+              break
+            fi
+          done
+          if [ -z "$CHROME_BIN" ]; then
+            sudo apt-get update
+            sudo apt-get install -y chromium-browser || sudo apt-get install -y chromium
+            CHROME_BIN="$(command -v chromium-browser || command -v chromium)"
+          fi
+          if [ -z "$CHROME_BIN" ] || [ ! -x "$CHROME_BIN" ]; then
+            echo "No Chromium/Chrome binary available" >&2
+            exit 1
+          fi
+          "$CHROME_BIN" --version
+          echo "path=$CHROME_BIN" >> "$GITHUB_OUTPUT"
+
+      - name: Check aggregator host tables are in sync
+        if: steps.plan.outputs.linux_extension != 'false'
+        run: node scripts/sync-aggregator-hosts.mjs --check
+
+      - name: Extension typecheck
+        if: steps.plan.outputs.linux_extension != 'false'
+        run: sh extension/scripts/typecheck.sh
+
+      - name: Extension Bun unit and 10-portal fixture guardrail tests
+        timeout-minutes: 8
+        if: steps.plan.outputs.linux_extension != 'false'
+        working-directory: extension
+        run: bun test --parallel
+
+      - name: Notice files ship in all extension builds
+        if: steps.plan.outputs.linux_extension != 'false'
+        run: |
+          bun run extension/build.ts
+          bun run extension/build.ts --store
+          bash scripts/compliance.sh verify-extension
+
+      - name: Bootstrap Go workspace siblings
+        if: steps.plan.outputs.linux_extension != 'false'
+        run: scripts/bootstrap.sh --no-init --no-build
+
+      - name: Unified 10-portal unpacked-extension CDP functional checks and 3-stage accuracy gate
+        timeout-minutes: 15
+        if: steps.plan.outputs.linux_extension != 'false'
+        run: |
+          set -o pipefail
+          go run ./cmd/autofill-eval \
+            --run-browser \
+            --with-live \
+            --with-scenarios \
+            --chrome "${{ steps.chrome.outputs.path }}" \
+            --fixtures extension/test/fixtures \
+            --mode replay \
+            --baseline extension/test/fixtures/eval-baseline-scorecard.json \
+            --max-recall-drop 0 \
+            --payloads /tmp/autofill-eval-payloads \
+            --out /tmp/autofill-eval-scorecard.json \
+            --summary-md /tmp/autofill-eval-summary.md 2>&1 | tee /tmp/vani-live.log
+
+      - name: Publish stage-attribution scorecard summary
+        if: ${{ !cancelled() && steps.plan.outputs.linux_extension != 'false' }}
+        run: |
+          if [ -f /tmp/autofill-eval-summary.md ]; then
+            cat /tmp/autofill-eval-summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload live failure log
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: extension-live-browser-log
+          path: /tmp/vani-live.log
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload autofill evaluation scorecard artifact
+        if: ${{ !cancelled() && steps.plan.outputs.linux_extension != 'false' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: autofill-eval-scorecard
+          path: /tmp/autofill-eval-scorecard.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # The Rust desktop app (app/): rustfmt and clippy when app/ changed, its tests against a real vani on invented demo
+  # data, and the program vani hosts through gusset.
+  linux-app:
+    if: github.event.schedule != '23 7 * * *'
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    concurrency:
+      group: ci-linux-app-${{ github.event_name == 'pull_request' && github.run_id || github.ref }}-${{ github.event.schedule || 'full' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
+      - name: Plan
+        id: plan
+        run: node scripts/ci-plan.mjs --event "$GITHUB_EVENT_NAME" --github-output "$GITHUB_OUTPUT"
+
+      - name: Install the pinned Rust with rustfmt and clippy
+        if: steps.plan.outputs.linux_app != 'false'
+        run: rustup toolchain install "$RUST_VERSION" --profile minimal --component rustfmt --component clippy && rustup default "$RUST_VERSION"
+
+      - name: Check rustfmt
+        if: steps.plan.outputs.app_lint != 'false'
+        run: |
+          cargo fmt --manifest-path app/Cargo.toml --all -- --check
+          cargo fmt --manifest-path app/engine/Cargo.toml --all -- --check
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.plan.outputs.linux_app != 'false'
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Restore compiled Go code
+        if: steps.plan.outputs.linux_app != 'false'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum', 'decide/go.*', 'rkb/go.*', 'scripts/deps.lock', 'scripts/bootstrap.sh') }}-
+          restore-keys: |
+            go-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum', 'decide/go.*', 'rkb/go.*', 'scripts/deps.lock', 'scripts/bootstrap.sh') }}-
+
+      - name: Install the window's system libraries, and jq for the tests
+        if: steps.plan.outputs.linux_app != 'false'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends jq libfontconfig-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev pkg-config
+
+      - name: Restore compiled Rust crates
+        id: cargo
+        if: steps.plan.outputs.linux_app != 'false'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            app/target
+          key: app-ci-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ hashFiles('app/Cargo.lock', 'app/engine/Cargo.lock') }}
+          restore-keys: |
+            app-ci-${{ runner.os }}-${{ env.RUST_VERSION }}-
+
+      - name: Run clippy
+        timeout-minutes: 20
+        if: steps.plan.outputs.app_lint != 'false'
+        run: |
+          cargo clippy --locked --manifest-path app/Cargo.toml --workspace --all-targets -- -D warnings
+          cargo clippy --locked --manifest-path app/engine/Cargo.toml --lib -- -D warnings
+
+      - name: Bootstrap Go siblings, build vani, seed the demo
+        if: steps.plan.outputs.linux_app != 'false'
+        run: |
+          export VANI_CONFIG="$RUNNER_TEMP/vani/config.json" VANI_STATE_DIR="$RUNNER_TEMP/vani/state"
+          scripts/bootstrap.sh
+          go build -o "$RUNNER_TEMP/vani-demo" ./cmd/vani-demo
+          "$RUNNER_TEMP/vani-demo" setup --root "$RUNNER_TEMP/demo" --vani "$PWD/build/vani"
+
+      # Four tests make a file immutable, which on Linux needs a capability a normal user has not got. Only the kit's
+      # test program gets it, and only that one; the build flags match the next step's, so that is the program it runs.
+      - name: Let the kit's tests make a file immutable
+        timeout-minutes: 20
+        if: steps.plan.outputs.linux_app != 'false'
+        run: |
+          set -o pipefail
+          program=$(cargo test --locked --manifest-path app/Cargo.toml --workspace --no-run --message-format=json \
+            | jq -r 'select(.executable != null and .target.name == "vani_kit" and .profile.test) | .executable')
+          test -f "$program"
+          sudo setcap cap_linux_immutable+ep "$program"
+
+      - name: Tests
+        timeout-minutes: 20
+        if: steps.plan.outputs.linux_app != 'false'
+        run: app/scripts/ci-tests.sh
+
+      - name: The app hosted by vani through gusset
+        timeout-minutes: 25
+        if: ${{ !cancelled() && steps.plan.outputs.linux_app != 'false' }}
+        run: app/scripts/build.sh --debug --test
+
+      # Only from main: an entry saved by a pull request helps no other, and pushes main's out of the 10 GB.
+      - name: Save compiled Rust crates
+        if: github.ref == 'refs/heads/main' && steps.cargo.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            app/target
+          key: ${{ steps.cargo.outputs.cache-primary-key }}
+
+  # Everything that needs a Mac, in one job: the account has 5 Mac runners for all its repositories, and a wait for
+  # one is the longest in CI. It starts after the Linux lanes pass, so that no Mac is spent on a change that fails
+  # there. Each suite runs even when an earlier one failed, and a failing test command gets a second try.
+  # The repository variable MACOS_ON_PR=after-merge leaves it to main while Mac runners are scarce. It is read here,
+  # not in the plan, so that re-running a waiting pull request's failed jobs can act on it (docs/CI.md).
+  macos:
+    needs: [linux-go, linux-extension, linux-app]
+    if: >-
+      ${{ !cancelled() && needs.linux-go.outputs.macos != 'false' &&
+      (github.event_name != 'pull_request' || vars.MACOS_ON_PR != 'after-merge') && (github.event_name == 'pull_request' ||
+      (needs.linux-go.result == 'success' && needs.linux-extension.result == 'success' && needs.linux-app.result == 'success')) }}
+    runs-on: >-
+      ${{ needs.linux-go.result == 'success' && needs.linux-extension.result == 'success' && needs.linux-app.result == 'success'
+      && 'macos-latest' || 'ubuntu-latest' }}
+    timeout-minutes: 170
+    concurrency:
+      group: ci-macos-${{ github.event_name == 'pull_request' && github.run_id || github.ref }}-${{ github.event.schedule || 'full' }}
+    steps:
+      - name: Refuse, when a Linux lane did not pass
+        if: needs.linux-go.result != 'success' || needs.linux-extension.result != 'success' || needs.linux-app.result != 'success'
+        run: |
+          echo "A Linux lane did not pass, so this was not tested. Re-running the failed jobs runs it too; if main was broken, update the branch instead." >&2
+          exit 1
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
+      - name: Plan
+        id: plan
+        run: node scripts/ci-plan.mjs --event "$GITHUB_EVENT_NAME" --github-output "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false # off a pull request this is the fresh install on a Mac; on one, bootstrap takes half a minute
+
+      - name: Bootstrap from the clone
+        id: bootstrap
+        run: |
+          export VANI_CONFIG="$RUNNER_TEMP/vani/config.json" VANI_STATE_DIR="$RUNNER_TEMP/vani/state"
+          scripts/bootstrap.sh
+
+      - name: Go gate (vet, then root module, decide, rkb)
+        id: gogate
+        timeout-minutes: 30
+        if: ${{ !cancelled() && steps.bootstrap.outcome == 'success' && steps.plan.outputs.macos_go != 'false' }}
+        run: |
+          go vet ./...
+          GOWORK=off go -C decide vet ./...
+          GOWORK=off go -C rkb vet ./...
+          scripts/ci-retry.sh "Go suite (macOS)" scripts/test.sh --suite go --fresh
+
+      - name: Checks that may skip must run here
+        if: ${{ !cancelled() && steps.bootstrap.outcome == 'success' && steps.plan.outputs.macos_go != 'false' }}
+        run: |
+          set -o pipefail
+          out=$( { go test -count=1 -v -run 'TestBackupIncludesUncheckpointedWAL' ./internal/kbsync/ &&
+                   GOWORK=off go -C decide test -count=1 -v -run 'TestClientMatchesDevCouncilCopy' ./lappi/; } 2>&1 )
+          echo "$out"
+          if echo "$out" | grep -q -- '--- SKIP'; then
+            echo "a check that must run here was skipped" >&2
+            exit 1
+          fi
+
+      - name: Install the pinned Rust
+        id: rust
+        if: ${{ !cancelled() && steps.bootstrap.outcome == 'success' && steps.plan.outputs.macos_app != 'false' }}
+        run: rustup toolchain install "$RUST_VERSION" --profile minimal && rustup default "$RUST_VERSION"
+
+      - name: Restore compiled Rust crates
+        id: cargo
+        if: ${{ !cancelled() && steps.rust.outcome == 'success' }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            app/target
+          key: app-ci-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ hashFiles('app/Cargo.lock', 'app/engine/Cargo.lock') }}
+          restore-keys: |
+            app-ci-${{ runner.os }}-${{ env.RUST_VERSION }}-
+
+      - name: App tests
+        timeout-minutes: 35
+        if: ${{ !cancelled() && steps.bootstrap.outcome == 'success' && steps.plan.outputs.macos_app != 'false' }}
+        run: |
+          go build -o "$RUNNER_TEMP/vani-demo" ./cmd/vani-demo
+          "$RUNNER_TEMP/vani-demo" setup --root "$RUNNER_TEMP/demo" --vani "$PWD/build/vani"
+          scripts/ci-retry.sh "app tests (macOS)" app/scripts/ci-tests.sh
+
+      - name: The app hosted by vani through gusset
+        timeout-minutes: 20
+        if: ${{ !cancelled() && steps.bootstrap.outcome == 'success' && steps.plan.outputs.macos_app != 'false' }}
+        run: app/scripts/build.sh --debug --test
+
+      - name: Detect Swift version
+        id: swift
+        if: ${{ !cancelled() && steps.bootstrap.outcome == 'success' && steps.plan.outputs.macos_swift != 'false' }}
+        run: |
+          swift --version
+          SWIFT_VER="$(swift --version | sed -nE 's/.*Swift version ([0-9]+\.[0-9]+(\.[0-9]+)?).*/\1/p' | head -n 1)"
+          # Compiled Clang modules hold absolute paths, so the checkout's path is part of the key: after the repository
+          # was renamed from vani to Vani, the entry saved under the old path crashed the compiler.
+          SWIFT_HASH="$({ swift --version; pwd -P; } | shasum -a 256 | awk '{print substr($1, 1, 12)}')"
+          echo "version=${SWIFT_VER:-unknown}-${SWIFT_HASH}" >> "$GITHUB_OUTPUT"
+
+      - name: Restore SwiftPM build artifacts
+        id: swiftpm
+        if: ${{ !cancelled() && steps.swift.outcome == 'success' }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: macos/.build
+          key: ${{ runner.os }}-swift-${{ steps.swift.outputs.version }}-${{ hashFiles('macos/Package.swift', 'macos/Package.resolved') }}
+          restore-keys: |
+            ${{ runner.os }}-swift-${{ steps.swift.outputs.version }}-
+
+      # The unsigned suite, without the window-driving --ui tests, against the vani built above.
+      - name: Swift gate (macos package)
+        timeout-minutes: 45
+        id: swiftgate
+        if: ${{ !cancelled() && steps.bootstrap.outcome == 'success' && steps.plan.outputs.macos_swift != 'false' }}
+        run: scripts/ci-retry.sh "Swift suite" scripts/test.sh --suite swift
+
+      - name: Fail on unexpected Swift skips
+        if: ${{ !cancelled() && steps.swiftgate.outcome == 'success' }}
+        run: |
+          if [ ! -f tmp/test-runs/latest/swift-skips.txt ]; then
+            echo "Missing tmp/test-runs/latest/swift-skips.txt" >&2
+            exit 1
+          fi
+          if [ -s tmp/test-runs/latest/swift-skips.txt ]; then
+            echo "Unexpected Swift test skips detected:" >&2
+            cat tmp/test-runs/latest/swift-skips.txt >&2
+            exit 1
+          fi
+
+      # The opt-in Mac App Store profile (macos/scripts/bundle.sh VANI_DISTRIBUTION=mas) compiles with
+      # -DMAC_APP_STORE; build it here so that branch cannot rot. Compile only: it needs no signing identity.
+      - name: Compile the Mac App Store profile (-DMAC_APP_STORE)
+        timeout-minutes: 20
+        if: ${{ !cancelled() && steps.bootstrap.outcome == 'success' && steps.plan.outputs.macos_swift != 'false' }}
+        run: swift build --package-path macos --build-tests --build-path "$RUNNER_TEMP/swift-mas" -Xswiftc -DMAC_APP_STORE
+
+      # Also after a pass on the second try: the first one's logs are what says which test is flaky.
+      - name: Show the failing tests
+        if: failure() || steps.gogate.outputs.flaky == 'true' || steps.swiftgate.outputs.flaky == 'true'
+        run: |
+          grep -h -B 25 -A 5 -E '^[[:space:]]*--- FAIL|^panic:' tmp/test-runs/[0-9]*/go*.log || true
+          for skips in tmp/test-runs/[0-9]*/swift-skips.txt; do
+            if [ -s "$skips" ]; then echo "=== $skips ==="; cat "$skips"; fi
+          done
+          grep -H -B 5 -A 5 -E 'error:|failed \(|XCTAssert|Fatal error:' tmp/test-runs/[0-9]*/swift*.log || true
+          tail -n 40 tmp/test-runs/[0-9]*/{go,swift}*.log || true
+
+      # A test process that dies on a signal says only its number in the log. macOS writes the crash report a little
+      # later, so one is waited for, for at most a minute, and only when the log names a signal.
+      - name: Save the crash report
+        if: failure() || steps.gogate.outputs.flaky == 'true' || steps.swiftgate.outputs.flaky == 'true'
+        run: |
+          grep -qs 'unexpected signal code' tmp/test-runs/[0-9]*/swift*.log || exit 0
+          reports="$HOME/Library/Logs/DiagnosticReports"
+          mkdir -p tmp/crash-reports
+          for _ in $(seq 1 12); do
+            find "$reports" -maxdepth 1 -name 'xctest*.ips' -mmin -60 -exec cp {} tmp/crash-reports/ \; 2>/dev/null || true
+            [ -z "$(ls tmp/crash-reports)" ] || break
+            sleep 5
+          done
+          if [ -z "$(ls tmp/crash-reports)" ]; then
+            echo "::warning::the test process crashed, but macOS wrote no crash report within a minute"
+            ls -la "$reports" || true
+            exit 0
+          fi
+          node scripts/crash-report.mjs tmp/crash-reports/*.ips
+
+      - name: Upload failure logs
+        if: failure() || steps.gogate.outputs.flaky == 'true' || steps.swiftgate.outputs.flaky == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-logs
+          path: |
+            tmp/test-runs/*/go*.log
+            tmp/test-runs/*/swift*.log
+            tmp/test-runs/*/swift-skips.txt
+            tmp/crash-reports/*.ips
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Save compiled Rust crates
+        if: github.ref == 'refs/heads/main' && steps.cargo.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            app/target
+          key: ${{ steps.cargo.outputs.cache-primary-key }}
+
+      - name: Save SwiftPM build artifacts
+        if: github.ref == 'refs/heads/main' && steps.swiftpm.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: macos/.build
+          key: ${{ steps.swiftpm.outputs.cache-primary-key }}
+
+  # Compiles the app, its tests included, and runs none: most tests stand on shell scripts Windows has not got, and
+  # gusset has no port. Go's Windows files are vetted in linux-go.
+  windows:
+    needs: [linux-go, linux-extension, linux-app]
+    if: >-
+      ${{ !cancelled() && needs.linux-go.outputs.windows != 'false' && (github.event_name == 'pull_request' ||
+      (needs.linux-go.result == 'success' && needs.linux-extension.result == 'success' && needs.linux-app.result == 'success')) }}
+    runs-on: >-
+      ${{ needs.linux-go.result == 'success' && needs.linux-extension.result == 'success' && needs.linux-app.result == 'success'
+      && 'windows-latest' || 'ubuntu-latest' }}
+    timeout-minutes: 60
+    concurrency:
+      group: ci-windows-${{ github.event_name == 'pull_request' && github.run_id || github.ref }}-${{ github.event.schedule || 'full' }}
+    steps:
+      - name: Refuse, when a Linux lane did not pass
+        if: needs.linux-go.result != 'success' || needs.linux-extension.result != 'success' || needs.linux-app.result != 'success'
+        run: |
+          echo "A Linux lane did not pass, so this was not tested. Re-running the failed jobs runs it too; if main was broken, update the branch instead." >&2
+          exit 1
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the pinned Rust
+        shell: bash
+        run: rustup toolchain install "$RUST_VERSION" --profile minimal && rustup default "$RUST_VERSION"
+
+      - name: Restore compiled Rust crates
+        id: cargo
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            app/target
+          key: app-ci-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ hashFiles('app/Cargo.lock') }}
+          restore-keys: |
+            app-ci-${{ runner.os }}-${{ env.RUST_VERSION }}-
+
+      - name: Build the app and its tests
+        timeout-minutes: 45
+        run: cargo test --locked --manifest-path app/Cargo.toml --workspace --no-run
+
+      - name: Save compiled Rust crates
+        if: github.ref == 'refs/heads/main' && steps.cargo.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            app/target
+          key: ${{ steps.cargo.outputs.cache-primary-key }}
+
+  # Most macOS and Windows checks of a Go-only change happen after its merge, so a red main must be seen. One open
+  # issue, commented on until it is closed. It holds names and links only: log text is untrusted.
+  report-red-main:
+    needs: [linux-go, linux-extension, linux-app, macos, windows]
+    if: failure() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+      actions: read # to find the last green push
+    steps:
+      - name: Open the issue, or add to it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          NEEDS_JSON: ${{ toJSON(needs) }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          title="CI is red on main"
+          failed=$(jq -r '[to_entries[] | select(.value.result == "failure") | .key] | join(", ")' <<< "$NEEDS_JSON")
+          body="Failed: $failed, at $GITHUB_SHA ($GITHUB_EVENT_NAME): $RUN_URL"
+          # One run on main can cover several merges: link to all of them. Only a push counts as the last good one, since
+          # the daily run is green after the Go lane alone. A failed lookup must not stop the report.
+          good=$(gh api "repos/$GH_REPO/actions/workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=1" \
+            | jq -r '.workflow_runs[0].head_sha // empty') || good=""
+          if [[ "$good" =~ ^[0-9a-f]{40}$ ]]; then
+            body="$body. Merges since the last push with every job green: $GITHUB_SERVER_URL/$GH_REPO/compare/$good...$GITHUB_SHA"
+          fi
+          number=$(gh api "repos/$GH_REPO/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100" \
+            | jq -r --arg title "$title" '[.[] | select(.title == $title and (has("pull_request") | not)) | .number] | first // empty')
+          if [ -n "$number" ]; then
+            gh api "repos/$GH_REPO/issues/$number/comments" -f body="$body" --silent
+          else
+            gh api "repos/$GH_REPO/issues" -f title="$title" -f body="$body" --silent
+          fi

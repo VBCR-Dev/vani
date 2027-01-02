@@ -4,8 +4,8 @@
 # No secret, no model call; ubuntu-latest only.
 name: security
 
-# No pull_request trigger here: a job skipped by `if:` reports success, so a standalone PR run could turn a
-# required check green without running. Pull requests reach this through ci-gate.yml (paths: .github/ci-paths.json).
+# Pull requests run the same two scans as steps of ci.yml, when they change a file listed here ("audit_go" and
+# "audit_bun" in .github/ci-paths.json).
 on:
   push:
     branches: [main]
@@ -21,7 +21,6 @@ on:
       - "extension/bun.lock"
       - ".bun-version"
       - ".github/workflows/security.yml"
-  workflow_call:
   schedule:
     - cron: "0 6 * * 1" # Mondays 06:00 UTC
   workflow_dispatch:
@@ -31,7 +30,7 @@ permissions:
 
 concurrency:
   group: security-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: false
 
 jobs:
   govulncheck:
@@ -53,19 +52,8 @@ jobs:
       - name: Bootstrap the pinned siblings (no build, no config)
         run: scripts/bootstrap.sh --no-build --no-init
 
-      - name: Install govulncheck
-        run: go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
-
       - name: Scan the root, decide and rkb modules
-        run: |
-          status=0
-          echo "=== Scanning root module ==="
-          govulncheck ./... || status=$?
-          echo "=== Scanning decide module ==="
-          GOWORK=off govulncheck -C decide ./... || status=$?
-          echo "=== Scanning rkb module ==="
-          GOWORK=off govulncheck -C rkb ./... || status=$?
-          exit "$status"
+        run: scripts/ci-govulncheck.sh
 
   bun-audit:
     runs-on: ubuntu-latest

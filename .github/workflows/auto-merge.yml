@@ -9,8 +9,10 @@
 # workflows for merges made with it.
 #
 # Left for the owner to merge by hand: pull requests that change .github, which
-# could weaken their own checks or read the token once merged, and those that
-# change a version-pin file. A push that adds such a change turns auto-merge off.
+# could weaken their own checks or read the token once merged, those that change a
+# script the checks or the release guard stand on, and those that change a
+# version-pin file or a dependency list (a new dependency is the owner's call).
+# A push that adds such a change turns auto-merge off.
 #
 # To hold one pull request back, make it a draft or turn off its auto-merge.
 # Run this by hand to cover pull requests that were already open.
@@ -42,7 +44,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           EVENT_ACTION: ${{ github.event.action }}
-          HELD_FILES: '^\.github/|(^|/)(go\.mod|go\.work|module-pins\.txt|upstream\.lock\.json|(tool-)?versions\.env|deps\.lock|\.bun-version|rust-toolchain(\.toml)?)$|^app/engine/Cargo\.toml$'
+          HELD_FILES: '^\.github/|^(app/)?scripts/(ci-|release|test\.sh$|bootstrap\.sh$|compliance\.sh$|build\.sh$|sync-aggregator-hosts\.mjs$)|^extension/(scripts/typecheck\.sh|build\.ts)$|(^|/)(go\.mod|go\.work|module-pins\.txt|upstream\.lock\.json|(tool-)?versions\.env|deps\.lock|\.bun-version|rust-toolchain(\.toml)?)$|^app/(.+/)?Cargo\.(toml|lock)$|^extension/(package\.json|bun\.lock)$'
         run: |
           set -euo pipefail
           if [ -z "$GH_TOKEN" ]; then

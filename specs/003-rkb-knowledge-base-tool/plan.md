@@ -10,7 +10,7 @@
 - **External tools**: Chrome or Chromium, poppler `pdftotext` and `pdfinfo`, optionally LibreOffice and `pdflatex`; each needed only by the commands that use it.
 - **Vani-side consumers**: `internal/kbsync` (the eligibility rule and DevPrism sync), `internal/rkbexec` (bounded process-tree runner), `internal/rkbresume` (per-job resume builds through rkb).
 - **Persistence**: the owner's `bank.json`, `resumes/*.json`, `Claims.tex` and `Claims.verify.json` live in the career repository, outside Vani; rkb writes them atomically under a lock. Nothing of them is stored in this repository.
-- **Gate**: `scripts/test.sh --suite go` tests `rkb` on its own (`GO_NESTED` in `scripts/test.sh`); hosted CI runs that suite through `.github/workflows/fresh-install.yml`. The spec gate is the `specs` suite of `scripts/test.sh`.
+- **Gate**: `scripts/test.sh --suite go` tests `rkb` on its own (`GO_NESTED` in `scripts/test.sh`); hosted CI runs that suite through `.github/workflows/ci.yml`. The spec gate is the `specs` suite of `scripts/test.sh`.
 
 ## 2. Constitution Check & Complexity Tracking
 

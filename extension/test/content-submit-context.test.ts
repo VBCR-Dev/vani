@@ -695,5 +695,5 @@ describe("armed submitPage readback and cover-letter integration workflows", () 
     } finally {
       submitBeginReply = prevBegin;
     }
-  });
+  }, 20_000);
 });

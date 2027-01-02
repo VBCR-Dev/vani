@@ -9,6 +9,11 @@ were ported with notice. Source files do not carry an upstream copyright header.
 
 ### Added
 
+- **CI is one workflow built around the wait for a runner** (2027-01-02). `ci.yml` replaces six workflows: a pull request
+  waits for a runner once instead of three times (twice when it needs a Mac), a superseded run no longer blocks the next
+  push, and Mac runners are asked for only when a change can reach them. The jobs themselves are the required checks.
+  Auto-merge now also leaves changes to the CI and release scripts, and to every dependency list (Go, Bun, Rust), to the
+  owner. Dependabot groups all action updates, majors included, into one weekly pull request. docs/CI.md.
 - **Jarvis over a Unix socket** (2026-12-31). `VANI_JARVIS_SOCKET`, or `socket` in `jarvis.json`, names a running
   `jarvis serve --listen`; without an answer there, `vani` still starts one per call. docs/RUNTIME.md "Contacts from Jarvis".
 - **Resume Studio edits are kept on disk as they are made** (2026-12-31, the Rust app). They come back after a crash or

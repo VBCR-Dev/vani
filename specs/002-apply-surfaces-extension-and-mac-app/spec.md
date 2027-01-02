@@ -99,7 +99,7 @@ As the owner, I want a job list I scrape in the browser to become postings Vani 
 - **SC-003**: `scripts/test.sh --suite swift` counts every skipped or not-run Swift test in its summary, and the window-driving UI tests are NOT RUN unless `--ui` is given.
 - **SC-004**: The Chrome extension id is fixed by the public key in `extension/static/chrome-key.json` and is the id the Mac app's native-messaging manifest allows (`extension/README.md`).
 - **SC-005**: The resume file attached on Fill is at most 512 KB (`extension/README.md`).
-- **SC-006**: The Swift suite and the Bun suite are not run by hosted CI (`docs/TESTING.md`); they run only on the owner's Mac.
+- **SC-006**: Hosted CI runs the Bun suite and the unsigned Swift suite (`docs/CI.md`); the `--ui` tests run only on the owner's Mac.
 
 ## 4. Edge Cases & Exclusions
 

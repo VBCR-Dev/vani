@@ -26,7 +26,7 @@
 
 ## Phase 5: Gate runner (Shipped)
 - [x] [T-017] [US5] Shard the large cmd/vani suite and fail if a listed test was not reported `scripts/test.sh` `docs/TESTING.md` tests: go -C /Users/bharath/Code/apps/Vani test ./cmd/vani/ -run TestTestScript
-- [x] [T-018] [P] [US5] Run the Go suite from a fresh clone on Linux and macOS `.github/workflows/fresh-install.yml` `scripts/bootstrap.sh`
+- [x] [T-018] [P] [US5] Run the Go suite from a fresh clone on Linux and macOS `.github/workflows/ci.yml` `scripts/bootstrap.sh`
 - [x] [T-019] [US5] Add a specs suite to the local gate that runs "devcouncil spec validate --all --strict" and fails when the binary is missing `scripts/test.sh`
 
 ## Phase 6: Open work recorded in docs/FOLLOWUPS.md

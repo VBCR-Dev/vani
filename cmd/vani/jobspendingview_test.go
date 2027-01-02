@@ -13,6 +13,7 @@ import (
 	"github.com/bharathvbcr/Vani/internal/jobview"
 	"github.com/bharathvbcr/Vani/internal/marks"
 	"github.com/bharathvbcr/Vani/internal/posting"
+	"github.com/bharathvbcr/Vani/internal/testutil/timelimit"
 )
 
 // seedAwaiting is a ledger with untriaged (live), triaged, dead and dropped
@@ -369,7 +370,11 @@ func TestJobsFindAnswersForAnUntriagedPostingWithoutARow(t *testing.T) {
 // 10,000 postings awaiting triage: the reply is bounded by --limit and the pass
 // does a bounded amount of work per posting (no keyword extraction, no scoring).
 func TestJobsPendingScalesTo10kLiveRecords(t *testing.T) {
-	snap := scaleSnapshot(10000)
+	n := 10000
+	if timelimit.RaceEnabled {
+		n = 1500 // one goroutine, and the race detector makes 10,000 take minutes
+	}
+	snap := scaleSnapshot(n)
 	for i := range snap.Records {
 		snap.Records[i].Status = posting.Live
 		snap.Records[i].Annotations = nil
@@ -384,7 +389,7 @@ func TestJobsPendingScalesTo10kLiveRecords(t *testing.T) {
 	if err := json.Unmarshal(buf.Bytes(), &out); err != nil {
 		t.Fatal(err)
 	}
-	if out.Total != 10000 || out.Shown != 1000 || len(out.Jobs) != 1000 || out.Counts["pending"] != 10000 || out.Pending.Total != 10000 {
+	if out.Total != n || out.Shown != 1000 || len(out.Jobs) != 1000 || out.Counts["pending"] != n || out.Pending.Total != n {
 		t.Fatalf("total %d shown %d counts %v pending %d", out.Total, out.Shown, out.Counts, out.Pending.Total)
 	}
 	if buf.Len() > 2<<20 {
@@ -406,10 +411,10 @@ func TestJobsPendingScalesTo10kLiveRecords(t *testing.T) {
 	sel, _ := jobview.Select(snap, nil, &o.Opts, in, listKeywords)
 	jobview.Sort(sel, o.View, o.Sort)
 	runtime.ReadMemStats(&after)
-	if len(sel) != 10000 {
+	if len(sel) != n {
 		t.Fatalf("selected %d", len(sel))
 	}
-	if per := (after.Mallocs - before.Mallocs) / 10000; per > 200 {
+	if per := (after.Mallocs - before.Mallocs) / uint64(n); per > 200 {
 		t.Errorf("%d allocations per untriaged posting: it is being scored or tokenised", per)
 	}
 }

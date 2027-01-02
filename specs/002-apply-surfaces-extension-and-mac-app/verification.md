@@ -14,5 +14,5 @@
 ## Not Verified Here
 
 - No Bun, Swift or Go test ran in this session; the host was under memory pressure, and about 20 extension files carry uncommitted edits from other sessions.
-- The Bun, types and Swift suites run only on the owner's Mac; hosted CI does not run them (SC-006).
+- Hosted CI runs the Bun, types and unsigned Swift suites; the Swift `--ui` tests run only on the owner's Mac (SC-006).
 - The Safari path in Safari itself and the Swift files changed without a toolchain remain open (T-017, T-018 in `tasks.md`).

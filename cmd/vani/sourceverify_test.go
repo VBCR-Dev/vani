@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/bharathvbcr/Vani/internal/config"
@@ -150,22 +151,25 @@ func TestVerifyAdzunaRedactsSecretsOnFailure(t *testing.T) {
 }
 
 func TestVerifyHimalayasKeyless429GivesActionableError(t *testing.T) {
-	stateDir := t.TempDir()
-	doer := funcDoer(func(req *http.Request) (*http.Response, error) {
-		resp := jsonResp(429, `{"error":"rate limited"}`)
-		resp.Header.Set("Retry-After", "0")
-		return resp, nil
+	// A fake clock, so that the retries of the 429 do not wait 22 s.
+	synctest.Test(t, func(t *testing.T) {
+		stateDir := t.TempDir()
+		doer := funcDoer(func(req *http.Request) (*http.Response, error) {
+			resp := jsonResp(429, `{"error":"rate limited"}`)
+			resp.Header.Set("Retry-After", "0")
+			return resp, nil
+		})
+		res := verifySourceWith(context.Background(), posting.Himalayas, doer, verifyOptions{
+			StateDir: stateDir,
+			HmlCreds: func(context.Context) (string, error) { return "", nil },
+		})
+		if res.OK {
+			t.Fatalf("expected failure on 429")
+		}
+		if !strings.Contains(res.Error, "VANI_HIMALAYAS_API_KEY") {
+			t.Fatalf("error = %q, want actionable VANI_HIMALAYAS_API_KEY guidance", res.Error)
+		}
 	})
-	res := verifySourceWith(context.Background(), posting.Himalayas, doer, verifyOptions{
-		StateDir: stateDir,
-		HmlCreds: func(context.Context) (string, error) { return "", nil },
-	})
-	if res.OK {
-		t.Fatalf("expected failure on 429")
-	}
-	if !strings.Contains(res.Error, "VANI_HIMALAYAS_API_KEY") {
-		t.Fatalf("error = %q, want actionable VANI_HIMALAYAS_API_KEY guidance", res.Error)
-	}
 }
 
 func TestVerifyHimalayasSuccessWithBearerKey(t *testing.T) {
