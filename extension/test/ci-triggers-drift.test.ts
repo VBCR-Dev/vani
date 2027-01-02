@@ -1,6 +1,6 @@
-// Guardrail preventing extension-ci trigger drift (.github/workflows/extension-ci.yml, and the pull_request
-// paths ci-gate calls it for, .github/ci-paths.json "extension_ci"):
-// 1. main pushes must run unfiltered, nightly schedule must exist, and cancel-in-progress must apply only to PRs.
+// Guardrail preventing trigger drift of the extension's CI lane (linux-extension in .github/workflows/ci.yml, and the
+// pull request paths it runs for, .github/ci-paths.json "linux_extension"):
+// 1. main pushes must run unfiltered, a schedule must exist, and cancel-in-progress must apply only to PRs.
 // 2. Every non-extension/ repository file read or imported by extension/test/*.test.ts must match those paths.
 // 3. Every local Go package returned by `go list` for ./cmd/autofill-eval must match those paths.
 import { describe, expect, test } from "bun:test";
@@ -10,7 +10,7 @@ import { join, posix } from "node:path";
 
 const TEST_DIR = import.meta.dir;
 const REPO_ROOT = join(TEST_DIR, "..", "..");
-const WORKFLOW_REL = ".github/workflows/extension-ci.yml";
+const WORKFLOW_REL = ".github/workflows/ci.yml";
 const WORKFLOW_PATH = join(REPO_ROOT, WORKFLOW_REL);
 
 interface ParsedWorkflow {
@@ -263,17 +263,17 @@ function discoverAutofillEvalLocalGoPackages(): string[] {
   return [...localDirs].sort();
 }
 
-describe("extension-ci.yml trigger and path drift guardrails", () => {
+describe("linux-extension trigger and path drift guardrails", () => {
   const workflow = parseWorkflow(readFileSync(WORKFLOW_PATH, "utf8"));
-  const table = JSON.parse(readFileSync(join(REPO_ROOT, ".github/ci-paths.json"), "utf8")) as { extension_ci: string[] };
-  const prPaths = table.extension_ci;
+  const table = JSON.parse(readFileSync(join(REPO_ROOT, ".github/ci-paths.json"), "utf8")) as { linux_extension: string[] };
+  const prPaths = table.linux_extension;
 
-  test("main pushes are unfiltered, nightly schedule exists, and concurrency cancels only pull requests", () => {
+  test("main pushes are unfiltered, a schedule exists, and concurrency cancels only pull requests", () => {
     expect(workflow.pushBranches).toContain("main");
     expect(workflow.pushHasPaths).toBe(false);
     expect(workflow.scheduleCrons.length).toBeGreaterThanOrEqual(1);
     expect(workflow.cancelInProgress).toBe("${{ github.event_name == 'pull_request' }}");
-    expect(workflow.hasPullRequestTrigger).toBe(false);
+    expect(workflow.hasPullRequestTrigger).toBe(true);
     expect(prPaths.length).toBeGreaterThan(0);
 
     for (const required of [
@@ -283,7 +283,6 @@ describe("extension-ci.yml trigger and path drift guardrails", () => {
       "decide/go.sum",
       "scripts/bootstrap.sh",
       "scripts/deps.lock",
-      WORKFLOW_REL,
     ]) {
       expect(matchesWorkflowPaths(required, prPaths), `missing PR path coverage for ${required}`).toBe(true);
     }

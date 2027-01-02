@@ -3,19 +3,13 @@
 `scripts/test.sh` is the one entry point: Go, Swift, the extension's Bun tests and its type-check, run
 concurrently. It is what `scripts/release.sh` calls (with `--fresh --ui`).
 
-Hosted CI (`.github/workflows/fresh-install.yml`) runs the Go suite only, on Linux and macOS, from a fresh
-clone set up by `scripts/bootstrap.sh` (siblings pinned in `scripts/deps.lock`): `go vet` and
-`scripts/test.sh --suite go --fresh` over the root module and the nested `decide` and `rkb` modules (the Go suite also runs `GOOS=windows go vet` over all three, so a test file using a unix-only syscall needs a `*_unix_test.go` name or a `//go:build unix` line), then
-re-runs by name the checks that may skip and fails if one did. Swift, Bun and the type-check run only here,
-on this Mac: the Swift suite and release need its signing identity.
-
-**Pull requests run through one check.** `.github/workflows/ci-gate.yml` diffs the pull request, calls the
-workflows whose paths changed (`.github/ci-paths.json`; a change to the gate itself calls all of them), and fails
-unless each one that had to run succeeded and the rest were skipped. Require the single status check `ci-gate` in
-branch protection, and no other: the workflows it calls have no `pull_request` trigger of their own, so their old
-check names (`gofmt`, `go-race`, `fresh-install`, ...) never report on a pull request. There is no merge queue
-(GitHub offers one only to organization-owned repositories). Bun is pinned in `.bun-version`: CI installs that
-exact release, and the local type-check accepts another patch release of the same minor with a warning.
+Hosted CI is one workflow, `.github/workflows/ci.yml` ([CI.md](CI.md)): the Go suite on Linux and macOS from a clone
+set up by `scripts/bootstrap.sh` (siblings pinned in `scripts/deps.lock`), the race detector, the extension, the Rust
+app, and the unsigned Swift suite. The Go suite also runs `GOOS=windows go vet` over all three modules, so a test file
+using a unix-only syscall needs a `*_unix_test.go` name or a `//go:build unix` line; CI then re-runs by name the checks
+that may skip and fails if one did. Signed packaging, `--ui` tests and `specs` run only here, on this Mac. Bun is pinned
+in `.bun-version`: CI installs that exact release, and the local type-check accepts another patch release of the same
+minor with a warning.
 
 ```sh
 scripts/test.sh                     # all four suites; Go cached; no window, no focus taken

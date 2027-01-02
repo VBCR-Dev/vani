@@ -1,9 +1,7 @@
 #!/bin/bash
-# One local entry point for every Vani test gate, and what scripts/release.sh calls. Hosted CI runs
-# the go suite from a fresh clone in .github/workflows/fresh-install.yml (Linux and macOS), gofmt and
-# the -race checks in .github/workflows/go-quality.yml (Linux), the unsigned macOS Swift suite (scripts/test.sh --suite swift) in .github/workflows/macos-swift-ci.yml,
-# and the browser extension in .github/workflows/extension-ci.yml; signed app packaging, --ui tests,
-# and specs stay local on this Mac.
+# One local entry point for every Vani test gate, and what scripts/release.sh calls. Hosted CI
+# (.github/workflows/ci.yml, docs/CI.md) runs the go suite on Linux and macOS, with --race on Linux, and the unsigned
+# swift suite on macOS; signed app packaging, --ui tests, and specs stay local on this Mac.
 #
 #   scripts/test.sh [--suite go,swift,bun,types,specs] [--bg] [--ui] [--strict] [--fresh] [--race] [--keep N]
 #   scripts/test.sh status          # summary of the newest run (works while it is still going)
@@ -226,13 +224,14 @@ run_swift() {
 # that unbounded parallelism makes more likely. --fresh adds -count=1 (no cache; scripts/release.sh uses it).
 GO_SHARDS="${VANI_TEST_GO_SHARDS:-4}"
 GO_P="${VANI_TEST_GO_P:-6}"
+GO_PKGS="${VANI_TEST_GO_PKGS:-./...}"   # root-module packages to test; cmd/vani and the nested modules always run
 GO_NESTED="${VANI_TEST_GO_NESTED:-decide rkb}"   # nested modules tested on their own (see run_go); the variable is a test seam
 
 run_go() {
   local t0 log="$RUN_DIR/go.log"; t0=$(now)
   # Go's limit is per test process and is there to end a hang. Under the race detector a cmd/vani shard that
   # shares GitHub's runner with the other packages runs past 15 minutes while still making progress, so a race
-  # run gets 30, which still ends inside go-quality.yml's 45-minute job.
+  # run gets 30, which still ends inside the step's 45 minutes in ci.yml.
   local limit=15m; [ "$RACE" = 1 ] && limit=30m
   local flags=(-timeout "$limit")   # never empty: bash 3.2 under set -u treats an empty array as unbound
   [ "$FRESH" = 1 ] && flags+=(-count=1)
@@ -248,7 +247,15 @@ run_go() {
     echo "decide resolves to $decide_dir, not $ROOT/decide: in go.work, replace the use line for that directory with ./decide" > "$log"
     finish go "FAIL (decide resolves outside this repo; see go.log)" 1 "$t0"; return
   fi
-  local others; others=$(go -C "$ROOT" list ./... | grep -v '/cmd/vani$')
+  # A package that cannot be listed is a failure, not one fewer to test; and an empty list would make `go test` test
+  # the root directory alone and pass.
+  local others
+  # shellcheck disable=SC2086
+  others=$(set -f; go -C "$ROOT" list $GO_PKGS 2>"$log") && others=$(printf '%s\n' "$others" | grep -v '/cmd/vani$')
+  if [ $? -ne 0 ] || [ -z "$others" ]; then
+    echo "go list failed or listed no packages: $GO_PKGS" >> "$log"
+    finish go "FAIL (the packages could not be listed; see go.log)" 1 "$t0"; return
+  fi
   # shellcheck disable=SC2086
   go -C "$ROOT" test -p "$GO_P" "${flags[@]}" $others > "$log" 2>&1 &
   local others_pid=$!

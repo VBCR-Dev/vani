@@ -3,8 +3,14 @@
 //   GITHUB_REPOSITORY=owner/repo GITHUB_SHA=<commit> GH_TOKEN=<read token> node scripts/release-guard.mjs
 import { pathToFileURL } from "node:url";
 
-// Workflows that run on every push to main. security.yml is left out: it runs only when dependency files change.
-export const REQUIRED_WORKFLOWS = ["app-ci.yml", "extension-ci.yml", "fresh-install.yml", "go-quality.yml", "macos-swift-ci.yml"];
+// The pipeline that runs on every push to main, and the jobs of it that must have passed on the tagged commit. A run's
+// own conclusion is not enough: the daily schedule runs linux-go alone and is green with the rest skipped.
+// security.yml is left out: it runs only when dependency files change.
+export const REQUIRED_WORKFLOW = "ci.yml";
+export const REQUIRED_JOBS = ["linux-go", "linux-extension", "linux-app", "macos", "windows"];
+
+// The events that test main itself. A pull request's run is not evidence, even from a fork's branch named main.
+const MAIN_EVENTS = ["push", "schedule", "workflow_dispatch"];
 
 const REQUEST_TIMEOUT_MS = 30_000;
 
@@ -28,17 +34,32 @@ export async function problems(sha, get) {
     return ahead_by === 0 ? "" : `${sha} has ${ahead_by} commit(s) that main does not`;
   });
 
-  for (const workflow of REQUIRED_WORKFLOWS) {
-    await attempt(workflow, async () => {
-      const { workflow_runs } = await get(`actions/workflows/${workflow}/runs?branch=main&head_sha=${sha}&per_page=100`);
-      if (!Array.isArray(workflow_runs)) throw new Error("no workflow_runs in the answer");
-      const runs = workflow_runs.filter(r => r.head_sha === sha && r.head_branch === "main");
-      if (runs.length === 0) return "no run on main for this commit";
-      const latest = runs.reduce((a, b) => (b.run_number > a.run_number ? b : a));
-      if (latest.status !== "completed") return `not finished (${latest.status}): ${latest.html_url}`;
-      return latest.conclusion === "success" ? "" : `${latest.conclusion}: ${latest.html_url}`;
-    });
-  }
+  await attempt(REQUIRED_WORKFLOW, async () => {
+    const { workflow_runs } = await get(`actions/workflows/${REQUIRED_WORKFLOW}/runs?branch=main&head_sha=${sha}&per_page=100`);
+    if (!Array.isArray(workflow_runs)) throw new Error("no workflow_runs in the answer");
+    const runs = workflow_runs
+      .filter(r => r.head_sha === sha && r.head_branch === "main" && MAIN_EVENTS.includes(r.event))
+      .sort((a, b) => b.run_number - a.run_number);
+    if (runs.length === 0) return "no run on main for this commit";
+
+    // For each job the newest run that did not skip it decides.
+    const missing = new Set(REQUIRED_JOBS);
+    const bad = [];
+    for (const run of runs) {
+      if (missing.size === 0) break;
+      if (run.status !== "completed") return `not finished (${run.status}): ${run.html_url}`;
+      const { jobs } = await get(`actions/runs/${run.id}/jobs?filter=latest&per_page=100`);
+      if (!Array.isArray(jobs)) throw new Error("no jobs in the answer");
+      for (const name of [...missing]) {
+        const found = jobs.filter(job => job.name === name && job.conclusion !== "skipped");
+        if (found.length === 0) continue;
+        missing.delete(name);
+        if (found.some(job => job.conclusion !== "success")) bad.push(`${name} ${found.map(job => job.conclusion).join(", ")}: ${run.html_url}`);
+      }
+    }
+    for (const name of missing) bad.push(`${name} did not run on this commit`);
+    return bad.join("; ");
+  });
   return out;
 }
 
@@ -56,10 +77,10 @@ async function main() {
   const found = await problems(sha, get);
   if (found.length > 0) {
     console.error(`release: refusing ${sha}:\n${found.map(p => `  - ${p}`).join("\n")}`);
-    console.error("If a check has not finished or was cancelled, get it to pass on main, then re-run this workflow's failed jobs.");
+    console.error(`If a job did not finish or a newer merge took its place, run "gh workflow run ${REQUIRED_WORKFLOW} --ref main" while the commit is main's newest, then re-run this workflow's failed jobs.`);
     process.exit(1);
   }
-  console.log(`release: ${sha} is on main and passed ${REQUIRED_WORKFLOWS.join(", ")}`);
+  console.log(`release: ${sha} is on main and passed ${REQUIRED_JOBS.join(", ")}`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

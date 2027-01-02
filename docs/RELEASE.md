@@ -12,8 +12,10 @@ and `rkb`) and the Chrome Web Store extension bundle (`dist-chrome-store.zip`) o
   builds and verifies all assets, generates SLSA v1.0 provenance attestations, and publishes a GitHub
   Release via `gh release create`.
 - **Only tested commits on `main`.** `scripts/release-guard.mjs` refuses the tag unless its commit is on
-  `main` and the latest `extension-ci`, `fresh-install`, `go-quality` and `macos-swift-ci` runs on `main`
-  for that commit passed. `security` is not required: it runs only when dependency files change.
+  `main` and the jobs `linux-go`, `linux-extension`, `linux-app`, `macos` and `windows` of `ci.yml` all passed on
+  `main` for that very commit. In a burst of merges only the newest commit gets every job (docs/CI.md), so tag that
+  one: `gh workflow run ci.yml --ref main`, wait for it, then tag. `security` is not required: it runs only when
+  dependency files change.
 - **No Tessl engine.** The `vani` archives are built without it, so semantic knowledge-base matching
   reports "not run"; the release notes say so.
 - **Dry-run rehearsal.** Triggering `release.yml` via `workflow_dispatch` with `dry_run=true` (the
@@ -44,8 +46,9 @@ and `rkb`) and the Chrome Web Store extension bundle (`dist-chrome-store.zip`) o
    `macos/Support/Extension-Info.plist`, and `extension/static/manifest.json` and merge to `main`.
 2. Rehearse via **Actions ▸ release ▸ Run workflow** (`dry_run=true`) on `main` and inspect the
    uploaded artifacts.
-3. Wait for the four checks above to pass on `main` for the commit you will tag. If you tag too early the
-   workflow refuses; once they pass, re-run its failed jobs.
+3. While the commit you will tag is `main`'s newest, wait for the five jobs above to pass on it. If a newer merge took its
+   place before they all ran, tag the newer commit instead. If you tag too early the workflow refuses; once they pass,
+   re-run its failed jobs.
 4. Tag and push:
 
    ```bash

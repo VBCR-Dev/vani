@@ -350,6 +350,9 @@ case "$1 $2" in
     echo "ok  	example.invalid/$(basename "$dir")	vet GOOS=$GOOS" ;;
   "list -m") echo "${FAKE_GO_DECIDE_DIR:-$dir/decide}" ;;
   "list ./...") echo "example.invalid/vani/pkg"; echo "example.invalid/vani/cmd/vani" ;;
+  "list ./a") echo "example.invalid/vani/a"; echo "example.invalid/vani/b/c" ;;
+  "list ./gone") echo "example.invalid/vani/a"; echo "no such directory" >&2; exit 1 ;;
+  "list ./none") ;;
   "test -list") echo "TestOne" ;;
   *)
     case "$*" in
@@ -450,6 +453,31 @@ func TestTestScriptGoSuiteTimeLimits(t *testing.T) {
 		// the other packages, one cmd/vani shard (the fake lists one test), decide and rkb
 		if runs != 4 {
 			t.Errorf("%v: %d test runs recorded, want 4:\n%s", tc.args, runs, b)
+		}
+	}
+}
+
+// VANI_TEST_GO_PKGS narrows the root module's packages (ci.yml's race run on a pull request); cmd/vani and the
+// nested modules still run. A package that cannot be listed, or a list with none, fails: it never tests less in silence.
+func TestTestScriptGoSuitePackageList(t *testing.T) {
+	calls := filepath.Join(t.TempDir(), "calls")
+	out, code, log := runGoGateArgs(t, []string{"--fresh"}, "VANI_TEST_GO_NESTED=decide rkb", "VANI_TEST_GO_PKGS=./a ./b/...", "FAKE_GO_ARGS="+calls)
+	if code != 0 {
+		t.Fatalf("exit %d:\n%s\n%s", code, out, log)
+	}
+	b, err := os.ReadFile(calls)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"list ./a ./b/...\n", "-count=1 example.invalid/vani/a example.invalid/vani/b/c\n", "-run ^(TestOne)$ ./cmd/vani\n"} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("no call with %q in:\n%s", want, b)
+		}
+	}
+	for _, pkgs := range []string{"./gone", "./none"} {
+		out, code, log = runGoGate(t, "VANI_TEST_GO_NESTED=decide rkb", "VANI_TEST_GO_PKGS="+pkgs)
+		if code != 1 || !strings.Contains(out, "could not be listed") || !strings.Contains(log, "listed no packages: "+pkgs) {
+			t.Errorf("%s: exit %d:\n%s\n%s", pkgs, code, out, log)
 		}
 	}
 }
