@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, test } from "node:test";
@@ -9,7 +9,7 @@ import { evaluateChangedPaths, GATE_FILES, matchesWorkflowPaths, PATHS_FILE, pla
 const read = rel => readFileSync(join(REPO_ROOT, rel), "utf8");
 const CI = ".github/workflows/ci.yml";
 const on = result => Object.keys(result).filter(key => result[key]).sort();
-const pr = (files, macosOnPr) => plan({ event: "pull_request", changedFiles: () => files, macosOnPr });
+const pr = files => plan({ event: "pull_request", changedFiles: () => files });
 
 describe("what a pull request tests", () => {
   const cases = [
@@ -43,19 +43,17 @@ describe("what a pull request tests", () => {
     for (const file of GATE_FILES) assert.ok(Object.values(pr([file])).every(Boolean), file);
   });
 
-  test("MACOS_ON_PR=after-merge leaves out macOS and nothing else, and no other value does", () => {
-    const files = ["app/Cargo.toml", "macos/Package.swift"];
-    const full = pr(files);
-    const without = on(pr(files, "after-merge"));
-    assert.deepEqual(without, on(full).filter(key => key !== "macos" && !PLATFORM_JOBS.macos.includes(key)));
-    for (const value of ["", undefined, "true", "After-merge", "after-merge "]) assert.deepEqual(pr(files, value), full);
+  test("the pipeline's files are ci.yml, its table and every ci- script it runs", () => {
+    const scripts = [...new Set([...read(CI).matchAll(/\b(?:app\/)?scripts\/ci-[\w.-]+\.(?:sh|mjs)\b/g)].map(m => m[0]))];
+    assert.ok(scripts.length >= 5, `found only ${scripts}`);
+    assert.deepEqual([...GATE_FILES].sort(), [CI, PATHS_FILE, ...scripts].sort());
   });
 });
 
 describe("off a pull request", () => {
-  test("everything runs, without asking git, whatever MACOS_ON_PR says; security.yml has the audits", () => {
+  test("everything runs, without asking git; security.yml has the audits", () => {
     for (const event of ["push", "schedule", "workflow_dispatch", "something_new"]) {
-      const res = plan({ event, macosOnPr: "after-merge", changedFiles: () => assert.fail("asked git") });
+      const res = plan({ event, changedFiles: () => assert.fail("asked git") });
       assert.deepEqual(Object.keys(res).filter(key => !res[key]), ["audit_go", "audit_bun"], event);
     }
     assert.throws(() => plan({ event: "", changedFiles: () => [] }), /--event is required/);
@@ -93,6 +91,31 @@ describe("the path table", () => {
     const only = files.filter(file => /runtime\.GOOS != "darwin" \{\n\s*t\.Skip/.test(read(file)));
     assert.ok(only.length >= 3, `found only ${only}`);
     assert.deepEqual(only.filter(path => !matchesWorkflowPaths(path, table.macos_go)), []);
+  });
+
+  test("a Go source with a branch for macOS, Linux or any Unix reaches the Go suite on a Mac", () => {
+    const files = execFileSync("git", ["-C", REPO_ROOT, "ls-files", "-z", "*.go"], { encoding: "utf8" }).split("\0").filter(f => f && !f.endsWith("_test.go"));
+    const branches = files.filter(file => {
+      const text = read(file);
+      return /_(darwin|linux|unix)\.go$/.test(file) || /^\/\/go:build .*\b(darwin|linux|unix)\b/m.test(text) ||
+        /runtime\.GOOS [!=]= "(darwin|linux)"/.test(text) || (/switch runtime\.GOOS/.test(text) && /case .*"(darwin|linux)"/.test(text));
+    });
+    assert.ok(branches.length >= 20, `found only ${branches}`);
+    assert.deepEqual(branches.filter(path => !matchesWorkflowPaths(path, table.macos_go)), []);
+  });
+
+  test("every extension file a Go test names reaches the Go suite", () => {
+    const files = execFileSync("git", ["-C", REPO_ROOT, "ls-files", "-z", "*_test.go"], { encoding: "utf8" }).split("\0").filter(Boolean);
+    const named = new Set();
+    for (const file of files) {
+      const text = read(file).replace(/^\s*\/\/.*$/gm, "");
+      for (const m of text.matchAll(/"(?:\.\.\/)*(extension\/[\w./-]+)"/g)) named.add(m[1]);
+      // filepath.Join("..", "extension", "test", "vectors", "x.json"), also when a variable ends it
+      for (const m of text.matchAll(/"(extension(?:\/[\w./-]+)?)"((?:,\s*"[\w./-]+")+)/g)) named.add([m[1], ...[...m[2].matchAll(/"([^"]+)"/g)].map(p => p[1])].join("/"));
+    }
+    const real = [...named].filter(path => existsSync(join(REPO_ROOT, path)) && path.startsWith("extension/test"));
+    assert.ok(real.length >= 10, `found only ${real}`);
+    assert.deepEqual(real.filter(path => !matchesWorkflowPaths(statSync(join(REPO_ROOT, path)).isDirectory() ? `${path}/x` : path, table.linux_go)), []);
   });
 
   test("every pattern matches a tracked file, so a renamed file cannot leave a dead one behind", () => {
@@ -136,9 +159,9 @@ describe("ci.yml", () => {
   });
 
   // GitHub's expressions read as JavaScript here; cancelled() and the contexts are what a case says they are.
-  const evaluate = (expression, { needs, event, cancelled = false }) => {
+  const evaluate = (expression, { needs, event, cancelled = false, vars = {} }) => {
     const js = expression.replace(/^\$\{\{|\}\}$/g, "").replace(/needs\.([a-z-]+)\./g, 'needs["$1"].').replace(/ (!=|==) /g, " $1= ");
-    return new Function("needs", "github", "cancelled", `return ${js}`)(needs, { event_name: event }, () => cancelled);
+    return new Function("needs", "github", "cancelled", "vars", `return ${js}`)(needs, { event_name: event }, () => cancelled, vars);
   };
   const folded = (job, key) => jobs[job].match(new RegExp(`^    ${key}: >-\\n((?:      .+\\n)+)`, "m"))[1].trim().replace(/\n\s+/g, " ");
 
@@ -171,6 +194,55 @@ describe("ci.yml", () => {
           assert.equal(runs({ event: "push", needs: red }), false);
         }
       }
+    }
+  });
+
+  test("MACOS_ON_PR=after-merge leaves macOS out of pull requests and of nothing else, and no other value does", () => {
+    const needs = Object.fromEntries(Object.keys(LANES).map(lane => [lane, { result: "success", outputs: { macos: "true", windows: "true" } }]));
+    const runs = (job, event, value) => evaluate(folded(job, "if"), { event, needs, vars: { MACOS_ON_PR: value } });
+    assert.equal(runs("macos", "pull_request", "after-merge"), false);
+    for (const event of ["push", "schedule", "workflow_dispatch"]) assert.equal(runs("macos", event, "after-merge"), true, event);
+    assert.equal(runs("windows", "pull_request", "after-merge"), true);
+    // GitHub ignores case when it compares strings, which evaluate() does not, so no spelling is tried here.
+    for (const value of ["", undefined, "true", "after-merge "]) assert.equal(runs("macos", "pull_request", value), true, `${value}`);
+  });
+
+  // The jobs themselves are the required checks, so a deleted or softened check is a green one.
+  test("each required job still runs its main checks, and nothing in it can fail quietly", () => {
+    const CHECKS = {
+      "linux-go": ["run: scripts/test.sh --suite go --fresh\n", "run: scripts/test.sh --suite go --fresh --race\n", "GOOS=darwin", "run: scripts/ci-govulncheck.sh\n"],
+      "linux-extension": ["run: bun test --parallel\n", "typecheck.sh\n", "set -o pipefail\n          go run ./cmd/autofill-eval"],
+      "linux-app": ["cargo clippy", "run: app/scripts/ci-tests.sh\n", "run: app/scripts/build.sh --debug --test\n"],
+      macos: ["scripts/test.sh --suite go --fresh\n", "app/scripts/ci-tests.sh\n", "run: app/scripts/build.sh --debug --test\n", "scripts/test.sh --suite swift\n", "[ -s tmp/test-runs/latest/swift-skips.txt ]"],
+      windows: ["run: cargo test --locked"],
+    };
+    assert.deepEqual(Object.keys(CHECKS), [...Object.keys(LANES), ...PLATFORMS]);
+    for (const [job, wanted] of Object.entries(CHECKS)) {
+      for (const text of wanted) assert.ok(jobs[job].includes(text), `${job} no longer runs ${text}`);
+      // A name or a matrix would change the check's name, and protection would wait for the old one for ever.
+      assert.doesNotMatch(jobs[job], /continue-on-error|^    (name|strategy):/m, job);
+      for (const step of steps(job).filter(step => /\|\| true/.test(step))) assert.match(condition(step), /^failure\(\)/, step);
+    }
+    let asked = 0;
+    for (const step of steps("macos").filter(step => /outputs\.macos_/.test(step))) {
+      const target = /--suite swift|DMAC_APP|swift --version/.test(step) ? "macos_swift" : /app\/scripts|rustup/.test(step) ? "macos_app" : "macos_go";
+      assert.equal(condition(step), `\${{ !cancelled() && steps.bootstrap.outcome == 'success' && steps.plan.outputs.${target} != 'false' }}`, step);
+      asked++;
+    }
+    assert.equal(asked, 8);
+  });
+
+  test("a red main is reported by a job that waits for every other and may write issues", () => {
+    const report = jobs["report-red-main"];
+    assert.match(report, /^    needs: \[linux-go, linux-extension, linux-app, macos, windows\]\n    if: failure\(\) && github\.event_name != 'pull_request' && github\.ref == 'refs\/heads\/main'$/m);
+    assert.match(report, /^      issues: write$/m);
+  });
+
+  test("every action is pinned to a commit, and no workflow starts with more than read access", () => {
+    for (const name of readdirSync(join(REPO_ROOT, ".github/workflows"))) {
+      const text = read(`.github/workflows/${name}`);
+      for (const [line] of text.matchAll(/^.*\buses: .*$/gm)) assert.match(line, /uses: [\w./-]+@[0-9a-f]{40} # v\d/, name);
+      assert.match(text, /^permissions:( \{\}|\n  contents: read)$/m, name);
     }
   });
 
@@ -245,7 +317,8 @@ describe("ci.yml", () => {
 
   test("closing a pull request joins its run's group and needs no runner", () => {
     const closed = read(".github/workflows/cancel-closed-pr-runs.yml");
-    assert.match(closed, /^    types: \[closed\]$/m);
+    // Not pull_request: GitHub starts no such run while the pull request has a conflict.
+    assert.match(closed, /^  pull_request_target:\n    branches: \[main\]\n    types: \[closed\]$/m);
     assert.match(closed, /^  group: ci-\$\{\{ github\.event\.pull_request\.number \}\}\n  cancel-in-progress: true$/m);
     assert.match(closed, /^permissions: \{\}$/m);
     const ids = [...closed.slice(closed.indexOf("\njobs:\n")).matchAll(/^  ([a-z-]+):\n    if: false$/gm)].map(m => m[1]);
@@ -257,7 +330,7 @@ describe("ci.yml", () => {
     const required = [...Object.keys(LANES), ...PLATFORMS];
     for (const name of readdirSync(join(REPO_ROOT, ".github/workflows")).filter(file => file !== "ci.yml")) {
       const other = read(`.github/workflows/${name}`);
-      for (const id of required) assert.doesNotMatch(other, new RegExp(`^  ${id}:$|^    name: ${id}$`, "m"), name);
+      for (const id of required) assert.doesNotMatch(other, new RegExp(`^  ${id}:$|^    name: ["']?${id}["']?$`, "m"), name);
     }
   });
 
@@ -273,12 +346,15 @@ describe("ci.yml", () => {
 describe("auto-merge leaves the pipeline's own files to the owner", () => {
   const pattern = new RegExp(read(".github/workflows/auto-merge.yml").match(/^          HELD_FILES: '(.+)'$/m)[1]);
 
-  test("every gate file and every script a required job runs is held", () => {
+  test("every gate file, every script a required job runs and every list of dependencies is held", () => {
     const scripts = [...read(CI).matchAll(/\b((?:app\/|extension\/)?scripts\/[\w.-]+\.(?:sh|mjs))\b/g)].map(m => m[1]);
     assert.ok(scripts.length > 10);
     // These print a crash report; a pull request that changes one is tested like any other.
     const free = ["scripts/crash-report.mjs", "scripts/crash-report.test.mjs"];
-    const open = [...new Set([...GATE_FILES, ...scripts, "scripts/release.sh"])].filter(file => existsSync(join(REPO_ROOT, file)) && !pattern.test(file) && !free.includes(file));
+    const pins = ["go.mod", "decide/go.mod", "rkb/go.mod", "scripts/deps.lock", ".bun-version", "extension/package.json", "extension/bun.lock",
+      "app/Cargo.toml", "app/Cargo.lock", "app/crates/vani-kit/Cargo.toml", "app/engine/Cargo.toml", "app/engine/Cargo.lock"];
+    for (const pin of pins) assert.ok(existsSync(join(REPO_ROOT, pin)), pin);
+    const open = [...new Set([...GATE_FILES, ...scripts, "scripts/release.sh", ...pins])].filter(file => existsSync(join(REPO_ROOT, file)) && !pattern.test(file) && !free.includes(file));
     assert.deepEqual(open, []);
   });
 
@@ -328,6 +404,32 @@ describe("ci-retry.sh", () => {
 
   test("a call without a command fails", () => {
     for (const args of [[], ["name"]]) assert.equal(spawnSync(join(REPO_ROOT, "scripts/ci-retry.sh"), args).status, 2);
+  });
+});
+
+describe("ci-tests.sh and ci-govulncheck.sh", () => {
+  /** Runs a script with fakes of the named tools first on PATH. */
+  function withFakes(script, fakes) {
+    const dir = mkdtempSync(join(tmpdir(), "vani-ci-"));
+    try {
+      mkdirSync(join(dir, "bin"));
+      for (const [name, body] of Object.entries(fakes)) writeFileSync(join(dir, "bin", name), `#!/bin/bash\n${body}\n`, { mode: 0o755 });
+      return spawnSync("bash", [join(REPO_ROOT, script)], { encoding: "utf8", timeout: 10_000, env: { PATH: `${dir}/bin:${process.env.PATH}`, RUNNER_TEMP: dir, FAKE: dir } }).status;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  test("a failed or unrun Rust test fails, a clean run passes", () => {
+    for (const [body, want] of [["echo ok", 0], ["echo ok; exit 101", 101], ["echo 'SKIPPED: no vani'", 1]])
+      assert.equal(withFakes("app/scripts/ci-tests.sh", { cargo: body }), want, body);
+  });
+
+  test("a finding in any one module fails the scan", () => {
+    const go = 'case "$1" in env) echo "$FAKE" ;; esac';
+    assert.equal(withFakes("scripts/ci-govulncheck.sh", { go, govulncheck: "exit 0" }), 0);
+    for (const at of ["./...", "-C decide", "-C rkb"])
+      assert.equal(withFakes("scripts/ci-govulncheck.sh", { go, govulncheck: `case "$*" in "${at}"*) exit 3 ;; esac` }), 3, at);
   });
 });
 

@@ -8,7 +8,7 @@
 - **Packages**: `internal/sources/*` (one adapter per ATS or board, plus `srcutil`, `mcphttp`, `htmltext`, `jsonld`), `internal/egress`, `internal/posting`, `internal/ledger`, `internal/pipeline`, `internal/config`, `internal/inbox`, `internal/digest`, `internal/daemon`, `internal/decide/{jdtriage,llmbackend,jdreasons,kbmatch,fieldtriage,...}`, `internal/rule7`.
 - **Persistence**: append-only JSONL ledger under the state directory (`internal/ledger`), an inbox spool of batch files, run records under `<state>/runs/history/`. No database.
 - **Config and state location**: one pair per process, resolved by `internal/config/appsettings.go` (`Resolve`); `VANI_CONFIG` and `VANI_STATE_DIR` win and must be absolute. The mechanism is documented in `docs/RUNTIME.md`; the owner's live values are deliberately not recorded here.
-- **Gate**: `scripts/test.sh` is the one local entry point (suites `go`, `swift`, `bun`, `types`, `specs`); hosted CI (`.github/workflows/fresh-install.yml`) runs `scripts/test.sh --suite go --fresh` from a fresh clone set up by `scripts/bootstrap.sh`, on Linux and macOS.
+- **Gate**: `scripts/test.sh` is the one local entry point (suites `go`, `swift`, `bun`, `types`, `specs`); hosted CI (`.github/workflows/ci.yml`) runs `scripts/test.sh --suite go --fresh` from a fresh clone set up by `scripts/bootstrap.sh`, on Linux and macOS.
 - **Code intelligence**: DevMap store `.devcouncil/codeintel/devmap.sqlite` (reported degraded when this spec was written, see `research.md`).
 
 ## 2. Constitution Check & Complexity Tracking

@@ -8,7 +8,7 @@
 - **Protocol**: native messaging, one request and one reply per message, documented in the header comment of `macos/Sources/VaniApplyKit/NativeProtocol.swift` and handled by `NativeMessaging.swift`; the extension's side is `extension/src/nativeport.ts` and `background.ts`.
 - **Persistence**: the answer bank in the app's App Group container behind `BankStore.swift` and `SQLiteBankStore.swift`; a revision number guards writes. Per-job resume PDFs are kept in the same container. The extension holds no durable copy that can diverge (the README describes a local-to-app migration merged at most once).
 - **Boundary to Go**: the app runs the bundled `vani` helper (`vani jobs ... --json`, `vani status --json`, `vani run-once`, `vani jobs ingest --json`); contracts live in `cmd/vani` and `docs/EXTENSION_INGEST.md`.
-- **Gate**: `scripts/test.sh` suites `bun`, `types` and `swift`, plus `specs`. None of the three runs in hosted CI.
+- **Gate**: `scripts/test.sh` suites `bun`, `types` and `swift`, plus `specs`. Hosted CI (`docs/CI.md`) runs the first three, `swift` without the `--ui` tests; `specs` is local only.
 
 ## 2. Constitution Check & Complexity Tracking
 

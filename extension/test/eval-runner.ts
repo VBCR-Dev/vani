@@ -29,7 +29,7 @@ import { type Bank, type FieldInfo, emptyBank } from "../src/types";
 import type { FixtureGateKind, FixtureManifest } from "../scripts/sanitize-fixture";
 import type { FrameProbeResult, ObservedField } from "./eval-probe";
 import { SCENARIO_DEFINITIONS, SCENARIO_HOSTS, runStatefulScenarios } from "./eval-scenarios";
-import { Cdp, EXT_NAME, FORM, type Json, bounded, runLiveSuite, sh, until } from "./live";
+import { Cdp, EXT_NAME, FORM, type Json, bounded, chromeStarted, runLiveSuite, sh, until } from "./live";
 import { LOOPBACK_POST_MS } from "./loopback-post";
 
 interface PersonaDocumentSpec {
@@ -1593,9 +1593,7 @@ async function main(): Promise<void> {
     let stderr = "";
     chrome.stderr!.on("data", (d: Buffer) => { stderr = (stderr + d.toString()).slice(-4000); });
     const cdp = new Cdp(chrome.stdio[3] as Writable, chrome.stdio[4] as Readable);
-    const version = await cdp.send("Browser.getVersion").catch(e => {
-      throw new Error(`Chrome did not answer on the pipe: ${e}\n${stderr}`);
-    });
+    const version = await chromeStarted(chrome, cdp, () => stderr);
     console.log(`Chrome ${String(version.product)}, pid ${chrome.pid}`);
     await cdp.send("Target.setDiscoverTargets", { discover: true });
 

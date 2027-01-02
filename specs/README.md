@@ -18,7 +18,7 @@ The gate is the `specs` suite of `scripts/test.sh`, the one local entry point (`
 devcouncil spec validate --all --strict
 ```
 
-It needs the `devcouncil` binary on `PATH`; without it the suite fails, it never passes unrun. Hosted CI (`.github/workflows/fresh-install.yml`) runs only the Go suite, so the spec gate is local only. To run just this suite, or one spec with machine-readable output:
+It needs the `devcouncil` binary on `PATH`; without it the suite fails, it never passes unrun. Hosted CI (`.github/workflows/ci.yml`, `docs/CI.md`) does not run the spec gate, so it is local only. To run just this suite, or one spec with machine-readable output:
 
 ```bash
 scripts/test.sh --suite specs

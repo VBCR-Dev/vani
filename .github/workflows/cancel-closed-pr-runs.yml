@@ -4,8 +4,10 @@
 # It never touches main: those runs are in groups named by run id.
 name: cancel-closed-pr-runs
 
+# pull_request_target, because GitHub starts no pull_request run while a pull request has a conflict, and an abandoned
+# one often has. It is safe here: no step ever runs, and there are no permissions.
 on:
-  pull_request:
+  pull_request_target:
     branches: [main]
     types: [closed]
 

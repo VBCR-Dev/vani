@@ -53,6 +53,8 @@ function resolveChromePath(argv: string[]): string {
 
 const root = normalize(join(import.meta.dir, ".."));
 const STEP_MS = 15_000;
+/** Chrome's own start. On a fresh runner the first launch reads the whole browser from disk, which has taken over 15 s. */
+const CHROME_START_MS = 90_000;
 export const EXT_NAME = "Vani Apply (live check)";
 const VALUES = { fn: "Test", ln: "Applicant", em: "applicant@example.invalid", ph: "555-0100" };
 
@@ -102,11 +104,11 @@ export class Cdp {
       }
     });
   }
-  send(method: string, params: Json = {}, sessionId?: string): Promise<Json> {
+  send(method: string, params: Json = {}, sessionId?: string, ms = STEP_MS): Promise<Json> {
     const id = ++this.next;
     const p = new Promise<Json>((resolve, reject) => this.pending.set(id, { resolve, reject }));
     this.w.write(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }) + "\0");
-    return bounded(p, STEP_MS, method);
+    return bounded(p, ms, method);
   }
   event(pred: (m: Json) => boolean, ms: number, what: string): Promise<Json> {
     return until(async () => this.events.find(pred), ms, what);
@@ -119,6 +121,21 @@ export class Cdp {
     const r = await this.send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true, ...(contextId ? { contextId } : {}) }, session);
     if (r.exceptionDetails) throw new Error(JSON.stringify(r.exceptionDetails).slice(0, 500));
     return (r.result as { value: T }).value;
+  }
+}
+
+/** The started browser's version. Waits for Chrome's first answer, and fails at once when it exits instead. */
+export async function chromeStarted(chrome: ChildProcess, cdp: Cdp, stderr: () => string): Promise<Json> {
+  let gone: (e: Error) => void = () => {};
+  const died = new Promise<never>((_, reject) => { gone = reject; });
+  const onExit = (code: number | null, signal: string | null): void => gone(new Error(`Chrome exited (${signal ?? code})`));
+  chrome.once("exit", onExit).once("error", gone);
+  try {
+    return await Promise.race([cdp.send("Browser.getVersion", {}, undefined, CHROME_START_MS), died]);
+  } catch (e) {
+    throw new Error(`Chrome did not answer on the pipe: ${e}\n${stderr()}`);
+  } finally {
+    chrome.off("exit", onExit).off("error", gone);
   }
 }
 
@@ -985,7 +1002,7 @@ async function main(): Promise<number> {
     let stderr = "";
     chrome.stderr!.on("data", (d: Buffer) => { stderr = (stderr + d.toString()).slice(-4000); });
     const cdp = new Cdp(chrome.stdio[3] as Writable, chrome.stdio[4] as Readable);
-    const version = await cdp.send("Browser.getVersion").catch(e => { throw new Error(`Chrome did not answer on the pipe: ${e}\n${stderr}`); });
+    const version = await chromeStarted(chrome, cdp, () => stderr);
     console.log(`Chrome ${String(version.product)}, pid ${chrome.pid}`);
     await cdp.send("Target.setDiscoverTargets", { discover: true });
 

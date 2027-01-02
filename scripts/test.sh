@@ -260,7 +260,10 @@ run_go() {
   go -C "$ROOT" test -p "$GO_P" "${flags[@]}" $others > "$log" 2>&1 &
   local others_pid=$!
   local rc_cmd=0 names total i
-  names=$(go -C "$ROOT" test -list '.*' ./cmd/vani 2>"$RUN_DIR/go-cmd-list.err" | grep -E '^(Test|Example|Fuzz)')
+  # Built as the shards are, race detector included: they start together, and processes that run at the same time do
+  # not share a compile, so each would compile cmd/vani again.
+  local build=(-vet=off); [ "$RACE" = 1 ] && build+=(-race)
+  names=$(go -C "$ROOT" test -list '.*' "${build[@]}" ./cmd/vani 2>"$RUN_DIR/go-cmd-list.err" | grep -E '^(Test|Example|Fuzz)')
   total=$(printf '%s\n' "$names" | grep -c .)
   if [ "$total" -eq 0 ]; then
     rc_cmd=1

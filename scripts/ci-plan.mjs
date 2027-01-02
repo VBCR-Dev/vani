@@ -6,7 +6,7 @@
 // event tests everything. Each answer is written as `<target>=true|false`, and the workflow skips a step only on an
 // exact 'false': an answer that is missing or misspelt runs the tests.
 //
-// Usage: ci-plan.mjs --event <event name> [--macos-on-pr <value>] [--github-output <file>]
+// Usage: ci-plan.mjs --event <event name> [--github-output <file>]
 import { execFileSync } from "node:child_process";
 import { appendFileSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -110,11 +110,8 @@ export function evaluateChangedPaths(changedFiles, repoRoot = REPO_ROOT) {
   return result;
 }
 
-/**
- * The full plan. `changedFiles` is read only for a pull request. `macosOnPr` is the repository variable MACOS_ON_PR:
- * "after-merge" leaves macOS to main while Mac runners are scarce; any other value keeps it on pull requests.
- */
-export function plan({ event, changedFiles, macosOnPr = "" }, repoRoot = REPO_ROOT) {
+/** The full plan. `changedFiles` is read only for a pull request. */
+export function plan({ event, changedFiles }, repoRoot = REPO_ROOT) {
   if (!event) throw new Error("--event is required");
   const pullRequest = event === "pull_request";
   const targets = pullRequest
@@ -122,7 +119,6 @@ export function plan({ event, changedFiles, macosOnPr = "" }, repoRoot = REPO_RO
     : Object.fromEntries(TARGETS.map(target => [target, true]));
   // Off a pull request security.yml looks for advisories, so that a new one cannot turn an unrelated merge red.
   if (!pullRequest) targets.audit_go = targets.audit_bun = false;
-  if (pullRequest && macosOnPr === "after-merge") for (const target of PLATFORM_JOBS.macos) targets[target] = false;
   const jobs = Object.entries(PLATFORM_JOBS).map(([job, parts]) => [job, parts.some(part => targets[part])]);
   return { ...targets, ...Object.fromEntries(jobs) };
 }
@@ -144,7 +140,7 @@ export function pullRequestFiles(repoRoot = REPO_ROOT) {
 }
 
 function main() {
-  const options = { "--event": "", "--macos-on-pr": "", "--github-output": "" };
+  const options = { "--event": "", "--github-output": "" };
   const args = process.argv.slice(2);
   for (let i = 0; i < args.length; i += 2) {
     if (!Object.hasOwn(options, args[i]) || args[i + 1] === undefined) {
@@ -155,7 +151,6 @@ function main() {
 
   const result = plan({
     event: options["--event"],
-    macosOnPr: options["--macos-on-pr"],
     changedFiles: () => {
       const files = pullRequestFiles();
       console.log(`Changed paths (${files.length}):`);

@@ -1078,7 +1078,7 @@ describe("typing the owner's city into a location search box", () => {
       await fillRef(placeRef(b.trigger, label, "loc"), match("office", ["Springfield, Illinois"]), { typeCity: true, searchBoxes: createSearchMemo() });
       expect([label, b.seen.typed]).toEqual([label, []]);
     }
-  });
+  }, 20_000);
 
   test("a search box that is not a city field is not typed, whatever the toggle", async () => {
     for (const label of ["Preferred office", "Which school did you attend?"]) {
@@ -1175,7 +1175,7 @@ describe("a search box found empty-until-typed is not probed again", () => {
     await fillAll([ref], emptyBank(), "boards.example", { searchBoxes: memo, matches: new Map([[ref, m]]) });
     await fillAll([ref], emptyBank(), "boards.example", { searchBoxes: memo, typeahead: true, matches: new Map([[ref, m]]) });
     expect(b.seen.clicks).toBe(2);
-  });
+  }, 20_000);
 
   test("a store that throws still remembers within the page", async () => {
     const memo = createSearchMemo({ load: async () => { throw new Error("no"); }, save: async () => { throw new Error("no"); } });

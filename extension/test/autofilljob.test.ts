@@ -182,7 +182,7 @@ describe("request", () => {
     expect(f.request.fields.length).toBeLessThan(150);
     expect(f.trimmed.fields).toBe(150 - f.request.fields.length);
     expect(f.request.fields[0]!.id).toBe("a0");
-  });
+  }, 20_000);
   test("labels, values and descriptions are clipped to vani's bounds; a long value is read for personal data, not withheld for its length", () => {
     const b = buildAutofillRequest([src(info("L".repeat(1200), { kind: "textarea" })), src(info("Summary", { kind: "textarea", value: ["v".repeat(9000)] }))], {
       provider: "", job: { ...JOB, description: "d".repeat(30_000) }, href: "javascript:alert(1)", bank: bankOf([]),

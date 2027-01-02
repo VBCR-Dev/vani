@@ -54,7 +54,8 @@ Replayed over the 334 pull requests of 2026-12-15 to 2027-01-01, one push each:
   `windows` fail at once on a Linux runner, without being tested: a skipped check would count as passed.
 - **One retry, on Macs only, and loudly** (`scripts/ci-retry.sh`). 13 of 21 Mac-only failures were flaky timing tests. A
   pass on the second try is a warning on the run: treat it as a bug in the test, or a race.
-- **Caches hold compiled code, never test results**, and only `main` writes them.
+- **Caches hold compiled code, never test results**, and only `main` writes them. The Swift cache's key holds the
+  checkout's path: compiled modules carry absolute paths, and renaming the repository broke every restored one.
 
 ## Everyday use
 
@@ -63,6 +64,9 @@ Run everything on a branch before its merge, Macs included:
 ```bash
 gh workflow run ci.yml --ref my-branch
 ```
+
+This run does not hold the merge, and its result does not show on the pull request. A ready pull request merges as soon
+as its own checks pass, so make it a draft first, and ready again when the run is green.
 
 When Macs are scarce for days and hold up pull requests on `app/` or `macos/`, move them after the merge, and back:
 
@@ -74,19 +78,36 @@ gh variable set MACOS_ON_PR --body after-merge
 gh variable delete MACOS_ON_PR
 ```
 
+A pull request that already waits for a Mac keeps waiting. To release it, cancel its run and re-run what did not finish;
+`macos` should then be skipped (not yet tried on GitHub; if it asks for a Mac again, push or re-run all jobs):
+
+```bash
+gh run cancel RUN_ID
+```
+
+```bash
+gh run rerun RUN_ID --failed
+```
+
+- **Re-run failed jobs only for a flake or a lost runner.** A re-run tests the same merge with the `main` of that time. If
+  `main` was broken then, or the checks are older than seven days (GitHub stops accepting them), update the branch
+  instead: `gh pr update-branch N`, or for Dependabot the comment `@dependabot rebase`.
+
 - **A red `main` opens the issue "CI is red on main"**, or comments on it. It is the only alarm for a Mac regression of
   a Go-only change, so act on it, and close it when `main` is green. A job GitHub drops after 24 hours in the queue
   counts as cancelled and opens nothing; the release guard still refuses that commit.
+- **A busy `main` can go without a Mac run for a while.** `macos` needs all three lanes to pass on one commit, and in a
+  burst each lane may keep a different one. The last commit of the burst gets them all, and Monday's run tests everything.
 - **A pull request moved from another base to `main`** has no checks until its next push: CI runs only for `main`.
 - **Releases** need every job on the exact commit ([RELEASE.md](RELEASE.md)).
 
 ## Switching over from `ci-gate`
 
-`main` required the one check `ci-gate`, which no longer exists, so until protection changes nothing can merge. Order
-matters, because auto-merge lands a pull request at once if the list of required checks is ever empty:
+`main` required the one check `ci-gate`, which no longer exists, so until protection changes nothing merges by itself.
+Administrators are not bound by the list and can still merge by hand, so look at the five checks first. Order matters, because auto-merge lands a pull request at once if the list of required checks is ever empty:
 
 1. Wait for the five jobs to pass on the pull request that brings `ci.yml`.
-2. Replace the list in one step:
+2. As an administrator of the repository, replace the list in one step:
 
    ```bash
    gh api -X PATCH repos/bharathvbcr/vani/branches/main/protection/required_status_checks --input - <<'JSON'
@@ -98,6 +119,8 @@ matters, because auto-merge lands a pull request at once if the list of required
    ```
 
 3. Merge that pull request by hand, then update the branch of every other open one, so that it gets the new checks.
+4. Once, check that closing cancels: open a draft pull request, close it while its jobs wait, and see that its `ci` run
+   ends as cancelled. GitHub does not document this for a run whose only job is skipped.
 
 ## The part this repository cannot fix
 

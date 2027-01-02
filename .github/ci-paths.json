@@ -9,7 +9,8 @@
     "cmd/**",
     "scripts/**",
     "skills/**",
-    "extension/test/**",
+    "extension/test/vectors/**",
+    "extension/test/fixtures/**",
     "extension/scripts/**",
     "macos/**",
     "README.md"

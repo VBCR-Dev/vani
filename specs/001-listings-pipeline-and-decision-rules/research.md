@@ -6,7 +6,7 @@
 - **Spool versus a second ledger writer.** The ledger takes one writer, and a daemon holds its exclusive lock for its whole life, so extension-scraped jobs go to an inbox spool drained by the lock holder (`docs/EXTENSION_INGEST.md`) instead of a lock handoff.
 - **Append-only JSONL with derived indexes** over a database: stated in `internal/ledger/types.go`; crash safety is tested in `internal/ledger/durability_test.go` and `internal/ledger/dirsync_test.go`.
 - **Model answers annotate; engine rules drop.** Rule 7 keeps the model out of any allow or drop decision, which is enforced structurally by an import-boundary test rather than by review (`internal/rule7/boundary_test.go`).
-- **Spec gate placement.** A `specs` suite was added to `scripts/test.sh`, the one local entry point that `scripts/release.sh` calls, rather than a new script. Hosted CI runs only `--suite go`, so it is unaffected.
+- **Spec gate placement.** A `specs` suite was added to `scripts/test.sh`, the one local entry point that `scripts/release.sh` calls, rather than a new script. Hosted CI does not run the `specs` suite, so it is unaffected.
 
 ## 2. Evidence Gathered While Writing This Spec
 

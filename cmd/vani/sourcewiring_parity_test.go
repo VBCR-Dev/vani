@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/bharathvbcr/Vani/internal/config"
@@ -54,6 +55,13 @@ func mcpHandler(toolResultJSON string) func(srctest.Request) (srctest.Reply, boo
 			return srctest.Reply{Status: 200, Header: hdr, Body: []byte(body)}, true
 		}
 	}
+}
+
+// runOnFakeTime is t.Run with a fake clock: the adapters' pacing between requests (1 to 2 s each) runs, but nothing
+// waits for it.
+func runOnFakeTime(t *testing.T, name string, body func(*testing.T)) {
+	t.Helper()
+	t.Run(name, func(t *testing.T) { synctest.Test(t, body) })
 }
 
 // TestSourceWiringParityThroughReadBoards exercises EVERY registered ATS adapter
@@ -413,7 +421,7 @@ func TestSourceWiringParityThroughReadBoards(t *testing.T) {
 
 	for _, reg := range SourceRegistry {
 		tc := cases[reg.ATS]
-		t.Run(string(reg.ATS)+"/zero_listing", func(t *testing.T) {
+		runOnFakeTime(t, string(reg.ATS)+"/zero_listing", func(t *testing.T) {
 			l := newTestLedger(t)
 			state := t.TempDir()
 			cfg := config.Default()
@@ -489,7 +497,7 @@ func TestSourceWiringParityThroughReadBoards(t *testing.T) {
 		})
 
 		if tc.notFound != nil || tc.isPage {
-			t.Run(string(reg.ATS)+"/not_found", func(t *testing.T) {
+			runOnFakeTime(t, string(reg.ATS)+"/not_found", func(t *testing.T) {
 				l := newTestLedger(t)
 				state := t.TempDir()
 				cfg := config.Default()

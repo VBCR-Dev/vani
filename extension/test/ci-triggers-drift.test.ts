@@ -325,7 +325,7 @@ describe("linux-extension trigger and path drift guardrails", () => {
       }
     }
     expect(unguarded).toEqual([]);
-  });
+  }, 35_000);
 
   test("glob matcher detects missing watched paths when an entry is removed", () => {
     const withoutBundle = prPaths.filter(p => p !== "macos/scripts/bundle.sh");

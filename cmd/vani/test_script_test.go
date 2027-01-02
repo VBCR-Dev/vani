@@ -440,9 +440,17 @@ func TestTestScriptGoSuiteTimeLimits(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		runs := 0
+		runs, listed := 0, 0
 		for line := range strings.Lines(string(b)) {
-			if !strings.HasPrefix(line, "test ") || strings.HasPrefix(line, "test -list") {
+			if !strings.HasPrefix(line, "test ") {
+				continue
+			}
+			if strings.HasPrefix(line, "test -list") {
+				// The listing compiles cmd/vani for the shards, so it must build what they run.
+				listed++
+				if strings.Contains(line, " -race") != (tc.args != nil) {
+					t.Errorf("%v: the tests are listed from another build than the shards': go %s", tc.args, line)
+				}
 				continue
 			}
 			runs++
@@ -451,8 +459,8 @@ func TestTestScriptGoSuiteTimeLimits(t *testing.T) {
 			}
 		}
 		// the other packages, one cmd/vani shard (the fake lists one test), decide and rkb
-		if runs != 4 {
-			t.Errorf("%v: %d test runs recorded, want 4:\n%s", tc.args, runs, b)
+		if runs != 4 || listed != 1 {
+			t.Errorf("%v: %d test runs and %d listings recorded, want 4 and 1:\n%s", tc.args, runs, listed, b)
 		}
 	}
 }

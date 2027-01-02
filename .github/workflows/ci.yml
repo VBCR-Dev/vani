@@ -66,9 +66,7 @@ jobs:
 
       - name: Plan
         id: plan
-        env:
-          MACOS_ON_PR: ${{ vars.MACOS_ON_PR }}
-        run: node scripts/ci-plan.mjs --event "$GITHUB_EVENT_NAME" --macos-on-pr "$MACOS_ON_PR" --github-output "$GITHUB_OUTPUT"
+        run: node scripts/ci-plan.mjs --event "$GITHUB_EVENT_NAME" --github-output "$GITHUB_OUTPUT"
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         if: steps.plan.outputs.linux_go != 'false'
@@ -169,13 +167,15 @@ jobs:
             exit 1
           fi
 
-      # A pull request runs the packages that start goroutines (cmd/vani, decide and rkb always); main runs them all.
+      # A pull request runs the packages that start goroutines (cmd/vani, decide and rkb always) and fewer fuzz
+      # sequences; main runs every package in full.
       - name: Race detector
         timeout-minutes: 45
         if: steps.plan.outputs.linux_go != 'false'
         env:
+          VANI_FUZZ_SEQUENCES: ${{ github.event_name == 'pull_request' && '60' || '' }}
           VANI_TEST_GO_PKGS: >-
-            ${{ github.event_name == 'pull_request' && './internal/daemon ./internal/draft ./internal/pipeline
+            ${{ github.event_name == 'pull_request' && './internal/daemon ./internal/pipeline
             ./internal/localserver ./internal/kbsync ./internal/filelock ./internal/decide/... ./internal/mcpstdio' || './...' }}
         run: scripts/test.sh --suite go --fresh --race
 
@@ -475,10 +475,13 @@ jobs:
   # Everything that needs a Mac, in one job: the account has 5 Mac runners for all its repositories, and a wait for
   # one is the longest in CI. It starts after the Linux lanes pass, so that no Mac is spent on a change that fails
   # there. Each suite runs even when an earlier one failed, and a failing test command gets a second try.
+  # The repository variable MACOS_ON_PR=after-merge leaves it to main while Mac runners are scarce. It is read here,
+  # not in the plan, so that re-running a waiting pull request's failed jobs can act on it (docs/CI.md).
   macos:
     needs: [linux-go, linux-extension, linux-app]
     if: >-
-      ${{ !cancelled() && needs.linux-go.outputs.macos != 'false' && (github.event_name == 'pull_request' ||
+      ${{ !cancelled() && needs.linux-go.outputs.macos != 'false' &&
+      (github.event_name != 'pull_request' || vars.MACOS_ON_PR != 'after-merge') && (github.event_name == 'pull_request' ||
       (needs.linux-go.result == 'success' && needs.linux-extension.result == 'success' && needs.linux-app.result == 'success')) }}
     runs-on: >-
       ${{ needs.linux-go.result == 'success' && needs.linux-extension.result == 'success' && needs.linux-app.result == 'success'
@@ -490,7 +493,7 @@ jobs:
       - name: Refuse, when a Linux lane did not pass
         if: needs.linux-go.result != 'success' || needs.linux-extension.result != 'success' || needs.linux-app.result != 'success'
         run: |
-          echo "A Linux lane did not pass, so this was not tested. Re-running the failed jobs runs it too." >&2
+          echo "A Linux lane did not pass, so this was not tested. Re-running the failed jobs runs it too; if main was broken, update the branch instead." >&2
           exit 1
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -571,7 +574,9 @@ jobs:
         run: |
           swift --version
           SWIFT_VER="$(swift --version | sed -nE 's/.*Swift version ([0-9]+\.[0-9]+(\.[0-9]+)?).*/\1/p' | head -n 1)"
-          SWIFT_HASH="$(swift --version | shasum -a 256 | awk '{print substr($1, 1, 12)}')"
+          # Compiled Clang modules hold absolute paths, so the checkout's path is part of the key: after the repository
+          # was renamed from vani to Vani, the entry saved under the old path crashed the compiler.
+          SWIFT_HASH="$({ swift --version; pwd -P; } | shasum -a 256 | awk '{print substr($1, 1, 12)}')"
           echo "version=${SWIFT_VER:-unknown}-${SWIFT_HASH}" >> "$GITHUB_OUTPUT"
 
       - name: Restore SwiftPM build artifacts
@@ -688,7 +693,7 @@ jobs:
       - name: Refuse, when a Linux lane did not pass
         if: needs.linux-go.result != 'success' || needs.linux-extension.result != 'success' || needs.linux-app.result != 'success'
         run: |
-          echo "A Linux lane did not pass, so this was not tested. Re-running the failed jobs runs it too." >&2
+          echo "A Linux lane did not pass, so this was not tested. Re-running the failed jobs runs it too; if main was broken, update the branch instead." >&2
           exit 1
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -732,6 +737,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       issues: write
+      actions: read # to find the last green push
     steps:
       - name: Open the issue, or add to it
         env:
@@ -744,6 +750,13 @@ jobs:
           title="CI is red on main"
           failed=$(jq -r '[to_entries[] | select(.value.result == "failure") | .key] | join(", ")' <<< "$NEEDS_JSON")
           body="Failed: $failed, at $GITHUB_SHA ($GITHUB_EVENT_NAME): $RUN_URL"
+          # One run on main can cover several merges: link to all of them. Only a push counts as the last good one, since
+          # the daily run is green after the Go lane alone. A failed lookup must not stop the report.
+          good=$(gh api "repos/$GH_REPO/actions/workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=1" \
+            | jq -r '.workflow_runs[0].head_sha // empty') || good=""
+          if [[ "$good" =~ ^[0-9a-f]{40}$ ]]; then
+            body="$body. Merges since the last push with every job green: $GITHUB_SERVER_URL/$GH_REPO/compare/$good...$GITHUB_SHA"
+          fi
           number=$(gh api "repos/$GH_REPO/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100" \
             | jq -r --arg title "$title" '[.[] | select(.title == $title and (has("pull_request") | not)) | .number] | first // empty')
           if [ -n "$number" ]; then

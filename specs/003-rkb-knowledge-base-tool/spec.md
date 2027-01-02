@@ -98,7 +98,7 @@ As the owner, I want repeated, jargon-heavy or unsupported phrasing refused befo
 
 - **SC-001**: `GOWORK=off go -C /Users/bharath/Code/apps/Vani/rkb test ./...` exits 0. It did so once on this working tree while writing this spec, in 38 seconds, with other sessions' uncommitted edits present (`rkb/quote.go`, `rkb/w2a_numbers_test.go`); it was not run on `HEAD`.
 - **SC-002**: `scripts/test.sh --suite go` tests the nested `rkb` module on its own with `GOWORK=off`, fails if its `go.mod` is missing, and vets it for `windows/amd64` (`run_go`, `GO_NESTED` in `scripts/test.sh`).
-- **SC-003**: Hosted CI runs the nested modules through `scripts/test.sh --suite go --fresh` on Linux and macOS (`docs/TESTING.md`; `.github/workflows/fresh-install.yml`).
+- **SC-003**: Hosted CI runs the nested modules through `scripts/test.sh --suite go --fresh` on Linux and macOS (`docs/TESTING.md`; `.github/workflows/ci.yml`).
 - **SC-004**: `rkb finalize` has eight ordered checks (comment in `rkb/finalize.go`) and writes a manifest of input and output hashes.
 - **SC-005**: Eligibility needs a pass from each of two reader roles on the exact current wording (`text_hash`, the first 12 hex characters of a sha1 over the resolved plain text); the round-2 reviewer is named, is not `drafter` and is not the bullet's author (`internal/kbsync/eligible.go`).
 
